@@ -34,14 +34,19 @@ export default function createMovingColliders(scene) {
   scene.background = new THREE.Color('#17191c');
   scene.add(root);
 
+  const controls = { speed: 2.5, travel: 2 };
+
   // Distinct three-dimensional paths intersect the emitter/plume without deforming geometry.
   let time = 0;
   const update = (deltaTime) => {
-    time += deltaTime;
+    time += deltaTime * controls.speed;
     objects.forEach((mesh, index) => {
       const phase = time * (0.35 + index * 0.09) + index * Math.PI / 2;
-      mesh.position.set(Math.sin(phase) * (1.1 + index * 0.2),
-        1.7 + Math.sin(phase * 1.7 + index) * 0.8, Math.cos(phase * 0.8) * 1.2);
+      mesh.position.set(
+        Math.sin(phase) * (1.1 + index * 0.2) * controls.travel,
+        2.3 + Math.sin(phase * 1.7 + index) * 0.8 * controls.travel,
+        Math.cos(phase * 0.8) * 1.2 * controls.travel,
+      );
       mesh.rotation.set(phase * 0.7, phase * 1.1, Math.sin(phase) * 0.65);
     });
   };
@@ -49,6 +54,10 @@ export default function createMovingColliders(scene) {
 
   return {
     update,
+    gui(folder) {
+      folder.add(controls, 'speed', 0, 6, 0.1).name('Motion Speed');
+      folder.add(controls, 'travel', 0, 4, 0.1).name('Travel Scale').onChange(() => update(0));
+    },
     cleanup: () => {
       disposeSceneParticleRoot(scene, particleRoot);
       root.removeFromParent();

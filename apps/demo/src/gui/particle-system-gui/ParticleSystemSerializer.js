@@ -10,6 +10,7 @@ import {
   SurfaceRenderer,
   SurfaceAttachment,
   DecalRenderer,
+  SurfaceLossPolicy,
   Boids,
   Collision,
   EmissionSource,
@@ -92,6 +93,7 @@ export class ParticleSystemSerializer {
     system.modules.forEach(module => imports.add(module.constructor.name));
     system.renderers.forEach(renderer => {
       imports.add(renderer.constructor.name);
+      if (renderer instanceof DecalRenderer) imports.add('SurfaceLossPolicy');
       if (this.rendererUsesBuiltInTexture(renderer)) {
         imports.add('Textures');
       }
@@ -565,6 +567,7 @@ export class ParticleSystemSerializer {
         densityNoiseFrequency: renderer.densityNoiseFrequency,
         densityNoiseSpeed: renderer.densityNoiseSpeed,
         densityNoiseOctaves: renderer.densityNoiseOctaves,
+        densityNoiseCacheResolution: renderer.densityNoiseCacheResolution,
         densityNoiseStretch: renderer.densityNoiseStretch,
         densityNoiseStretchByTemperature: renderer.densityNoiseStretchByTemperature,
         densityNoiseStretchByDensity: renderer.densityNoiseStretchByDensity,
@@ -586,6 +589,9 @@ export class ParticleSystemSerializer {
         inheritMaterial: renderer.inheritMaterial,
         unionCoverage: renderer.unionCoverage,
         minDistance: renderer.minDistance,
+        rateOverDistance: renderer.rateOverDistance,
+        surfaceLossPolicy: this.rawCode(`SurfaceLossPolicy.${Object.keys(SurfaceLossPolicy)
+          .find(key => SurfaceLossPolicy[key] === renderer.surfaceLossPolicy) ?? 'Destroy'}`),
         duplicateDistance: renderer.duplicateDistance,
         duplicateInterval: renderer.duplicateInterval,
         direction: renderer.direction,
@@ -768,6 +774,7 @@ export class ParticleSystemSerializer {
         `  dieWithParticles: ${this.serializeValue(renderer.dieWithParticles)},`,
         `  ribbonCount: ${this.serializeValue(renderer.ribbonCount)},`,
         `  textureMode: ${this.serializeValue(renderer.textureMode)},`,
+        `  textureStretch: ${this.serializeValue(renderer.textureStretch)},`,
         `  width: ${this.serializeValue(renderer.width)},`,
         `  widthOverTrail: ${this.serializeValue(renderer.widthOverTrail)},`,
         `  sizeAffectsWidth: ${this.serializeValue(renderer.sizeAffectsWidth)},`,

@@ -1,3 +1,6 @@
+import type { GasSimulationOptions } from './GasSimulationOptions';
+export type { GasSimulationOptions } from './GasSimulationOptions';
+import { clampFinite, normalizeRange } from '../utils/numericOptions.utils';
 import GasSourceData from '../simulation/gpu/GasSourceData';
 import { GasModuleStage } from '../enums/GasModuleStage';
 import { maximumFluidResidentCapacity } from '../simulation/gpu/fluidCapacity.utils';
@@ -5,7 +8,11 @@ import { releaseSharedStorage } from '../utils/gpu/sharedStorage.utils';
 import { BenchmarkMetricType } from '../enums/BenchmarkMetricType';
 import type { SpatialGridDomain } from '../spatial/structures/spatialGridDomain.utils';
 import GasModule, {
-  type GPUGasCell, type GasGridQuery, type GasModuleContext, type GPUGasEmission, type GPUGasParticles,
+  type GPUGasCell,
+  type GasGridQuery,
+  type GasModuleContext,
+  type GPUGasEmission,
+  type GPUGasParticles,
 } from './GasModule';
 import SpatialEffect from '../spatial/effects/SpatialEffect';
 import GasAffector from '../spatial/effects/GasAffector';
@@ -22,25 +29,53 @@ import tagsIntersect from '../core/tags/tagsIntersect';
 import { sampleGasEffectGPU } from '../simulation/gpu/gasSpatialEffects.utils';
 import * as THREE from 'three';
 import {
-  Storage3DTexture, StorageBufferAttribute, type ComputeNode, type Node, type WebGPURenderer,
+  Storage3DTexture,
+  StorageBufferAttribute,
+  type ComputeNode,
+  type Node,
+  type WebGPURenderer,
 } from 'three/webgpu';
 import {
-  Fn, If, Loop, atomicMax, atomicMin, atomicStore, clamp, float, floatBitsToUint, instanceIndex, int, ivec3,
-  max, min, mix, pow, storage, storageTexture, texture3D, textureStore, uint, uniform, vec3, vec4,
+  Fn,
+  If,
+  Loop,
+  atomicMax,
+  atomicMin,
+  atomicStore,
+  clamp,
+  float,
+  floatBitsToUint,
+  instanceIndex,
+  int,
+  ivec3,
+  max,
+  min,
+  mix,
+  pow,
+  storage,
+  storageTexture,
+  texture3D,
+  textureStore,
+  uint,
+  uniform,
+  vec3,
+  vec4,
 } from 'three/tsl';
 import type {
-  GPUParticleLike, GPUParticleRenderBufferState, GPUParticleUpdateContext,
+  GPUParticleLike,
+  GPUParticleRenderBufferState,
+  GPUParticleUpdateContext,
 } from '../simulation/gpu/Particle';
 import prepareComputePrograms from '../utils/gpu/prepareComputePrograms';
 import { readFluidBrickStates } from '../simulation/gpu/readFluidBrickStates';
 import { GUARD_PREDICTION_HORIZON, type FluidGuardSource } from '../simulation/gpu/FluidGuardPrediction';
 import ParticleSpatialGrid, { type ParticleSpatialGridRenderer } from '../spatial/structures/ParticleSpatialGrid';
-import { generateGPUParticleNoise4D } from '../utils/noise.utils';
+import { generateGPUParticleNoiseVector } from '../utils/noise.utils';
 import type { VolumeField } from '../rendering/volumeField.types';
 import type { VolumeFieldProvider } from '../rendering/volumeField.types';
 import type { ValueByParameter } from '../values/valueByParameter.types';
 import type { DynamicValue } from '../values/dynamicValue.types';
-import FluidSimulation, { type FluidSimulationOptions } from './FluidSimulation';
+import FluidSimulation from './FluidSimulation';
 import SparseVolumeGrid from '../spatial/structures/gpu/SparseVolumeGrid';
 import FluidPressureProjection from '../simulation/gpu/FluidPressureProjection';
 import StagedGPUAllocation from '../utils/gpu/StagedGPUAllocation';
@@ -50,6 +85,18 @@ import { pressureAutoPolicy, pressureHierarchy, selectPressureSolver } from '../
 import type { MultigridOptions } from '../simulation/multigrid.types';
 import { AdvectionMethod } from '../enums/AdvectionMethod';
 import { gasSourceQueryRadius, gasSourceWeight } from '../simulation/gpu/gasSource.utils';
+
+const COMPUTE_NAMES = {
+  GAS_BOUNDARY_MASS_HANDOFF: 'rzmps.gas.boundaryMassHandoff',
+  GAS_UNCOVERED_VELOCITY: 'rzmps.gas.uncoveredVelocity',
+  GAS_UNCOVERED_VELOCITY_COMMIT: 'rzmps.gas.uncoveredVelocityCommit',
+} as const;
+
+enum GasEffectPhase {
+  Velocity = 'velocity',
+  Scalars = 'scalars',
+  Visual = 'visual',
+}
 
 interface GasPool {
   attributes: StorageBufferAttribute[];
@@ -71,91 +118,19 @@ type Vec4Storage = { element(index: Node | number): Node<'vec4'> };
 type AtomicUintStorage = { element(index: Node | number): Node<'uint'> };
 type FloatUniform = Node<'float'> & { value: number };
 
-const behaviorCoefficients = [
-  'turbulenceNoiseStrength', 'vorticityStrength', 'densityDissipation', 'temperatureDissipation',
-  'velocityDissipation', 'colorDissipation', 'turbulenceNoiseFrequency',
-] as const;
-type BehaviorCoefficient = typeof behaviorCoefficients[number];
-type BehaviorState = { temperature?: Node<'float'>; density?: Node<'float'> };
-
-export interface GasSimulationOptions extends FluidSimulationOptions {
-  /** Discover all compatible SpatialEffects, including force fields. Defaults to false. */
-  supportSpatialEffects?: boolean;
-  /** Opt into sampling ordinary ParticleForceFields directly on gas cells. Defaults to false. */
-  supportForceFields?: boolean;
-  /** Physical specific-temperature interval shared by simulation modifiers, independent of rendering. */
-  temperatureRange: [number, number];
-  /** Physical density interval shared by simulation modifiers, independent of rendering. */
-  densityRange: [number, number];
-  /** Nonnegative temperature-driven turbulenceNoiseStrength multiplier. Omitted means no shader evaluation. */
-  turbulenceNoiseStrengthByTemperature?: ValueByParameter<number>;
-  /** Nonnegative density-driven multiplier of turbulenceNoiseStrength; omitted means one without shader evaluation. */
-  turbulenceNoiseStrengthByDensity?: ValueByParameter<number>;
-  /** Nonnegative temperature-driven multiplier of vorticityStrength; omitted means one without shader evaluation. */
-  vorticityStrengthByTemperature?: ValueByParameter<number>;
-  /** Nonnegative density-driven multiplier of vorticityStrength; omitted means one without shader evaluation. */
-  vorticityStrengthByDensity?: ValueByParameter<number>;
-  /** Nonnegative temperature-driven multiplier of densityDissipation; omitted means one without shader evaluation. */
-  densityDissipationByTemperature?: ValueByParameter<number>;
-  /** Nonnegative density-driven multiplier of densityDissipation; omitted means one without shader evaluation. */
-  densityDissipationByDensity?: ValueByParameter<number>;
-  /** Nonnegative temperature multiplier of temperatureDissipation; omitted means no shader evaluation. */
-  temperatureDissipationByTemperature?: ValueByParameter<number>;
-  /** Nonnegative density-driven multiplier of temperatureDissipation; omitted means one without shader evaluation. */
-  temperatureDissipationByDensity?: ValueByParameter<number>;
-  /** Nonnegative temperature-driven multiplier of velocityDissipation; omitted means one without shader evaluation. */
-  velocityDissipationByTemperature?: ValueByParameter<number>;
-  /** Nonnegative density-driven multiplier of velocityDissipation; omitted means one without shader evaluation. */
-  velocityDissipationByDensity?: ValueByParameter<number>;
-  /** Nonnegative temperature-driven multiplier of colorDissipation; omitted means one without shader evaluation. */
-  colorDissipationByTemperature?: ValueByParameter<number>;
-  /** Nonnegative density-driven multiplier of colorDissipation; omitted means one without shader evaluation. */
-  colorDissipationByDensity?: ValueByParameter<number>;
-  /** Nonnegative temperature-driven turbulenceNoiseFrequency multiplier. Omitted means no shader evaluation. */
-  turbulenceNoiseFrequencyByTemperature?: ValueByParameter<number>;
-  /** Nonnegative density-driven multiplier of turbulenceNoiseFrequency; omitted means one without shader evaluation. */
-  turbulenceNoiseFrequencyByDensity?: ValueByParameter<number>;
-
-  /** Explicit initial reserve. Omission derives source/receiver demand during prepare(), rounded geometrically. */
-  initialBrickCapacity: number;
-  /** Recommended default is Auto. Supplying multigrid alone implies Multigrid. */
-  pressureSolver: PressureSolver;
-  /** Optional cycle tuning; explicit pressureSolver always takes precedence. */
-  multigrid?: MultigridOptions;
-  /** Maximum resident bricks; omission uses maxActiveBricks. */
-  maxBrickCapacity: number;
-  /** Resident brick limit, also settable via maxBrickCapacity. Omission uses device and logical limits. */
-  maxActiveBricks: number;
-  /** Defaults to SemiLagrangian. MacCormack enables experimental bounded higher-order transport. */
-  advectionMethod: AdvectionMethod;
-  /** Exponential density decay rate in inverse seconds. Zero preserves density. */
-  densityDissipation: number;
-  /** Density below this value is cleared along with its temperature and color. */
-  densityCutoff: number;
-  /** Exponential specific-temperature decay rate in inverse seconds. Zero preserves temperature. */
-  temperatureDissipation: number;
-  /** Exponential accumulated-color decay rate in inverse seconds. Zero preserves color. */
-  colorDissipation: number;
-  /** Exponential velocity decay rate in inverse seconds. Zero preserves velocity. */
-  velocityDissipation: number;
-  buoyancy: number;
-  weight: number;
-  /** Emitted mass per second, multiplied by particle mass and alpha; independent of cell size. */
-  sourceStrength: number;
-  /** Velocity relaxation per unit deposited mass concentration; independent of source discretization. */
-  velocitySourceStrength: number;
-  sourceTemperature: number;
-  temperatureOverLifetime: DynamicValue<number>;
-  /** Scalar diffusivity in world units squared per second. Zero disables diffusion. */
-  scalarDiffusion: number;
-  /** Curl-confinement strength; restores small-scale rotation lost to advection. */
-  vorticityStrength: number;
-  /** Independent animated noise acceleration in simulation units per second squared. */
-  turbulenceNoiseStrength: number;
-  turbulenceNoiseFrequency: number;
-  turbulenceNoiseSpeed: number;
-  turbulenceNoiseOctaves: number;
+enum BehaviorCoefficient {
+  TurbulenceNoiseStrength = 'turbulenceNoiseStrength',
+  VorticityStrength = 'vorticityStrength',
+  DensityDissipation = 'densityDissipation',
+  TemperatureDissipation = 'temperatureDissipation',
+  VelocityDissipation = 'velocityDissipation',
+  ColorDissipation = 'colorDissipation',
+  TurbulenceNoiseFrequency = 'turbulenceNoiseFrequency',
 }
+
+const behaviorCoefficients = Object.values(BehaviorCoefficient);
+const GAS_FIELD_ATTRIBUTE_COUNT = 13;
+type BehaviorState = { temperature?: Node<'float'>; density?: Node<'float'> };
 
 class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   temperatureRange: [number, number];
@@ -182,8 +157,12 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   initialBrickCapacity: number;
   pressureSolver: PressureSolver;
   multigrid?: MultigridOptions;
-  get maxBrickCapacity(): number { return this.maxActiveBricks; }
-  set maxBrickCapacity(value: number) { this.maxActiveBricks = value; }
+  get maxBrickCapacity(): number {
+    return this.maxActiveBricks;
+  }
+  set maxBrickCapacity(value: number) {
+    this.maxActiveBricks = value;
+  }
   private autoPressureSolver = PressureSolver.Iterative;
   private requiredBrickCapacity = 0;
   private readonly initialCapacityConfigured: boolean;
@@ -191,8 +170,17 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   /** @internal Conservative initial source-support and receiver demand, before any births. */
   readonly initialCapacityDemand = { bricks: 0, capacity: 0 };
   /** @internal Compact asynchronous snapshots; no GUI tuning fields. */
-  readonly brickDiagnostics = { frame: 0, observedAt: 0, requested: 0, resident: 0,
-    unfulfilled: 0, fresh: 0, released: 0, activeDispatch: 0, priorityDemand: [] as number[] };
+  readonly brickDiagnostics = {
+    frame: 0,
+    observedAt: 0,
+    requested: 0,
+    resident: 0,
+    unfulfilled: 0,
+    fresh: 0,
+    released: 0,
+    activeDispatch: 0,
+    priorityDemand: [] as number[],
+  };
   private guardBehaviorKey = '';
   private guardGasKeys = new WeakMap<object, object>();
   private guardGrid?: SparseVolumeGrid;
@@ -223,6 +211,7 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   densityDissipation: number;
   densityCutoff: number;
   temperatureDissipation: number;
+  /** Specific color relaxation toward white, revealing VolumeRenderer.color. Zero preserves particle color. */
   colorDissipation: number;
   velocityDissipation: number;
   buoyancy: number;
@@ -260,7 +249,9 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   private readonly occupiedGasBounds = new THREE.Box3();
   private maximaMinimum = new THREE.Vector3();
   private maximaCellSize = 1;
-  protected override get automaticFieldBounds(): THREE.Box3 { return this.occupiedGasBounds; }
+  protected override get automaticFieldBounds(): THREE.Box3 {
+    return this.occupiedGasBounds;
+  }
 
   private maximaAttribute!: StorageBufferAttribute;
   private maxima!: AtomicUintStorage;
@@ -321,13 +312,16 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   private effectNodes = new Map<string, WeakMap<object, ComputeNode>>();
   private visualStateNodes = new WeakMap<object, ComputeNode>();
 
+  // Module lifecycle and spatial-effect discovery
   public override prepare(context: ModuleExecutionContext): void {
     super.prepare(context);
     this.prepareGasEffects(context.system);
   }
 
   /** Virtual shorthand for broad discovery through the existing requirement list. */
-  get supportSpatialEffects(): boolean { return this.requireSpatialEffects?.includes(SpatialEffect) ?? false; }
+  get supportSpatialEffects(): boolean {
+    return this.requireSpatialEffects?.includes(SpatialEffect) ?? false;
+  }
   set supportSpatialEffects(enabled: boolean) {
     const requirements = this.requireSpatialEffects ?? [];
     this.requireSpatialEffects = enabled
@@ -348,28 +342,52 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
 
   private prepareGasEffects(system: ParticleSystem): void {
     this.initializers = GasModule.collect(system, this.tags, GasModuleStage.Initialization);
-    for (const module of this.initializers) {
-      if (!module.initializeGPU) throw new Error('GasModule.initialize requires initializeGPU for GPU gas simulation.');
-    }
+    this.initializers = this.initializers.filter(module => module.initializeGPU != null);
     this.initializationKey = this.initializers.map(module => module.graphKey(GasModuleStage.Initialization)).join('|');
     this.gasModules = GasModule.collect(system, this.tags, GasModuleStage.Simulation);
     this.gasModulesKey = this.gasModules.map(module => module.graphKey(GasModuleStage.Simulation)).join('|');
     const affectors = new Set(this.spatialEffects.get(GasAffector));
-    const effects = this.spatialEffects.filter(effect => effect.visible && effect.supportsGPU
-      && (effect.modifiesParticles || affectors.has(effect as GasAffector))
-      && (!this.tags?.length || !effect.tags?.length || tagsIntersect(this.tags, effect.tags)))
+    const effects = this.spatialEffects
+      .filter(
+        effect =>
+          effect.visible &&
+          effect.supportsGPU &&
+          (effect.modifiesParticles || affectors.has(effect as GasAffector)) &&
+          (!this.tags?.length || !effect.tags?.length || tagsIntersect(this.tags, effect.tags)),
+      )
       .sort((a, b) => a.priority - b.priority);
     for (const effect of effects) {
       effect.syncGPUTransform(system);
       if (effect instanceof GasAffector) effect.evaluateDynamicGPU.sync();
     }
-    const key = effects.map(effect => [effect.uuid, effect.version, effect.priority, effect.feather,
-      effect.inverted, effect.geometry?.uuid, effect.bakedFieldResolution, effect.updatePolicy,
-      effect.tags?.join(','),
-      effect instanceof GasAffector ? [effect.evaluateDynamicGPU.version, effect.colorRate,
-        ...['density', 'densityMultiplier', 'temperature', 'velocity', 'drag', 'color']
-          .map(name => effect[name as keyof GasAffector] != null)] : '',
-    ].join(':')).join('|') + `:${this.tags?.join(',')}`;
+    const key =
+      effects
+        .map(effect =>
+          [
+            effect.uuid,
+            effect.version,
+            effect.priority,
+            effect.feather,
+            effect.inverted,
+            effect.geometry?.uuid,
+            effect.bakedFieldResolution,
+            effect.updatePolicy,
+            effect.tags?.join(','),
+            effect instanceof GasAffector
+              ? [
+                  effect.evaluateDynamicGPU.version,
+                  effect.colorRate,
+                  effect.density != null,
+                  effect.densityMultiplier != null,
+                  effect.temperature != null,
+                  effect.velocity != null,
+                  effect.drag != null,
+                  effect.color != null,
+                ]
+              : '',
+          ].join(':'),
+        )
+        .join('|') + `:${this.tags?.join(',')}`;
     this.permanentEffects = effects.filter(effect => effect.priority < 0);
     this.transientEffects = effects.filter(effect => effect.priority >= 0);
     if (key === this.spatialEffectsKey) return;
@@ -382,61 +400,101 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
 
   /** Each effect uses a small independent binding set; no effects means no additional cell dispatch. */
   private applySpatialEffects(
-    phase: 'velocity' | 'scalars' | 'visual', density: Vec4Storage, color: Vec4Storage,
-    velocity: Vec4Storage, context: GPUParticleUpdateContext, renderer: ParticleSpatialGridRenderer,
+    phase: GasEffectPhase,
+    density: Vec4Storage,
+    color: Vec4Storage,
+    velocity: Vec4Storage,
+    context: GPUParticleUpdateContext,
+    renderer: ParticleSpatialGridRenderer,
   ): void {
-    const effects = phase === 'visual' ? this.transientEffects : this.permanentEffects;
+    const effects = phase === GasEffectPhase.Visual ? this.transientEffects : this.permanentEffects;
     const mask = context.system.getGPUFilterTagMask(this.tags) ?? 0xffffffff;
     for (const effect of effects) {
       const key = `${effect.uuid}:${phase}`;
       let nodes = this.effectNodes.get(key);
-      if (!nodes) { nodes = new WeakMap(); this.effectNodes.set(key, nodes); }
-      const node = nodes.get(density) ?? this.computeCells(index => {
-        If(this.isSolid(index).not(), () => {
-          const original = density.element(index).toVar();
-          const originalColor = color.element(index).toVar();
-          // Visual velocity occupies otherwise unused components of the two existing visual planes.
-          const initialVelocity = phase === 'visual'
-            ? vec3(original.zw, originalColor.w) : velocity.element(index).xyz;
-          const cell: GasCellGPU = {
-            position: this.cellCenter(this.cellCoordinate(index)),
-            density: original.x.toVar(), temperature: original.y.div(original.x.max(1e-6)).toVar(),
-            color: original.x.greaterThan(1e-6)
-              .select(originalColor.xyz.div(original.x.max(1e-6)), vec3(1)).toVar(),
-            velocity: initialVelocity.toVar(),
-          };
-          sampleGasEffectGPU(effect, cell, index, this.cellSizeNode, mask, context);
-          if (phase === 'velocity') velocity.element(index).assign(vec4(this.clampVelocity(cell.velocity), 0));
-          else {
-            const kept = cell.density.greaterThan(0);
-            density.element(index).assign(vec4(cell.density, cell.temperature.mul(cell.density),
-              phase === 'visual' ? cell.velocity.xy : vec3(0).xy));
-            color.element(index).assign(vec4(kept.select(cell.color.mul(cell.density), vec3(0)),
-              phase === 'visual' ? cell.velocity.z : float(0)));
-          }
+      if (!nodes) {
+        nodes = new WeakMap();
+        this.effectNodes.set(key, nodes);
+      }
+      const node =
+        nodes.get(density) ??
+        this.computeCells(index => {
+          If(this.isSolid(index).not(), () => {
+            const original = density.element(index).toVar();
+            const originalColor = color.element(index).toVar();
+            // Visual velocity occupies otherwise unused components of the two existing visual planes.
+            const initialVelocity =
+              phase === GasEffectPhase.Visual ? vec3(original.zw, originalColor.w) : velocity.element(index).xyz;
+            const cell: GasCellGPU = {
+              position: this.cellCenter(this.cellCoordinate(index)),
+              density: original.x.toVar(),
+              temperature: original.y.div(original.x.max(1e-6)).toVar(),
+              color: original.x
+                .greaterThan(1e-6)
+                .select(originalColor.xyz.div(original.x.max(1e-6)), vec3(1))
+                .toVar(),
+              velocity: initialVelocity.toVar(),
+            };
+            sampleGasEffectGPU(effect, cell, index, this.cellSizeNode, mask, context);
+            if (phase === GasEffectPhase.Velocity)
+              velocity.element(index).assign(vec4(this.clampVelocity(cell.velocity), 0));
+            else {
+              const kept = cell.density.greaterThan(0);
+              density
+                .element(index)
+                .assign(
+                  vec4(
+                    cell.density,
+                    cell.temperature.mul(cell.density),
+                    phase === GasEffectPhase.Visual ? cell.velocity.xy : vec3(0).xy,
+                  ),
+                );
+              color
+                .element(index)
+                .assign(
+                  vec4(
+                    kept.select(cell.color.mul(cell.density), vec3(0)),
+                    phase === GasEffectPhase.Visual ? cell.velocity.z : float(0),
+                  ),
+                );
+            }
+          });
         });
-      });
       nodes.set(density, node);
       this.benchmarks.span(`spatialEffects:${phase}`, () => renderer.compute(node));
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // function Object() { [native code] }
+  // ---------------------------------------------------------------------------
+
+  // Construction and simulation controls
   constructor(options: Partial<GasSimulationOptions> = {}) {
     super({
       ...options,
       // Colliders remain native solver boundaries; ordinary particle modifiers require an explicit opt-in.
-      requireSpatialEffects: [...new Set([FluidCollider,
-        ...(acceptMultiple(options.requireSpatialEffects) ?? [])])],
+      requireSpatialEffects: [...new Set([FluidCollider, ...(acceptMultiple(options.requireSpatialEffects) ?? [])])],
       automaticPadding: options.automaticPadding ?? true,
     });
     if (options.supportForceFields !== undefined) this.supportForceFields = options.supportForceFields;
     if (options.supportSpatialEffects !== undefined) this.supportSpatialEffects = options.supportSpatialEffects;
     this.temperatureRange = [...(options.temperatureRange ?? [0, 1])];
     this.densityRange = [...(options.densityRange ?? [0, 1])];
-    for (const name of behaviorCoefficients) {
-      this[`${name}ByTemperature`] = options[`${name}ByTemperature`];
-      this[`${name}ByDensity`] = options[`${name}ByDensity`];
-    }
+    this.turbulenceNoiseStrengthByTemperature = options.turbulenceNoiseStrengthByTemperature;
+    this.turbulenceNoiseStrengthByDensity = options.turbulenceNoiseStrengthByDensity;
+    this.vorticityStrengthByTemperature = options.vorticityStrengthByTemperature;
+    this.vorticityStrengthByDensity = options.vorticityStrengthByDensity;
+    this.densityDissipationByTemperature = options.densityDissipationByTemperature;
+    this.densityDissipationByDensity = options.densityDissipationByDensity;
+    this.temperatureDissipationByTemperature = options.temperatureDissipationByTemperature;
+    this.temperatureDissipationByDensity = options.temperatureDissipationByDensity;
+    this.velocityDissipationByTemperature = options.velocityDissipationByTemperature;
+    this.velocityDissipationByDensity = options.velocityDissipationByDensity;
+    this.colorDissipationByTemperature = options.colorDissipationByTemperature;
+    this.colorDissipationByDensity = options.colorDissipationByDensity;
+    this.turbulenceNoiseFrequencyByTemperature = options.turbulenceNoiseFrequencyByTemperature;
+    this.turbulenceNoiseFrequencyByDensity = options.turbulenceNoiseFrequencyByDensity;
     this.syncBehaviorParameters();
     this.advectionMethod = options.advectionMethod ?? AdvectionMethod.SemiLagrangian;
     this.densityDissipation = Math.max(0, options.densityDissipation ?? 0.6);
@@ -457,31 +515,43 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     this.turbulenceNoiseSpeed = options.turbulenceNoiseSpeed ?? 0.2;
     this.turbulenceNoiseOctaves = Math.max(1, Math.floor(options.turbulenceNoiseOctaves ?? 2));
 
-    this.pressureSolver = options.pressureSolver
-      ?? (options.multigrid !== undefined ? PressureSolver.Multigrid : PressureSolver.Auto);
+    this.pressureSolver =
+      options.pressureSolver ?? (options.multigrid !== undefined ? PressureSolver.Multigrid : PressureSolver.Auto);
     this.multigrid = options.multigrid;
     this.initialCapacityConfigured = options.initialBrickCapacity !== undefined;
     this.maxActiveBricks = options.maxBrickCapacity ?? options.maxActiveBricks ?? Number.MAX_SAFE_INTEGER;
     // A single bootstrap slot avoids treating a fixed reserve as initial physical-support demand.
     // prepareResources measures source/receiver support before the simulation becomes visible.
     this.initialBrickCapacity = options.initialBrickCapacity ?? 1;
-    if (!Number.isSafeInteger(this.initialBrickCapacity) || this.initialBrickCapacity < 1
-      || !Number.isSafeInteger(this.maxActiveBricks) || this.maxActiveBricks < this.initialBrickCapacity) {
-      throw new RangeError('Gas brick capacities must be positive integers with initial <= maximum.');
-    }
-    this.volumeGrid = new SparseVolumeGrid({ ...this.spatialGridOptions, bounds: this.bounds },
-      Math.min(this.initialBrickCapacity,
-        this.gridDimensions.x * this.gridDimensions.y * this.gridDimensions.z
-        / (2 ** this.spatialGridOptions!.cellSubdivisions!) ** 3), this.gridDimensions);
-    this.benchmarks.register('allocatedBricks', { type: BenchmarkMetricType.Gauge,
-      get: () => this.volumeGrid.capacity });
-    this.benchmarks.register('peakAllocatedBytes', { type: BenchmarkMetricType.Gauge, unit: 'bytes',
-      get: () => this.peakAllocatedBytes = Math.max(this.peakAllocatedBytes, this.allocatedBytes) });
+    this.maxActiveBricks = Math.round(
+      clampFinite(this.maxActiveBricks, 1, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER),
+    );
+    this.initialBrickCapacity = Math.round(clampFinite(this.initialBrickCapacity, 1, this.maxActiveBricks, 1));
+    this.volumeGrid = new SparseVolumeGrid(
+      { ...this.spatialGridOptions, bounds: this.bounds },
+      Math.min(
+        this.initialBrickCapacity,
+        (this.gridDimensions.x * this.gridDimensions.y * this.gridDimensions.z) /
+          (2 ** this.spatialGridOptions!.cellSubdivisions!) ** 3,
+      ),
+      this.gridDimensions,
+    );
+    this.benchmarks.register('allocatedBricks', {
+      type: BenchmarkMetricType.Gauge,
+      get: () => this.volumeGrid.capacity,
+    });
+    this.benchmarks.register('peakAllocatedBytes', {
+      type: BenchmarkMetricType.Gauge,
+      unit: 'bytes',
+      get: () => (this.peakAllocatedBytes = Math.max(this.peakAllocatedBytes, this.allocatedBytes)),
+    });
     this.benchmarks.register('growthEvents', { type: BenchmarkMetricType.Counter, get: () => this.growthEvents });
-    this.benchmarks.register('allocatedBytes', { type: BenchmarkMetricType.Gauge, unit: 'bytes',
-        get: () => this.allocatedBytes });
-    this.sparseStructureKey = [this.volumeGrid.brickSubdivisions,
-      this.volumeGrid.cellSubdivisions].join('|');
+    this.benchmarks.register('allocatedBytes', {
+      type: BenchmarkMetricType.Gauge,
+      unit: 'bytes',
+      get: () => this.allocatedBytes,
+    });
+    this.sparseStructureKey = [this.volumeGrid.brickSubdivisions, this.volumeGrid.cellSubdivisions].join('|');
     this.resizeGridFields(this.volumeGrid.cellCount);
     this.allocateGasFields();
     this.exportDimensions.value.copy(this.gridDimensions);
@@ -507,7 +577,9 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     };
   }
 
-  protected override get gridFieldCellCount(): number { return 1; }
+  protected override get gridFieldCellCount(): number {
+    return 1;
+  }
 
   /** Density field available to volume renderers and other field consumers. */
   public getVolumeField(): VolumeField {
@@ -525,8 +597,7 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
       const weight = coverage.x.mul(coverage.y).mul(coverage.z).toVar();
       const value = vec3(0).toVar();
       If(weight.greaterThan(0), () => {
-        const uv = coordinate.clamp(vec3(0), this.exportDimensions.sub(1)).add(0.5)
-          .div(this.exportTextureDimensions);
+        const uv = coordinate.clamp(vec3(0), this.exportDimensions.sub(1)).add(0.5).div(this.exportTextureDimensions);
         value.assign(sampler.sample(uv).level(float(0)).xyz.mul(weight));
       });
       return value;
@@ -537,6 +608,10 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   public getVolumeColorField(): VolumeField {
     return this.colorField;
   }
+
+  // ---------------------------------------------------------------------------
+  // GPU preparation and startup demand
+  // ---------------------------------------------------------------------------
 
   public override async prepareResources(
     system: import('../core/ParticleSystem').default,
@@ -556,7 +631,10 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     textures.initTexture?.(this.colorTexture);
     textures.initTexture?.(this.velocityTexture);
     await this.getPressureProjection().prepare(
-      renderer, this.velocityNext, this.velocityCurrent, this.pressureIterations,
+      renderer,
+      this.velocityNext,
+      this.velocityCurrent,
+      this.pressureIterations,
     );
     const compiler = renderer as ParticleSpatialGridRenderer & {
       compileComputeAsync?: (nodes: ComputeNode[]) => Promise<void>;
@@ -567,60 +645,72 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     ]);
     if (compiler.compileComputeAsync) await this.prepareTransport(system, renderer);
     await this.prepareGuardResources(system, renderer);
-
   }
 
   /** Measure source geometry at birth, not the empty rectangular guard domain or future particle trajectories. */
   private async prepareInitialCapacity(system: ParticleSystem, renderer: ParticleSpatialGridRenderer): Promise<void> {
     if (this.initialCapacityPrepared || this.sparseReadFrame || this.initialCapacityConfigured) return;
-    const maximum = this.maximumResidentCapacity(renderer), requested = new Set<string>();
+    const maximum = this.maximumResidentCapacity(renderer),
+      requested = new Set<string>();
     const brick = this.volumeGrid.brickSize;
     const support = (bounds: THREE.Box3) => {
       if (bounds.isEmpty() || ![...bounds.min.toArray(), ...bounds.max.toArray()].every(Number.isFinite)) return;
       const low = bounds.min.clone().divideScalar(brick).floor().addScalar(-1);
       const high = bounds.max.clone().divideScalar(brick).floor().addScalar(1);
-      for (let z = low.z; z <= high.z; z++) for (let y = low.y; y <= high.y; y++) {
-        for (let x = low.x; x <= high.x; x++) {
-          requested.add(`${x},${y},${z}`);
-          if (requested.size >= maximum) return;
+      for (let z = low.z; z <= high.z; z++)
+        for (let y = low.y; y <= high.y; y++) {
+          for (let x = low.x; x <= high.x; x++) {
+            requested.add(`${x},${y},${z}`);
+            if (requested.size >= maximum) return;
+          }
         }
-      }
     };
     system.updateWorldMatrix(true, false);
     const toSimulation = system.getSimulationToWorldMatrix().clone().invert();
     for (const emitter of system.emitters) {
       if (this.tags && emitter.tags && !tagsIntersect(this.tags, emitter.tags)) continue;
-      if (!(maxDynamicNumber(emitter.rate) > 0 || maxDynamicNumber(emitter.rateOverDistance) > 0
-        || emitter.bursts.some(burst => maxDynamicNumber(burst.count) > 0))) {
+      if (
+        !(
+          maxDynamicNumber(emitter.rate) > 0 ||
+          maxDynamicNumber(emitter.rateOverDistance) > 0 ||
+          emitter.bursts.some(burst => maxDynamicNumber(burst.count) > 0)
+        )
+      ) {
         continue;
       }
-      const source = emitter.source, initial = emitter.initialValues;
+      const source = emitter.source,
+        initial = emitter.initialValues;
       source.updateWorldMatrix(true, false);
       source.geometry.computeBoundingBox();
       if (!source.geometry.boundingBox) continue;
       const bounds = source.geometry.boundingBox.clone().applyMatrix4(source.matrix);
       const position = typeof initial.position === 'function' ? initial.position(0) : initial.position;
       const scale = typeof initial.scale === 'function' ? initial.scale(0) : initial.scale;
-      const lowScale = minDynamicVector(scale ?? 1), highScale = maxDynamicVector(scale ?? 1);
-      const radius = Math.max(this.cellSize, ...lowScale.toArray().map(Math.abs),
-        ...highScale.toArray().map(Math.abs)) * 0.5;
+      const lowScale = minDynamicVector(scale ?? 1),
+        highScale = maxDynamicVector(scale ?? 1);
+      const radius =
+        Math.max(this.cellSize, ...lowScale.toArray().map(Math.abs), ...highScale.toArray().map(Math.abs)) * 0.5;
       bounds.min.add(minDynamicVector(position));
       bounds.max.add(maxDynamicVector(position));
       bounds.expandByScalar(Math.max(radius, this.cellSize));
       bounds.applyMatrix4(toSimulation.clone().multiply(source.parent?.matrixWorld ?? system.matrixWorld));
       support(bounds);
     }
-    for (const particle of system.particles) if (particle.alive) {
-      const size = particle.scale.clone();
-      size.set(Math.abs(size.x), Math.abs(size.y), Math.abs(size.z)).max(new THREE.Vector3().setScalar(this.cellSize));
-      support(new THREE.Box3().setFromCenterAndSize(particle.position, size));
-    }
+    for (const particle of system.particles)
+      if (particle.alive) {
+        const size = particle.scale.clone();
+        size
+          .set(Math.abs(size.x), Math.abs(size.y), Math.abs(size.z))
+          .max(new THREE.Vector3().setScalar(this.cellSize));
+        support(new THREE.Box3().setFromCenterAndSize(particle.position, size));
+      }
     this.initialCapacityDemand.bricks = requested.size;
     const desired = Math.min(maximum, 2 ** Math.ceil(Math.log2(Math.max(1, requested.size))));
     if (desired > this.volumeGrid.capacity) {
       const context = system.gpuSimulation.prepareContext(renderer as WebGPURenderer);
       const grid = this.getParticleSpatialGrid(system)!;
-      this.poolContext = context; this.poolParticleGrid = grid;
+      this.poolContext = context;
+      this.poolParticleGrid = grid;
       this.ensurePoolAllocation(renderer, context, grid);
       this.fieldAttributes.forEach(attribute => initializeStorageAttribute(renderer, attribute, false));
       this.poolAllocation!.request(desired);
@@ -634,30 +724,56 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   }
 
   /** Capture predictable ping-pong/source/export variants against persistent particle bindings. */
-  private async prepareTransport(system: import('../core/ParticleSystem').default,
-    renderer: ParticleSpatialGridRenderer, staged = false,
-    compile?: (nodes: ComputeNode[]) => Promise<void>): Promise<void> {
+  private async prepareTransport(
+    system: import('../core/ParticleSystem').default,
+    renderer: ParticleSpatialGridRenderer,
+    staged = false,
+    compile?: (nodes: ComputeNode[]) => Promise<void>,
+  ): Promise<void> {
     const native = renderer as WebGPURenderer;
     const context = system.gpuSimulation.prepareContext(native);
     const grid = this.getParticleSpatialGrid(system)!;
-    const nodes: ComputeNode[] = [], original = renderer.compute;
-    const density = this.densityCurrent, color = this.colorCurrent;
-    const nextDensity = this.densityNext, nextColor = this.colorNext;
-    const densityVersion = this.density.version, colorVersion = this.colorField.version;
+    const nodes: ComputeNode[] = [],
+      original = renderer.compute;
+    const density = this.densityCurrent,
+      color = this.colorCurrent;
+    const nextDensity = this.densityNext,
+      nextColor = this.colorNext;
+    const densityVersion = this.density.version,
+      colorVersion = this.colorField.version;
     const previousPreparing = this.preparingPool;
     const collect = () => {
-      renderer.compute = value => { nodes.push(...(Array.isArray(value) ? value : [value])); };
+      renderer.compute = value => {
+        nodes.push(...(Array.isArray(value) ? value : [value]));
+      };
       try {
         if (!staged) grid.rebuild(renderer, context.buffers);
         this.volumeGrid.updateDispatch(renderer);
-        this.volumeGrid.rebuild(context, renderer, this.densityCurrent, this.velocityCurrent,
-          this.boundsMinNode, this.cellSizeNode, this.densityCutoffNode, system.getGPUFilterTagMask(this.tags));
+        this.volumeGrid.rebuild(
+          context,
+          renderer,
+          this.densityCurrent,
+          this.velocityCurrent,
+          this.boundsMinNode,
+          this.cellSizeNode,
+          this.densityCutoffNode,
+          system.getGPUFilterTagMask(this.tags),
+        );
         this.clearNewBricks(renderer);
         if (this.advectionMethod === AdvectionMethod.MacCormack) this.ensureAdvectionFields();
         if (!staged) this.syncSimulationUniforms();
         this.preparingPool = true;
         this.getPressureProjection().forPreparation(() => {
-          for (let phase = 0; phase < 2; phase++) this.computeTransport(context, renderer, grid);
+          // Diffusion/custom rules can swap twice per step and finish on their original buffer.
+          // Select both inputs explicitly: quality migration flips identity independently of transport.
+          for (let phase = 0; phase < 2; phase++) {
+            this.densityCurrent = phase === 0 ? density : nextDensity;
+            this.densityNext = phase === 0 ? nextDensity : density;
+            this.colorCurrent = phase === 0 ? color : nextColor;
+            this.colorNext = phase === 0 ? nextColor : color;
+            this.initializeMovingBoundaryState(renderer);
+            this.computeTransport(context, renderer, grid);
+          }
         });
         if (system.renderers.some(component => component.supportsGPUInput)) {
           const render = system.gpuSimulation.prepareRenderBuffers(native);
@@ -668,31 +784,43 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
           this.renderGPU(context, render, renderer, grid);
         }
       } finally {
-        renderer.compute = original; this.preparingPool = previousPreparing;
-        this.densityCurrent = density; this.densityNext = nextDensity;
-        this.colorCurrent = color; this.colorNext = nextColor;
-        this.density.version = densityVersion; this.colorField.version = colorVersion;
+        renderer.compute = original;
+        this.preparingPool = previousPreparing;
+        this.densityCurrent = density;
+        this.densityNext = nextDensity;
+        this.colorCurrent = color;
+        this.colorNext = nextColor;
+        this.density.version = densityVersion;
+        this.colorField.version = colorVersion;
       }
     };
     this.volumeGrid.capturePreparation(collect);
-    await this.benchmarks.spanAsync('transportPipelinePreparation',
-      () => compile ? compile([...new Set(nodes)]) : native.compileComputeAsync([...new Set(nodes)]));
+    await this.benchmarks.spanAsync('transportPipelinePreparation', () =>
+      compile ? compile([...new Set(nodes)]) : native.compileComputeAsync([...new Set(nodes)]),
+    );
   }
 
   /** Internal debug-grid access, not part of the public module contract. @internal */
-  protected override get visualizationGrid(): SparseVolumeGrid | undefined { return this.volumeGrid; }
+  protected override get visualizationGrid(): SparseVolumeGrid | undefined {
+    return this.volumeGrid;
+  }
 
+  // ---------------------------------------------------------------------------
+  // Simulation stepping
+  // ---------------------------------------------------------------------------
+
+  // Simulation stepping and source transport
   public override computeGPU(
     context: GPUParticleUpdateContext,
     renderer: ParticleSpatialGridRenderer,
     grid?: ParticleSpatialGrid,
   ): void {
-    if (!grid) throw new Error('GasSimulation requires a GPU spatial grid.');
+    if (!grid) return;
     if (!Object.values(PressureSolver).includes(this.pressureSolver as PressureSolver)) {
-      throw new RangeError('Unknown gas pressureSolver.');
+      this.pressureSolver = PressureSolver.Auto;
     }
     if (!Object.values(AdvectionMethod).includes(this.advectionMethod as AdvectionMethod)) {
-      throw new RangeError('Unknown gas advectionMethod.');
+      this.advectionMethod = AdvectionMethod.SemiLagrangian;
     }
     super.computeGPU(context, renderer, grid);
     this.ensureGridResolution(renderer, grid);
@@ -710,55 +838,175 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     this.refreshBounds(grid, renderer);
     this.volumeGrid.bounds.copy(this.bounds);
     this.benchmarks.span('brickActivation', () => {
-      this.volumeGrid.rebuild(context, renderer, this.densityCurrent, this.velocityCurrent,
-        this.boundsMinNode, this.cellSizeNode, this.densityCutoffNode,
-        context.system.getGPUFilterTagMask(this.tags), this.pendingPreviousBounds, 3, this.pendingPreviousGrid,
-        this.sparseReadFrame + 1);
+      this.volumeGrid.rebuild(
+        context,
+        renderer,
+        this.densityCurrent,
+        this.velocityCurrent,
+        this.boundsMinNode,
+        this.cellSizeNode,
+        this.densityCutoffNode,
+        context.system.getGPUFilterTagMask(this.tags),
+        this.pendingPreviousBounds,
+        3,
+        this.pendingPreviousGrid,
+        this.sparseReadFrame + 1,
+      );
     });
-    if ((++this.sparseReadFrame % 60 === 0 || this.benchmarks.enabled || this.volumeGrid.capacity < Math.min(
-      this.maxActiveBricks, this.volumeGrid.brickCount,
-    )) && !this.sparseReadPending) {
+    if (
+      (++this.sparseReadFrame % 60 === 0 ||
+        this.benchmarks.enabled ||
+        this.volumeGrid.capacity < Math.min(this.maxActiveBricks, this.volumeGrid.brickCount)) &&
+      !this.sparseReadPending
+    ) {
       this.sparseReadPending = true;
       const volumeGrid = this.volumeGrid;
-      void this.readGridDiagnostics(renderer).then(diagnostics => {
-        if (volumeGrid !== this.volumeGrid) return;
-        Object.assign(this.brickDiagnostics, { frame: diagnostics.frame, observedAt: performance.now(),
-          requested: diagnostics.requestedBricks, resident: diagnostics.activeBricks,
-          unfulfilled: diagnostics.overflowedBricks, fresh: diagnostics.freshBricks,
-          released: diagnostics.releasedBricks, activeDispatch: diagnostics.activeDispatchEntries,
-          priorityDemand: diagnostics.priorityDemand });
-        this.requiredBrickCapacity = this.capacityDemand(diagnostics.requestedBricks,
-          this.poolAllocation?.metrics.preparationMs, volumeGrid.capacity, 1 / 30);
-        this.benchmarks.set('activeBricks', diagnostics.activeBricks);
-        if (diagnostics.overflowedBricks > 0 && this.volumeGrid.capacity >= this.maxActiveBricks
-          && !this.sparseOverflowReported) {
-          this.sparseOverflowReported = true;
-          console.warn('GasSimulation sparse brick budget exceeded; increase maxActiveBricks.', diagnostics);
-        }
-      }).catch(() => {
-        // Readback may be cancelled by teardown; it must not reject the render loop.
-      }).finally(() => { this.sparseReadPending = false; });
+      void this.readGridDiagnostics(renderer)
+        .then(diagnostics => {
+          if (volumeGrid !== this.volumeGrid) return;
+          Object.assign(this.brickDiagnostics, {
+            frame: diagnostics.frame,
+            observedAt: performance.now(),
+            requested: diagnostics.requestedBricks,
+            resident: diagnostics.activeBricks,
+            unfulfilled: diagnostics.overflowedBricks,
+            fresh: diagnostics.freshBricks,
+            released: diagnostics.releasedBricks,
+            activeDispatch: diagnostics.activeDispatchEntries,
+            priorityDemand: diagnostics.priorityDemand,
+          });
+          this.requiredBrickCapacity = this.capacityDemand(
+            diagnostics.requestedBricks,
+            this.poolAllocation?.metrics.preparationMs,
+            volumeGrid.capacity,
+            1 / 30,
+          );
+          this.benchmarks.set('activeBricks', diagnostics.activeBricks);
+          if (
+            diagnostics.overflowedBricks > 0 &&
+            this.volumeGrid.capacity >= this.maxActiveBricks &&
+            !this.sparseOverflowReported
+          ) {
+            this.sparseOverflowReported = true;
+            console.warn('GasSimulation sparse brick budget exceeded; increase maxActiveBricks.', diagnostics);
+          }
+        })
+        .catch(() => {
+          // Readback may be cancelled by teardown; it must not reject the render loop.
+        })
+        .finally(() => {
+          this.sparseReadPending = false;
+        });
     }
     if (!this.pendingPreviousBounds) this.clearNewBricks(renderer);
     this.remapFields(renderer);
     this.benchmarks.span('boundary', () => this.computeSolidField(context, renderer));
+    this.initializeMovingBoundaryState(renderer);
+    this.prepareBoundaryVolumeSource(renderer);
     this.getPressureProjection().initialize(renderer, this.velocityCurrent);
     this.computeTransport(context, renderer, grid);
     if (this.showGridHelper) this.volumeGrid.updateVisualization(renderer, this.densityCurrent, this.densityCutoffNode);
     this.updateBoundsHelper(context.system);
   }
 
+  private boundaryScalarNodes = new WeakMap<object, ComputeNode>();
+  private boundaryVelocityNode?: ComputeNode;
+  private boundaryVelocityCommitNode?: ComputeNode;
+
+  /** Conservative local handoff of displaced mass/heat/color; uncovered cells read a valid velocity snapshot. */
+  private initializeMovingBoundaryState(renderer: ParticleSpatialGridRenderer): void {
+    if (!this.boundaryStateChanged && !this.preparingPool) return;
+    const density = this.densityCurrent,
+      color = this.colorCurrent;
+    const outputDensity = this.densityNext,
+      outputColor = this.colorNext;
+    const loss = (index: Node<'uint'>) => {
+      const old = this.solidVelocity.element(index).w,
+        fluid = this.faceOpenness.element(index).w;
+      return old.greaterThan(0).select(old.sub(fluid).max(0).div(old.max(1e-6)), float(0));
+    };
+    const scalar =
+      this.boundaryScalarNodes.get(density) ??
+      this.computeCells(index => {
+        const coordinate = this.cellCoordinate(index),
+          fluid = this.faceOpenness.element(index).w;
+        const receivers = this.boundaryReceiverSum(coordinate).toVar();
+        const released = receivers.greaterThan(0).select(loss(index), 0);
+        const oldFluid = this.solidVelocity.element(index).w;
+        const uncovered = oldFluid.greaterThanEqual(0).and(oldFluid.lessThanEqual(1e-6));
+        const mass = uncovered.select(vec4(0), density.element(index).mul(float(1).sub(released))).toVar();
+        const pigment = uncovered.select(vec4(0), color.element(index).mul(float(1).sub(released))).toVar();
+        If(fluid.greaterThan(0), () => {
+          Loop(6, ({ i }) => {
+            const neighbor = this.boundaryNeighbor(coordinate, i),
+              slot = this.cellIndex(neighbor);
+            const fraction = loss(slot).toVar();
+            If(fraction.greaterThan(0), () => {
+              const weight = fraction.mul(fluid).div(this.boundaryReceiverSum(neighbor).max(1e-6));
+              mass.addAssign(density.element(slot).mul(weight));
+              pigment.addAssign(color.element(slot).mul(weight));
+            });
+          });
+        });
+        outputDensity.element(index).assign(fluid.greaterThan(0).select(mass, vec4(0)));
+        outputColor.element(index).assign(fluid.greaterThan(0).select(pigment, vec4(0)));
+      }).setName(COMPUTE_NAMES.GAS_BOUNDARY_MASS_HANDOFF);
+    this.boundaryScalarNodes.set(density, scalar);
+    this.boundaryVelocityNode ??= this.computeCells(index => {
+      const fluid = this.faceOpenness.element(index).w,
+        old = this.solidVelocity.element(index).w;
+      const velocity = this.velocityCurrent.element(index).toVar();
+      If(old.greaterThanEqual(0).and(old.lessThanEqual(1e-6)).and(fluid.greaterThan(0)), () => {
+        const sum = vec3(0).toVar(),
+          weights = float(0).toVar();
+        const coordinate = this.cellCoordinate(index);
+        Loop(6, ({ i }) => {
+          const neighbor = this.boundaryNeighbor(coordinate, i),
+            slot = this.cellIndex(neighbor);
+          const weight = this.solidVelocity
+            .element(slot)
+            .w.greaterThan(0)
+            .select(this.boundaryFraction(neighbor), float(0));
+          If(weight.greaterThan(0), () => {
+            sum.addAssign(this.velocityCurrent.element(slot).xyz.mul(weight));
+            weights.addAssign(weight);
+          });
+        });
+        velocity.assign(vec4(sum.div(weights.max(1e-6)), 0));
+      });
+      this.velocityNext.element(index).assign(fluid.greaterThan(0).select(velocity, vec4(0)));
+    }).setName(COMPUTE_NAMES.GAS_UNCOVERED_VELOCITY);
+    this.boundaryVelocityCommitNode ??= this.computeCells(index => {
+      this.velocityCurrent.element(index).assign(this.velocityNext.element(index));
+    }).setName(COMPUTE_NAMES.GAS_UNCOVERED_VELOCITY_COMMIT);
+    this.benchmarks.span('movingBoundaryState', () => {
+      renderer.compute(scalar);
+      renderer.compute(this.boundaryVelocityNode!);
+      renderer.compute(this.boundaryVelocityCommitNode!);
+    });
+    [this.densityCurrent, this.densityNext] = [this.densityNext, this.densityCurrent];
+    [this.colorCurrent, this.colorNext] = [this.colorNext, this.colorCurrent];
+  }
+
   /** One source bucket per simulation brick avoids scanning fine empty cells inside each splat. */
-  private getSourceGrid(context: GPUParticleUpdateContext, renderer: ParticleSpatialGridRenderer,
-    grid: ParticleSpatialGrid): ParticleSpatialGrid {
+  private getSourceGrid(
+    context: GPUParticleUpdateContext,
+    renderer: ParticleSpatialGridRenderer,
+    grid: ParticleSpatialGrid,
+  ): ParticleSpatialGrid {
     // A staged field replacement captures the current index without submitting live indexing work.
     if (this.preparingPool && this.sourceGrid) return this.sourceGrid;
     const quality = grid.volumeQualityTier;
     if (!this.sourceGrid || this.sourceGrid.brickSubdivisions !== grid.brickSubdivisions) {
       this.sourceGrid?.dispose(renderer);
-      this.sourceGrid = new ParticleSpatialGrid({ bounds: this.bounds,
-        brickSubdivisions: grid.brickSubdivisions, cellSubdivisions: 0, autoExpand: false,
-        minVolumeQuality: quality, maxVolumeQuality: quality });
+      this.sourceGrid = new ParticleSpatialGrid({
+        bounds: this.bounds,
+        brickSubdivisions: grid.brickSubdivisions,
+        cellSubdivisions: 0,
+        autoExpand: false,
+        minVolumeQuality: quality,
+        maxVolumeQuality: quality,
+      });
     } else if (!this.sourceGrid.bounds.equals(this.bounds) || this.sourceGrid.volumeQualityTier !== quality) {
       if (this.sourceGrid.volumeQualityTier !== quality) {
         this.sourceGrid.setOptions({ minVolumeQuality: quality, maxVolumeQuality: quality });
@@ -770,8 +1018,11 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   }
 
   /** Resource-local graphs can be compiled off to the side without advancing the current fields. */
-  private computeTransport(context: GPUParticleUpdateContext, renderer: ParticleSpatialGridRenderer,
-    grid: ParticleSpatialGrid): void {
+  private computeTransport(
+    context: GPUParticleUpdateContext,
+    renderer: ParticleSpatialGridRenderer,
+    grid: ParticleSpatialGrid,
+  ): void {
     const dt = context.deltaTimeNode;
     if (this.initializers.length) this.sourceData.update(context.system);
     const tagMask = context.system.getGPUFilterTagMask(this.tags);
@@ -779,12 +1030,25 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
 
     // The particle directory generation changes with bounds/quality, but these graphs use the
     // source index's persistent storage nodes and runtime dimensions. Only particle bindings specialize them.
-    const cacheKey = [context.buffers.version, tagMask,
-      this.buoyancy, this.weight, this.velocitySourceStrength, this.sourceStrength,
-      this.sourceTemperature, Boolean(this.temperatureOverLifetime), this.turbulenceNoiseStrength,
+    const cacheKey = [
+      context.buffers.version,
+      tagMask,
+      this.buoyancy,
+      this.weight,
+      this.velocitySourceStrength,
+      this.sourceStrength,
+      this.sourceTemperature,
+      Boolean(this.temperatureOverLifetime),
+      this.turbulenceNoiseStrength,
       this.turbulenceNoiseFrequency,
-      this.turbulenceNoiseSpeed, this.turbulenceNoiseOctaves, this.advectionMethod,
-      this.behaviorKey, this.gasModulesKey, this.initializationKey, this.scalarDiffusion > 0].join('|');
+      this.turbulenceNoiseSpeed,
+      this.turbulenceNoiseOctaves,
+      this.advectionMethod,
+      this.behaviorKey,
+      this.gasModulesKey,
+      this.initializationKey,
+      this.scalarDiffusion > 0,
+    ].join('|');
     if (cacheKey !== this.gpuCacheKey) {
       this.gpuCacheKey = cacheKey;
       this.velocityNodes = new WeakMap();
@@ -803,79 +1067,115 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
       this.predictAdvection(this.velocityCurrent, this.velocityAdvected, context, renderer);
     }
     const velocityDensity = this.densityCurrent;
-    const velocity = this.velocityNodes.get(velocityDensity) ?? this.computeCells(index => {
-      const coordinate = this.cellCoordinate(index);
-      const center = this.cellCenter(coordinate);
-      let previous = this.advectField(this.velocityCurrent, this.velocityAdvected, center, dt, index).xyz;
-      const density = velocityDensity.element(index);
-      const modules = this.evaluateGasModules(density, this.colorCurrent.element(index), previous, center, context,
-        density, this.createGasGridQuery(velocityDensity, this.colorCurrent, this.velocityCurrent), coordinate);
-      if (modules) previous = modules.cell.velocity;
-      const temperature = modules?.cell.temperature ?? density.y.div(max(density.x, float(1e-6)));
-      const state = this.behaviorState(density, [
-        'turbulenceNoiseStrength', 'turbulenceNoiseFrequency', 'velocityDissipation',
-      ]);
-      const lift = temperature.mul(modules?.coefficients.buoyancy ?? float(this.buoyancy))
-        .sub((modules?.cell.density ?? density.x).mul(this.weight));
-      const noiseTime = context.elapsedTimeNode.mul(this.turbulenceNoiseSpeed);
-      const noiseSettings = {
-        octaves: this.turbulenceNoiseOctaves,
-        frequency: this.turbulenceNoiseFrequency,
-        lacunarity: 2,
-        persistence: 0.5,
-        time: 0,
-        offset: new THREE.Vector3(),
-      };
-      // State-dependent frequency transforms the input coordinates; constant frequency uses the noise settings.
-      const frequency = modules?.coefficients.turbulenceNoiseFrequency
-        ?? this.effectiveBehavior('turbulenceNoiseFrequency',
-        float(Math.max(0, this.turbulenceNoiseFrequency)), state);
-      const variableFrequency = !!modules || this.turbulenceNoiseFrequencyByTemperature != null
-        || this.turbulenceNoiseFrequencyByDensity != null;
-      const noise = (offset: THREE.Vector3) => variableFrequency
-        ? generateGPUParticleNoise4D(center.add(vec3(offset)).mul(frequency),
-          { ...noiseSettings, frequency: 1, offset: new THREE.Vector3() }, noiseTime)
-        : generateGPUParticleNoise4D(center, { ...noiseSettings, offset }, noiseTime);
-      const turbulence = vec3(
-        noise(new THREE.Vector3(17.1, 31.7, 47.3)),
-        noise(new THREE.Vector3(59.7, 11.3, 23.9)),
-        noise(new THREE.Vector3(37.5, 71.9, 5.7)),
-      ).mul(2).sub(1).mul(modules?.coefficients.turbulenceNoiseStrength
-        ?? this.effectiveBehavior('turbulenceNoiseStrength', float(this.turbulenceNoiseStrength), state));
-      const velocityRate = modules?.coefficients.velocityDissipation
-        ?? this.effectiveBehavior('velocityDissipation', this.velocityDissipationNode, state);
-      const velocityRetention = pow(float(Math.E), dt.mul(velocityRate).mul(-1));
-      const advected = vec3(previous)
-        .mul(velocityRetention)
-        .add(this.forceNode.mul(dt))
-        .add(vec3(0, 1, 0).mul(lift.mul(dt)))
-        .add(turbulence.mul(dt));
-      this.velocityNext.element(index).assign(
-        this.isSolid(index).select(vec4(0), vec4(this.clampVelocity(advected), 0)),
-      );
-    });
+    const velocity =
+      this.velocityNodes.get(velocityDensity) ??
+      this.computeCells(index => {
+        const coordinate = this.cellCoordinate(index);
+        const center = this.cellCenter(coordinate);
+        let previous = this.advectField(this.velocityCurrent, this.velocityAdvected, center, dt, index).xyz;
+        const density = velocityDensity.element(index);
+        const modules = this.evaluateGasModules(
+          density,
+          this.colorCurrent.element(index),
+          previous,
+          center,
+          context,
+          density,
+          this.createGasGridQuery(velocityDensity, this.colorCurrent, this.velocityCurrent),
+          coordinate,
+        );
+        if (modules) previous = modules.cell.velocity;
+        const temperature = modules?.cell.temperature ?? density.y.div(max(density.x, float(1e-6)));
+        const state = this.behaviorState(density, [
+          BehaviorCoefficient.TurbulenceNoiseStrength,
+          BehaviorCoefficient.TurbulenceNoiseFrequency,
+          BehaviorCoefficient.VelocityDissipation,
+        ]);
+        const lift = temperature
+          .mul(modules?.coefficients.buoyancy ?? float(this.buoyancy))
+          .sub((modules?.cell.density ?? density.x).mul(this.weight));
+        const noiseTime = context.elapsedTimeNode.mul(this.turbulenceNoiseSpeed);
+        const noiseSettings = {
+          octaves: this.turbulenceNoiseOctaves,
+          frequency: this.turbulenceNoiseFrequency,
+          lacunarity: 2,
+          persistence: 0.5,
+          time: 0,
+          offset: new THREE.Vector3(),
+        };
+        // State-dependent frequency transforms the input coordinates; constant frequency uses the noise settings.
+        const frequency =
+          modules?.coefficients.turbulenceNoiseFrequency ??
+          this.effectiveBehavior(
+            BehaviorCoefficient.TurbulenceNoiseFrequency,
+            float(Math.max(0, this.turbulenceNoiseFrequency)),
+            state,
+          );
+        const variableFrequency =
+          !!modules ||
+          this.turbulenceNoiseFrequencyByTemperature != null ||
+          this.turbulenceNoiseFrequencyByDensity != null;
+        const turbulence = generateGPUParticleNoiseVector(
+          variableFrequency ? center.mul(frequency) : center,
+          variableFrequency ? { ...noiseSettings, frequency: 1 } : noiseSettings,
+          noiseTime,
+        )
+          .mul(2)
+          .sub(1)
+          .mul(
+            modules?.coefficients.turbulenceNoiseStrength ??
+              this.effectiveBehavior(
+                BehaviorCoefficient.TurbulenceNoiseStrength,
+                float(this.turbulenceNoiseStrength),
+                state,
+              ),
+          );
+
+        const velocityRate =
+          modules?.coefficients.velocityDissipation ??
+          this.effectiveBehavior(BehaviorCoefficient.VelocityDissipation, this.velocityDissipationNode, state);
+        const velocityRetention = pow(float(Math.E), dt.mul(velocityRate).mul(-1));
+        const advected = vec3(previous)
+          .mul(velocityRetention)
+          .add(this.forceNode.mul(dt))
+          .add(vec3(0, 1, 0).mul(lift.mul(dt)))
+          .add(turbulence.mul(dt));
+        this.velocityNext
+          .element(index)
+          .assign(this.isSolid(index).select(vec4(0), vec4(this.clampVelocity(advected), 0)));
+      });
     this.velocityNodes.set(velocityDensity, velocity);
     this.benchmarks.span('advectionForces', () => renderer.compute(velocity));
 
     // Gather raw moments once, at the original velocity-initialization stage.
     this.gatherPhysicalSources(context, renderer, sourceGrid, tagMask);
-    const velocitySources = this.velocitySourceNode ?? this.computeCells(index => {
-      If(this.volumeGrid.sourceActive(index), () => {
-        const raw = this.visualDensity.element(index);
-        const initialized = this.initializedSource.element(index);
-        const coupling = this.initializers.length ? initialized.w : raw.x;
-        const velocity = this.initializers.length ? initialized.xyz
-          : this.sourceMomentum.element(index).xyz.div(raw.x.max(1e-6));
-        const blend = clamp(float(1).sub(pow(float(Math.E), coupling.mul(-this.velocitySourceStrength))), 0, 1);
-        const previous = vec3(this.velocityNext.element(index).xyz);
-        this.velocityNext.element(index).assign(vec4(this.clampVelocity(mix(previous, velocity, blend)), 0));
+    const velocitySources =
+      this.velocitySourceNode ??
+      this.computeCells(index => {
+        If(this.volumeGrid.sourceActive(index), () => {
+          const raw = this.visualDensity.element(index);
+          const initialized = this.initializedSource.element(index);
+          const coupling = this.initializers.length ? initialized.w : raw.x;
+          const velocity = this.initializers.length
+            ? initialized.xyz
+            : this.sourceMomentum.element(index).xyz.div(raw.x.max(1e-6));
+          const blend = clamp(float(1).sub(pow(float(Math.E), coupling.mul(-this.velocitySourceStrength))), 0, 1);
+          const previous = vec3(this.velocityNext.element(index).xyz);
+          this.velocityNext.element(index).assign(vec4(this.clampVelocity(mix(previous, velocity, blend)), 0));
+        });
       });
-    });
     this.velocitySourceNode = velocitySources;
     this.benchmarks.span('velocitySourceInjection', () => renderer.compute(velocitySources));
 
     this.applyVorticity(context, renderer);
-    this.applySpatialEffects('velocity', this.densityCurrent, this.colorCurrent, this.velocityNext, context, renderer);
+    this.applySpatialEffects(
+      GasEffectPhase.Velocity,
+      this.densityCurrent,
+      this.colorCurrent,
+      this.velocityNext,
+      context,
+      renderer,
+    );
     this.solveProjection(renderer, this.velocityNext, this.velocityCurrent);
 
     const densityCurrent = this.densityCurrent;
@@ -890,96 +1190,127 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
 
     // Custom rules may read velocity/color and parameter LUTs together; reuse the existing split-output
     // path to keep both advection methods within WebGPU's eight-storage-buffer limit.
-    const targets = this.advectionMethod === AdvectionMethod.MacCormack || this.gasModules.length
-      ? [false, true] : [null];
+    const targets =
+      this.advectionMethod === AdvectionMethod.MacCormack || this.gasModules.length ? [false, true] : [null];
 
     // Finish advection before diffusion so every stencil reads the same transported snapshot.
     // Reuse the ping-pong pair; MacCormack and custom rules retain their split-output binding budget.
-    const buildScalars = (inputDensity: Vec4Storage, inputColor: Vec4Storage,
-      outputDensity: Vec4Storage, outputColor: Vec4Storage, transport: boolean) =>
-      targets.map(writeColor => this.computeCells(index => {
-        const coordinate = this.cellCoordinate(index);
-        const center = this.cellCenter(coordinate);
-        let previousDensity = transport
-          ? this.advectField(inputDensity, this.densityAdvected, center, dt, index) : inputDensity.element(index);
-        let previousColor = transport
-          ? this.advectField(inputColor, this.colorAdvected, center, dt, index) : inputColor.element(index);
-        if (transport && this.advectionMethod === AdvectionMethod.MacCormack) {
-          [previousDensity, previousColor] = this.limitSpecificFields(
-            previousDensity, previousColor, inputDensity, inputColor,
-            center.sub(this.sampleVelocity(center).mul(dt)),
+    const buildScalars = (
+      inputDensity: Vec4Storage,
+      inputColor: Vec4Storage,
+      outputDensity: Vec4Storage,
+      outputColor: Vec4Storage,
+      transport: boolean,
+    ) =>
+      targets.map(writeColor =>
+        this.computeCells(index => {
+          const coordinate = this.cellCoordinate(index);
+          const center = this.cellCenter(coordinate);
+          let previousDensity = transport
+            ? this.advectField(inputDensity, this.densityAdvected, center, dt, index)
+            : inputDensity.element(index);
+          let previousColor = transport
+            ? this.advectField(inputColor, this.colorAdvected, center, dt, index)
+            : inputColor.element(index);
+          if (transport && this.advectionMethod === AdvectionMethod.MacCormack) {
+            [previousDensity, previousColor] = this.limitSpecificFields(
+              previousDensity,
+              previousColor,
+              inputDensity,
+              inputColor,
+              center.sub(this.sampleVelocity(center).mul(dt)),
+            );
+          }
+          if (transport && separateScalarRules) {
+            if (writeColor !== false) outputColor.element(index).assign(previousColor);
+            if (writeColor !== true) outputDensity.element(index).assign(previousDensity);
+            return;
+          }
+          // Gas rules operate on shader-local specific values; each transport stage commits only its owned fields.
+          const modules = this.evaluateGasModules(
+            previousDensity,
+            previousColor,
+            this.velocityCurrent.element(index).xyz,
+            center,
+            context,
+            mix(
+              previousDensity,
+              this.neighborAverage(inputDensity, coordinate),
+              this.diffusionFraction(this.scalarDiffusionNode, dt),
+            ),
+            this.createGasGridQuery(inputDensity, inputColor, this.velocityCurrent),
+            coordinate,
           );
-        }
-        if (transport && separateScalarRules) {
-          if (writeColor !== false) outputColor.element(index).assign(previousColor);
-          if (writeColor !== true) outputDensity.element(index).assign(previousDensity);
-          return;
-        }
-        // Gas rules operate on shader-local specific values; each transport stage commits only its owned fields.
-        const modules = this.evaluateGasModules(previousDensity, previousColor,
-          this.velocityCurrent.element(index).xyz, center, context,
-          mix(previousDensity, this.neighborAverage(inputDensity, coordinate),
-            this.diffusionFraction(this.scalarDiffusionNode, dt)),
-          this.createGasGridQuery(inputDensity, inputColor, this.velocityCurrent), coordinate);
-        if (modules) {
-          previousDensity = vec4(modules.cell.density, modules.cell.temperature.mul(modules.cell.density), 0, 0);
-          previousColor = vec4(modules.cell.color.mul(modules.cell.density), 0);
-        }
-        const diffusion = this.diffusionFraction(modules?.coefficients.scalarDiffusion ?? this.scalarDiffusionNode, dt);
-        const mixedDensity = mix(previousDensity, this.neighborAverage(inputDensity, coordinate), diffusion);
-        const mixedColor = mix(previousColor, this.neighborAverage(inputColor, coordinate), diffusion);
-        const gridCoordinate = vec3(coordinate);
-        const edgeDistances = (['x', 'y', 'z'] as const).flatMap((axis) => [
-          this.closedMinNode[axis].greaterThan(0).select(this.dimensionsNode[axis], gridCoordinate[axis]),
-          this.closedMaxNode[axis].greaterThan(0).select(this.dimensionsNode[axis],
-            this.dimensionsNode[axis].sub(1).sub(gridCoordinate[axis])),
-        ]);
-        const edgeDistance = edgeDistances.reduce((distance, value) => min(distance, value));
-        // An absorbing edge layer with a decay rate, not a per-frame multiplier.
-        const boundaryRetention = pow(clamp(edgeDistance.div(2), 0, 1), dt.mul(60));
-        // Evaluate coefficients from the transported/mixed state before any decay is applied.
-        const state = this.behaviorState(mixedDensity, [
-          'densityDissipation', 'temperatureDissipation', 'colorDissipation',
-        ]);
-        const densityRate = modules?.coefficients.densityDissipation
-          ?? this.effectiveBehavior('densityDissipation', this.densityDissipationNode, state);
-        const temperatureRate = modules?.coefficients.temperatureDissipation
-          ?? this.effectiveBehavior('temperatureDissipation', this.temperatureDissipationNode, state);
-        const colorRate = modules?.coefficients.colorDissipation
-          ?? this.effectiveBehavior('colorDissipation', this.colorDissipationNode, state);
-        const densityRetention = pow(float(Math.E), dt.mul(densityRate).mul(-1));
-        const temperatureRetention = pow(float(Math.E), dt.mul(temperatureRate).mul(-1));
-        const colorRetention = pow(float(Math.E), dt.mul(colorRate).mul(-1));
-        const rawDensity = max(float(0), mixedDensity.x
-          .mul(densityRetention).mul(boundaryRetention));
-        const keep = rawDensity.greaterThanEqual(this.densityCutoffNode);
-        const density = keep.select(rawDensity, float(0));
-        const temperature = keep.select(
-          max(float(0), mixedDensity.y
-            .mul(densityRetention).mul(temperatureRetention).mul(boundaryRetention)),
-          float(0),
-        );
-        const color = keep.select(
-          vec3(mixedColor.xyz).mul(colorRetention).mul(boundaryRetention),
-          vec3(0),
-        );
-        // Separate targets keep MacCormack inside WebGPU's eight-storage-buffer limit.
-        if (writeColor !== false) outputColor.element(index).assign(
-          this.isSolid(index).select(vec4(0), vec4(color, 0)),
-        );
-        if (writeColor !== true) outputDensity.element(index).assign(
-          this.isSolid(index).select(vec4(0), vec4(density, temperature, 0, 0)),
-        );
-      }));
+          if (modules) {
+            previousDensity = vec4(modules.cell.density, modules.cell.temperature.mul(modules.cell.density), 0, 0);
+            previousColor = vec4(modules.cell.color.mul(modules.cell.density), 0);
+          }
+          const diffusion = this.diffusionFraction(
+            modules?.coefficients.scalarDiffusion ?? this.scalarDiffusionNode,
+            dt,
+          );
+          const mixedDensity = mix(previousDensity, this.neighborAverage(inputDensity, coordinate), diffusion);
+          const mixedColor = mix(previousColor, this.neighborAverage(inputColor, coordinate), diffusion);
+          const gridCoordinate = vec3(coordinate);
+          const edgeDistances = (['x', 'y', 'z'] as const).flatMap(axis => [
+            this.closedMinNode[axis].greaterThan(0).select(this.dimensionsNode[axis], gridCoordinate[axis]),
+            this.closedMaxNode[axis]
+              .greaterThan(0)
+              .select(this.dimensionsNode[axis], this.dimensionsNode[axis].sub(1).sub(gridCoordinate[axis])),
+          ]);
+          const edgeDistance = edgeDistances.reduce((distance, value) => min(distance, value));
+          // An absorbing edge layer with a decay rate, not a per-frame multiplier.
+          const boundaryRetention = pow(clamp(edgeDistance.div(2), 0, 1), dt.mul(60));
+          // Evaluate coefficients from the transported/mixed state before any decay is applied.
+          const state = this.behaviorState(mixedDensity, [
+            BehaviorCoefficient.DensityDissipation,
+            BehaviorCoefficient.TemperatureDissipation,
+            BehaviorCoefficient.ColorDissipation,
+          ]);
+          const densityRate =
+            modules?.coefficients.densityDissipation ??
+            this.effectiveBehavior(BehaviorCoefficient.DensityDissipation, this.densityDissipationNode, state);
+          const temperatureRate =
+            modules?.coefficients.temperatureDissipation ??
+            this.effectiveBehavior(BehaviorCoefficient.TemperatureDissipation, this.temperatureDissipationNode, state);
+          const colorRate =
+            modules?.coefficients.colorDissipation ??
+            this.effectiveBehavior(BehaviorCoefficient.ColorDissipation, this.colorDissipationNode, state);
+          const densityRetention = pow(float(Math.E), dt.mul(densityRate).mul(-1));
+          const temperatureRetention = pow(float(Math.E), dt.mul(temperatureRate).mul(-1));
+          const colorRetention = pow(float(Math.E), dt.mul(colorRate).mul(-1));
+          const rawDensity = max(float(0), mixedDensity.x.mul(densityRetention).mul(boundaryRetention));
+          const keep = rawDensity.greaterThanEqual(this.densityCutoffNode);
+          const density = keep.select(rawDensity, float(0));
+          const temperature = keep.select(
+            max(float(0), mixedDensity.y.mul(densityRetention).mul(temperatureRetention).mul(boundaryRetention)),
+            float(0),
+          );
+          // Relax specific color toward white, then remove its carrier mass with density.
+          // Decaying RGB mass independently would leave darker gas instead of revealing the renderer tint.
+          const color = keep.select(
+            mix(vec3(mixedDensity.x), vec3(mixedColor.xyz), colorRetention)
+              .mul(densityRetention)
+              .mul(boundaryRetention),
+            vec3(0),
+          );
+          // Separate targets keep MacCormack inside WebGPU's eight-storage-buffer limit.
+          if (writeColor !== false)
+            outputColor.element(index).assign(this.isSolid(index).select(vec4(0), vec4(color, 0)));
+          if (writeColor !== true)
+            outputDensity.element(index).assign(this.isSolid(index).select(vec4(0), vec4(density, temperature, 0, 0)));
+        }),
+      );
 
-    const sources = this.sourceNodes.get(densityCurrent)
-      ?? buildScalars(densityCurrent, colorCurrent, densityNext, colorNext, true);
+    const sources =
+      this.sourceNodes.get(densityCurrent) ?? buildScalars(densityCurrent, colorCurrent, densityNext, colorNext, true);
     this.sourceNodes.set(densityCurrent, sources);
     this.benchmarks.span('scalarAdvectionDiffusionDecay', () => sources.forEach(node => renderer.compute(node)));
 
     if (separateScalarRules) {
-      const rules = this.scalarModuleNodes.get(densityCurrent)
-        ?? buildScalars(densityNext, colorNext, densityCurrent, colorCurrent, false);
+      const rules =
+        this.scalarModuleNodes.get(densityCurrent) ??
+        buildScalars(densityNext, colorNext, densityCurrent, colorCurrent, false);
       this.scalarModuleNodes.set(densityCurrent, rules);
       this.benchmarks.span('scalarGasModules', () => rules.forEach(node => renderer.compute(node)));
       // Rule outputs occupy the old input pair. Injection and the normal final swap retain that pair.
@@ -990,43 +1321,55 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     }
 
     if (this.initializers.length) {
-      const initialize = this.scalarInitializerNodes.get(this.densityCurrent) ?? this.computeCells(index => {
-        this.initializedSource.element(index).assign(vec4(0));
-        If(this.volumeGrid.sourceActive(index), () => {
-          const { emission } = this.gatherInitializedEmission(this.cellCenter(this.cellCoordinate(index)),
-            this.cellCoordinate(index), context, sourceGrid, tagMask, undefined, index);
-          // Raw momentum is no longer needed after this stage; reuse it for the initialized color.
-          this.initializedSource.element(index).assign(vec4(emission.density,
-            emission.density.mul(emission.temperature), 0, 0));
-          this.sourceMomentum.element(index).assign(vec4(emission.color.mul(emission.density), 0));
+      const initialize =
+        this.scalarInitializerNodes.get(this.densityCurrent) ??
+        this.computeCells(index => {
+          this.initializedSource.element(index).assign(vec4(0));
+          If(this.volumeGrid.sourceActive(index), () => {
+            const { emission } = this.gatherInitializedEmission(
+              this.cellCenter(this.cellCoordinate(index)),
+              this.cellCoordinate(index),
+              context,
+              sourceGrid,
+              tagMask,
+              undefined,
+              index,
+            );
+            // Raw momentum is no longer needed after this stage; reuse it for the initialized color.
+            this.initializedSource
+              .element(index)
+              .assign(vec4(emission.density, emission.density.mul(emission.temperature), 0, 0));
+            this.sourceMomentum.element(index).assign(vec4(emission.color.mul(emission.density), 0));
+          });
         });
-      });
       this.scalarInitializerNodes.set(this.densityCurrent, initialize);
       this.benchmarks.span('scalarSourceInitialization', () => renderer.compute(initialize));
     }
-    const scalarSources = this.scalarSourceNodes.get(densityNext) ?? this.computeCells(index => {
-      If(this.volumeGrid.sourceActive(index), () => {
-        const source = this.initializers.length ? this.initializedSource.element(index)
-          : this.visualDensity.element(index).mul(this.sourceStrength);
-        const color = this.initializers.length ? this.sourceMomentum.element(index).xyz
-          : this.visualColor.element(index).xyz.mul(this.sourceStrength);
-        const previous = densityNext.element(index);
-        densityNext.element(index).assign(vec4(previous.x.add(source.x), previous.y.add(source.y), 0, 0));
-        colorNext.element(index).assign(vec4(colorNext.element(index).xyz.add(color), 0));
+    const scalarSources =
+      this.scalarSourceNodes.get(densityNext) ??
+      this.computeCells(index => {
+        If(this.volumeGrid.sourceActive(index), () => {
+          const source = this.initializers.length
+            ? this.initializedSource.element(index)
+            : this.visualDensity.element(index).mul(this.sourceStrength);
+          const color = this.initializers.length
+            ? this.sourceMomentum.element(index).xyz
+            : this.visualColor.element(index).xyz.mul(this.sourceStrength);
+          const previous = densityNext.element(index);
+          densityNext.element(index).assign(vec4(previous.x.add(source.x), previous.y.add(source.y), 0, 0));
+          colorNext.element(index).assign(vec4(colorNext.element(index).xyz.add(color), 0));
+        });
       });
-    });
     this.scalarSourceNodes.set(densityNext, scalarSources);
     this.benchmarks.span('scalarSourceInjection', () => renderer.compute(scalarSources));
-    this.applySpatialEffects('scalars', densityNext, colorNext, this.velocityCurrent, context, renderer);
+    this.applySpatialEffects(GasEffectPhase.Scalars, densityNext, colorNext, this.velocityCurrent, context, renderer);
 
-    const clearSolid = this.solidClearNodes.get(densityNext) ?? this.computeCells(index => {
-      densityNext.element(index).assign(
-        this.isSolid(index).select(vec4(0), densityNext.element(index)),
-      );
-      colorNext.element(index).assign(
-        this.isSolid(index).select(vec4(0), colorNext.element(index)),
-      );
-    });
+    const clearSolid =
+      this.solidClearNodes.get(densityNext) ??
+      this.computeCells(index => {
+        densityNext.element(index).assign(this.isSolid(index).select(vec4(0), densityNext.element(index)));
+        colorNext.element(index).assign(this.isSolid(index).select(vec4(0), colorNext.element(index)));
+      });
     this.solidClearNodes.set(densityNext, clearSolid);
     this.benchmarks.span('solidScalarConstraints', () => renderer.compute(clearSolid));
     [this.densityCurrent, this.densityNext] = [this.densityNext, this.densityCurrent];
@@ -1047,6 +1390,10 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Transient render-state reconstruction
+  // ---------------------------------------------------------------------------
+
   public override renderGPU(
     context: GPUParticleUpdateContext,
     renderBuffers: GPUParticleRenderBufferState,
@@ -1057,10 +1404,21 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     const sourceGrid = this.getSourceGrid(context, renderer, grid);
     if (this.initializers.length) this.sourceData.update(context.system);
     const tagMask = context.system.getGPUFilterTagMask(this.tags);
-    this.volumeGrid.updateRenderSourceMask(context, renderBuffers, renderer,
-      this.boundsMinNode, this.cellSizeNode, tagMask);
-    const cacheKey = [context.buffers.version, renderBuffers.version,
-      tagMask, this.sourceStrength, this.sourceTemperature, Boolean(this.temperatureOverLifetime),
+    this.volumeGrid.updateRenderSourceMask(
+      context,
+      renderBuffers,
+      renderer,
+      this.boundsMinNode,
+      this.cellSizeNode,
+      tagMask,
+    );
+    const cacheKey = [
+      context.buffers.version,
+      renderBuffers.version,
+      tagMask,
+      this.sourceStrength,
+      this.sourceTemperature,
+      Boolean(this.temperatureOverLifetime),
       this.initializationKey,
     ].join('|');
     if (cacheKey !== this.visualCacheKey) {
@@ -1068,55 +1426,82 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
       this.visualSourceNode = undefined;
     }
 
-    const sourceNode = this.visualSourceNode ?? this.computeCells(index => {
-      // Masked-out cells must be cleared: a source may have moved or died.
-      this.visualDensity.element(index).assign(vec4(0));
-      this.visualColor.element(index).assign(vec4(0));
-      If(this.volumeGrid.sourceActive(index), () => {
-        const center = this.cellCenter(this.cellCoordinate(index));
-        if (this.initializers.length) {
-          const source = this.gatherInitializedEmission(center, this.cellCoordinate(index), context,
-            sourceGrid, tagMask, renderBuffers);
-          const emission = source.emission;
-          this.visualDensity.element(index).assign(vec4(emission.density,
-            emission.density.mul(emission.temperature), 0, 0));
-          this.visualColor.element(index).assign(vec4(emission.color.mul(emission.density), 0));
-          return;
-        }
-        const total = float(0).toVar('visualGasDensity');
-        const temperature = float(0).toVar('visualGasTemperature');
-        const color = vec3(0).toVar('visualGasColor');
-        const radius = gasSourceQueryRadius(sourceGrid.getMaxParticleRadiusNode(), this.cellSizeNode);
-        sourceGrid.forEachParticleInRadius(center, radius, (particle) => {
-          const vectors = renderBuffers.storage.createVectorNodes(particle.index);
-          const scalars = renderBuffers.storage.createScalarNodes(particle.index);
-          const weight = gasSourceWeight(center, vectors.position, vectors.scale, this.cellSizeNode);
-          const contribution = max(particle.mass, float(0)).mul(scalars.alpha)
-            .mul(weight).mul(this.sourceStrength).mul(context.deltaTimeNode);
-          total.addAssign(contribution);
-          temperature.addAssign(contribution.mul(this.particleTemperature(scalars.time, particle.index)));
-          color.addAssign(vectors.color.mul(contribution));
-        }, { tagMask });
-        this.visualDensity.element(index).assign(vec4(total, temperature, 0, 0));
-        this.visualColor.element(index).assign(vec4(color, 0));
+    const sourceNode =
+      this.visualSourceNode ??
+      this.computeCells(index => {
+        // Masked-out cells must be cleared: a source may have moved or died.
+        this.visualDensity.element(index).assign(vec4(0));
+        this.visualColor.element(index).assign(vec4(0));
+        If(this.volumeGrid.sourceActive(index), () => {
+          const center = this.cellCenter(this.cellCoordinate(index));
+          if (this.initializers.length) {
+            const source = this.gatherInitializedEmission(
+              center,
+              this.cellCoordinate(index),
+              context,
+              sourceGrid,
+              tagMask,
+              renderBuffers,
+            );
+            const emission = source.emission;
+            this.visualDensity
+              .element(index)
+              .assign(vec4(emission.density, emission.density.mul(emission.temperature), 0, 0));
+            this.visualColor.element(index).assign(vec4(emission.color.mul(emission.density), 0));
+            return;
+          }
+          const total = float(0).toVar('visualGasDensity');
+          const temperature = float(0).toVar('visualGasTemperature');
+          const color = vec3(0).toVar('visualGasColor');
+          const radius = gasSourceQueryRadius(sourceGrid.getMaxParticleRadiusNode(), this.cellSizeNode);
+          sourceGrid.forEachParticleInRadius(
+            center,
+            radius,
+            particle => {
+              const vectors = renderBuffers.storage.createVectorNodes(particle.index);
+              const scalars = renderBuffers.storage.createScalarNodes(particle.index);
+              const weight = gasSourceWeight(center, vectors.position, vectors.scale, this.cellSizeNode);
+              const contribution = max(particle.mass, float(0))
+                .mul(scalars.alpha)
+                .mul(weight)
+                .mul(this.sourceStrength)
+                .mul(context.deltaTimeNode);
+              total.addAssign(contribution);
+              temperature.addAssign(contribution.mul(this.particleTemperature(scalars.time, particle.index)));
+              color.addAssign(vectors.color.mul(contribution));
+            },
+            { tagMask },
+          );
+          this.visualDensity.element(index).assign(vec4(total, temperature, 0, 0));
+          this.visualColor.element(index).assign(vec4(color, 0));
+        });
       });
-    });
     this.visualSourceNode = sourceNode;
     sourceNode.name = 'rzmps.gas.visualSources';
     renderer.compute(sourceNode);
 
     if (this.transientEffects.length) {
-      const density = this.densityCurrent, color = this.colorCurrent;
-      const initialize = this.visualStateNodes.get(density) ?? this.computeCells(index => {
-        const total = density.element(index).add(this.visualDensity.element(index));
-        const totalColor = color.element(index).xyz.add(this.visualColor.element(index).xyz);
-        const velocity = this.velocityCurrent.element(index).xyz;
-        this.visualDensity.element(index).assign(vec4(total.xy, velocity.xy));
-        this.visualColor.element(index).assign(vec4(totalColor, velocity.z));
-      });
+      const density = this.densityCurrent,
+        color = this.colorCurrent;
+      const initialize =
+        this.visualStateNodes.get(density) ??
+        this.computeCells(index => {
+          const total = density.element(index).add(this.visualDensity.element(index));
+          const totalColor = color.element(index).xyz.add(this.visualColor.element(index).xyz);
+          const velocity = this.velocityCurrent.element(index).xyz;
+          this.visualDensity.element(index).assign(vec4(total.xy, velocity.xy));
+          this.visualColor.element(index).assign(vec4(totalColor, velocity.z));
+        });
       this.visualStateNodes.set(density, initialize);
       renderer.compute(initialize);
-      this.applySpatialEffects('visual', this.visualDensity, this.visualColor, this.velocityCurrent, context, renderer);
+      this.applySpatialEffects(
+        GasEffectPhase.Visual,
+        this.visualDensity,
+        this.visualColor,
+        this.velocityCurrent,
+        context,
+        renderer,
+      );
     }
 
     const density = this.densityCurrent;
@@ -1147,16 +1532,24 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     this.pressureProjection?.dispose();
     this.pressureProjection = undefined;
     this.cancelQualityPreparation();
-    this.poolAllocation?.cancelPending(); this.poolAllocation = undefined;
+    this.poolAllocation?.cancelPending();
+    this.poolAllocation = undefined;
     this.volumeGrid?.dispose();
-    this.volumeGrid = new SparseVolumeGrid({
-      ...this.spatialGridOptions,
-      brickSubdivisions: this.spatialGrid!.brickSubdivisions,
-      cellSubdivisions: this.spatialGrid!.cellSubdivisions,
-      bounds: this.bounds,
-    }, Math.min(this.initialBrickCapacity, this.maxActiveBricks,
-      this.gridDimensions.x * this.gridDimensions.y * this.gridDimensions.z
-      / (2 ** this.spatialGridOptions!.cellSubdivisions!) ** 3), this.gridDimensions);
+    this.volumeGrid = new SparseVolumeGrid(
+      {
+        ...this.spatialGridOptions,
+        brickSubdivisions: this.spatialGrid!.brickSubdivisions,
+        cellSubdivisions: this.spatialGrid!.cellSubdivisions,
+        bounds: this.bounds,
+      },
+      Math.min(
+        this.initialBrickCapacity,
+        this.maxActiveBricks,
+        (this.gridDimensions.x * this.gridDimensions.y * this.gridDimensions.z) /
+          (2 ** this.spatialGridOptions!.cellSubdivisions!) ** 3,
+      ),
+      this.gridDimensions,
+    );
     this.resizeGridFields(this.volumeGrid.cellCount);
     this.clearNewNodes = [];
     this.clearTexturesNode = undefined;
@@ -1173,6 +1566,8 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   }
 
   private resetGasNodes(): void {
+    this.boundaryScalarNodes = new WeakMap();
+    this.boundaryVelocityNode = this.boundaryVelocityCommitNode = undefined;
     this.gpuCacheKey = '';
     this.sourceMomentNodes = new WeakMap();
     this.scalarInitializerNodes = new WeakMap();
@@ -1198,32 +1593,52 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   }
 
   private qualityPreparation?: {
-    key: string; ready: boolean; grid?: SparseVolumeGrid; pressure?: FluidPressureProjection; error?: unknown;
+    key: string;
+    ready: boolean;
+    grid?: SparseVolumeGrid;
+    pressure?: FluidPressureProjection;
+    error?: unknown;
     completion?: Promise<void>;
     spacing?: ReturnType<typeof uniform<'float'>>;
     stage?: string;
     blockedUntil?: number;
-    remaps?: WeakMap<object, ComputeNode>; copyVelocity?: ComputeNode; nodes?: ComputeNode[];
-    programs?: GasSimulation; programNodes?: ComputeNode[];
+    remaps?: WeakMap<object, ComputeNode>;
+    copyVelocity?: ComputeNode;
+    nodes?: ComputeNode[];
+    programs?: GasSimulation;
+    programNodes?: ComputeNode[];
   };
 
   private qualityProgramNodes: ComputeNode[] = [];
 
   /** An isolated graph owner captures the final directory and persistent field bindings, never live caches. */
-  private async prepareQualityPrograms(candidate: NonNullable<GasSimulation['qualityPreparation']>,
-    renderer: ParticleSpatialGridRenderer): Promise<void> {
+  private async prepareQualityPrograms(
+    candidate: NonNullable<GasSimulation['qualityPreparation']>,
+    renderer: ParticleSpatialGridRenderer,
+  ): Promise<void> {
     if (!this.poolContext) return;
     // Copy own state rather than inheriting mutable state from the live module. Physical storage nodes
     // are intentionally shared: they are the final bindings and survive the quality transfer.
     const programs = Object.assign(Object.create(GasSimulation.prototype), this) as GasSimulation;
-    Object.assign(programs, { volumeGrid: candidate.grid, pressureProjection: candidate.pressure,
-      gridDimensions: candidate.grid!.gridDimensions.clone(), cellSize: candidate.grid!.cellSize,
-      maximaMinimum: this.maximaMinimum.clone(), preparingPool: true,
-      density: { ...this.density }, colorField: { ...this.colorField },
+    Object.assign(programs, {
+      volumeGrid: candidate.grid,
+      pressureProjection: candidate.pressure,
+      gridDimensions: candidate.grid!.gridDimensions.clone(),
+      cellSize: candidate.grid!.cellSize,
+      maximaMinimum: this.maximaMinimum.clone(),
+      preparingPool: true,
+      density: { ...this.density },
+      colorField: { ...this.colorField },
       // Programs must not retain a chain of previous program owners or staged resource payloads.
-      qualityProgramNodes: [], qualityPreparation: undefined, poolAllocation: undefined,
-      textureAllocation: undefined, boundaryReduction: undefined, guardPrediction: undefined,
-      clearNewNodes: [], clearTexturesNode: undefined });
+      qualityProgramNodes: [],
+      qualityPreparation: undefined,
+      poolAllocation: undefined,
+      textureAllocation: undefined,
+      boundaryReduction: undefined,
+      guardPrediction: undefined,
+      clearNewNodes: [],
+      clearTexturesNode: undefined,
+    });
     programs.resetGasNodes();
     candidate.programs = programs;
     await programs.prepareTransport(this.poolContext.system, renderer, true, async nodes => {
@@ -1233,20 +1648,54 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   }
 
   private adoptQualityPrograms(programs: GasSimulation): void {
-    const keys = ['sourceMomentNodes', 'scalarInitializerNodes',
-      'gpuCacheKey', 'effectNodes', 'visualStateNodes', 'velocityNodes', 'velocitySourceNode',
-      'sourceNodes', 'scalarModuleNodes', 'scalarSourceNodes', 'solidClearNodes', 'outputNodes', 'visualCacheKey',
-      'visualSourceNode', 'visualOutputNodes', 'maximaNodes', 'maximaResetNode', 'curlNode', 'confinementNodes',
-      'advectionNodes', 'clearNewNodes', 'clearTexturesNode'] as const;
+    const keys = [
+      'sourceMomentNodes',
+      'scalarInitializerNodes',
+      'boundaryScalarNodes',
+      'boundaryVelocityNode',
+      'boundaryVelocityCommitNode',
+      'gpuCacheKey',
+      'effectNodes',
+      'visualStateNodes',
+      'velocityNodes',
+      'velocitySourceNode',
+      'sourceNodes',
+      'scalarModuleNodes',
+      'scalarSourceNodes',
+      'solidClearNodes',
+      'outputNodes',
+      'visualCacheKey',
+      'visualSourceNode',
+      'visualOutputNodes',
+      'maximaNodes',
+      'maximaResetNode',
+      'curlNode',
+      'confinementNodes',
+      'advectionNodes',
+      'clearNewNodes',
+      'clearTexturesNode',
+    ] as const;
     Object.assign(this, Object.fromEntries(keys.map(key => [key, programs[key]])));
   }
 
+  // ---------------------------------------------------------------------------
+  // Quality-tier preparation and adoption
+  // ---------------------------------------------------------------------------
+
   /** Prepare only the expensive pressure/directory replacement; no live fields or uniforms are advanced. */
+  // Asynchronous quality and resident-capacity changes
   protected override prepareQualityChange(domain: SpatialGridDomain, renderer: ParticleSpatialGridRenderer): boolean {
     // Rectangle dimensions and resident capacity are runtime storage state, not program specialization.
-    const keyForCurrentPool = () => [
-      this.pressureSolver, this.pressureIterations, this.pressureMinIterations, this.pressureMaxIterations,
-      this.pressureTolerance, this.pressureDiagnostics, JSON.stringify(this.multigrid)].join(':');
+    const keyForCurrentPool = () =>
+      [
+        this.pressureSolver,
+        this.pressureIterations,
+        this.pressureMinIterations,
+        this.pressureMaxIterations,
+        this.pressureTolerance,
+        this.pressureDiagnostics,
+        JSON.stringify(this.multigrid),
+      ].join(':');
     const key = keyForCurrentPool();
     const pending = this.qualityPreparation;
     if (pending?.key === key) {
@@ -1272,7 +1721,9 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     }
     if (pending) {
       if (!pending.ready) return false;
-      pending.pressure?.dispose(); pending.grid?.dispose(renderer); pending.nodes?.forEach(node => node.dispose());
+      pending.pressure?.dispose();
+      pending.grid?.dispose(renderer);
+      pending.nodes?.forEach(node => node.dispose());
       pending.programNodes?.forEach(node => node.dispose());
     }
     const candidate = { key, ready: false } as NonNullable<GasSimulation['qualityPreparation']>;
@@ -1280,161 +1731,234 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     const started = performance.now();
     // Yield before allocation, then compile a small batch per turn so animation can continue.
     const capacityPreparation = this.poolAllocation?.whenPrepared();
-    candidate.completion = Promise.resolve(capacityPreparation).then(() =>
-      new Promise(resolve => setTimeout(resolve, 0))).then(async () => {
-      if (this.qualityPreparation !== candidate) return;
-      if (domain.cellSize < this.cellSize) {
-        // Finer cells can require eight times as many pages. Reserve from actual live support
-        // before replacing the mapping, otherwise a refinement can discard unadmitted gas.
-        const diagnostics = await this.readGridDiagnostics(renderer);
-        const ratio = this.cellSize / domain.cellSize;
-        const targetPages = domain.gridDimensions.x * domain.gridDimensions.y * domain.gridDimensions.z
-          / this.volumeGrid.cellsPerBrick;
-        const required = Math.ceil(Math.min(targetPages, diagnostics.activeBricks * ratio ** 3));
-        const maximum = this.poolAllocation?.maximumCapacity ?? this.volumeGrid.capacity;
-        if (required > maximum) {
-          candidate.blockedUntil = performance.now() + 250;
-          this.benchmarks.set('qualityCapacityShortfall', required - maximum);
-          return;
-        }
-        if (required > this.volumeGrid.capacity) this.poolAllocation?.request(required);
-        while (this.volumeGrid.capacity < required && this.qualityPreparation === candidate) {
-          await new Promise(resolve => setTimeout(resolve, 4));
-        }
+    candidate.completion = Promise.resolve(capacityPreparation)
+      .then(() => new Promise(resolve => setTimeout(resolve, 0)))
+      .then(async () => {
         if (this.qualityPreparation !== candidate) return;
-        candidate.key = keyForCurrentPool();
-      }
-      const replacement = new SparseVolumeGrid({ ...this.spatialGridOptions, bounds: domain.bounds },
-        this.volumeGrid.capacity, domain.gridDimensions.clone());
-      candidate.grid = replacement;
-      replacement.reductionCellCount = this.volumeGrid.reductionCellCount;
-      candidate.spacing = uniform(domain.cellSize);
-      const pressure = this.createPressureProjection(replacement, candidate.spacing,
-        domain.gridDimensions.clone());
-      candidate.pressure = pressure;
-      candidate.stage = 'layout';
-      const remaps = new WeakMap<object, ComputeNode>(); candidate.remaps = remaps;
-      const forward = this.getRemapNode(this.densityCurrent, this.colorCurrent, this.densityNext, this.colorNext,
-        replacement, this.volumeGrid, remaps);
-      const backward = this.getRemapNode(this.densityNext, this.colorNext, this.densityCurrent, this.colorCurrent,
-        replacement, this.volumeGrid, remaps);
-      const copyVelocity = replacement.compute(index => {
-        this.velocityCurrent.element(index).assign(this.velocityNext.element(index));
+        if (domain.cellSize < this.cellSize) {
+          // Finer cells can require eight times as many pages. Reserve from actual live support
+          // before replacing the mapping, otherwise a refinement can discard unadmitted gas.
+          const diagnostics = await this.readGridDiagnostics(renderer);
+          const ratio = this.cellSize / domain.cellSize;
+          const targetPages =
+            (domain.gridDimensions.x * domain.gridDimensions.y * domain.gridDimensions.z) /
+            this.volumeGrid.cellsPerBrick;
+          const required = Math.ceil(Math.min(targetPages, diagnostics.activeBricks * ratio ** 3));
+          const maximum = this.poolAllocation?.maximumCapacity ?? this.volumeGrid.capacity;
+          if (required > maximum) {
+            candidate.blockedUntil = performance.now() + 250;
+            this.benchmarks.set('qualityCapacityShortfall', required - maximum);
+            return;
+          }
+          if (required > this.volumeGrid.capacity) this.poolAllocation?.request(required);
+          while (this.volumeGrid.capacity < required && this.qualityPreparation === candidate) {
+            await new Promise(resolve => setTimeout(resolve, 4));
+          }
+          if (this.qualityPreparation !== candidate) return;
+          candidate.key = keyForCurrentPool();
+        }
+        const replacement = new SparseVolumeGrid(
+          { ...this.spatialGridOptions, bounds: domain.bounds },
+          this.volumeGrid.capacity,
+          domain.gridDimensions.clone(),
+        );
+        candidate.grid = replacement;
+        replacement.reductionCellCount = this.volumeGrid.reductionCellCount;
+        candidate.spacing = uniform(domain.cellSize);
+        const pressure = this.createPressureProjection(replacement, candidate.spacing, domain.gridDimensions.clone());
+        candidate.pressure = pressure;
+        candidate.stage = 'layout';
+        const remaps = new WeakMap<object, ComputeNode>();
+        candidate.remaps = remaps;
+        const forward = this.getRemapNode(
+          this.densityCurrent,
+          this.colorCurrent,
+          this.densityNext,
+          this.colorNext,
+          replacement,
+          this.volumeGrid,
+          remaps,
+        );
+        const backward = this.getRemapNode(
+          this.densityNext,
+          this.colorNext,
+          this.densityCurrent,
+          this.colorCurrent,
+          replacement,
+          this.volumeGrid,
+          remaps,
+        );
+        const copyVelocity = replacement.compute(index => {
+          this.velocityCurrent.element(index).assign(this.velocityNext.element(index));
+        });
+        candidate.copyVelocity = copyVelocity;
+        candidate.nodes = [forward, backward, copyVelocity];
+        const compiler = {
+          ...renderer,
+          compute: renderer.compute.bind(renderer),
+          compileComputeAsync: (nodes: ComputeNode[]) =>
+            prepareComputePrograms(renderer, nodes, () => this.qualityPreparation === candidate),
+        };
+        await replacement.prepareLayout(compiler);
+        if (this.qualityPreparation !== candidate) return;
+        candidate.stage = 'pressure';
+        await pressure.prepare(compiler, this.velocityNext, this.velocityCurrent, this.pressureIterations);
+        if (this.qualityPreparation !== candidate) return;
+        // Initialization samples the retained velocity before transport; prepare that input variant too.
+        await pressure.prepare(compiler, this.velocityCurrent, this.velocityCurrent, this.pressureIterations);
+        if (this.qualityPreparation !== candidate) return;
+        candidate.stage = 'remaps';
+        await compiler.compileComputeAsync([forward, backward, copyVelocity]);
+        if (this.qualityPreparation !== candidate) return;
+        candidate.stage = 'transport';
+        await this.prepareQualityPrograms(candidate, renderer);
+        if (this.qualityPreparation !== candidate) return;
+        candidate.ready = true;
+        candidate.stage = 'ready';
+        this.benchmarks.set('qualityPreparationMs', performance.now() - started);
+      })
+      .catch(error => {
+        candidate.error = error;
+        candidate.ready = true;
+        if (this.qualityPreparation === candidate) {
+          console.warn('Gas quality preparation failed; retaining current tier.', error);
+        }
+      })
+      .finally(() => {
+        if (this.qualityPreparation !== candidate) {
+          candidate.pressure?.dispose();
+          candidate.grid?.dispose(renderer);
+          candidate.nodes?.forEach(node => node.dispose());
+          candidate.programNodes?.forEach(node => node.dispose());
+        }
       });
-      candidate.copyVelocity = copyVelocity; candidate.nodes = [forward, backward, copyVelocity];
-      const compiler = { ...renderer, compute: renderer.compute.bind(renderer),
-        compileComputeAsync: (nodes: ComputeNode[]) => prepareComputePrograms(renderer, nodes,
-          () => this.qualityPreparation === candidate) };
-      await replacement.prepareLayout(compiler);
-      if (this.qualityPreparation !== candidate) return;
-      candidate.stage = 'pressure';
-      await pressure.prepare(compiler, this.velocityNext, this.velocityCurrent, this.pressureIterations);
-      if (this.qualityPreparation !== candidate) return;
-      // Initialization samples the retained velocity before transport; prepare that input variant too.
-      await pressure.prepare(compiler, this.velocityCurrent, this.velocityCurrent, this.pressureIterations);
-      if (this.qualityPreparation !== candidate) return;
-      candidate.stage = 'remaps';
-      await compiler.compileComputeAsync([forward, backward, copyVelocity]);
-      if (this.qualityPreparation !== candidate) return;
-      candidate.stage = 'transport';
-      await this.prepareQualityPrograms(candidate, renderer);
-      if (this.qualityPreparation !== candidate) return;
-      candidate.ready = true;
-      candidate.stage = 'ready';
-      this.benchmarks.set('qualityPreparationMs', performance.now() - started);
-    }).catch(error => {
-      candidate.error = error; candidate.ready = true;
-      if (this.qualityPreparation === candidate) {
-        console.warn('Gas quality preparation failed; retaining current tier.', error);
-      }
-    }).finally(() => {
-      if (this.qualityPreparation !== candidate) {
-        candidate.pressure?.dispose(); candidate.grid?.dispose(renderer);
-        candidate.nodes?.forEach(node => node.dispose());
-        candidate.programNodes?.forEach(node => node.dispose());
-      }
-    });
     return false;
   }
 
   /** Pressure programs already use runtime spacing; only the conservative transfer stencil changes. */
-  private retargetPreparedQuality(candidate: NonNullable<GasSimulation['qualityPreparation']>, cellSize: number,
-    renderer: ParticleSpatialGridRenderer): void {
+  private retargetPreparedQuality(
+    candidate: NonNullable<GasSimulation['qualityPreparation']>,
+    cellSize: number,
+    renderer: ParticleSpatialGridRenderer,
+  ): void {
     candidate.ready = false;
     candidate.stage = 'retarget';
-    candidate.completion = candidate.completion!.then(async () => {
-      const grid = candidate.grid!;
-      grid.cellSize = cellSize; grid.brickSize = cellSize * grid.brickSide;
-      candidate.spacing!.value = cellSize;
-      candidate.nodes?.forEach(node => node.dispose());
-      const remaps = new WeakMap<object, ComputeNode>(); candidate.remaps = remaps;
-      const forward = this.getRemapNode(this.densityCurrent, this.colorCurrent, this.densityNext, this.colorNext,
-        grid, this.volumeGrid, remaps);
-      const backward = this.getRemapNode(this.densityNext, this.colorNext, this.densityCurrent, this.colorCurrent,
-        grid, this.volumeGrid, remaps);
-      const copy = grid.compute(index => this.velocityCurrent.element(index).assign(this.velocityNext.element(index)));
-      candidate.copyVelocity = copy; candidate.nodes = [forward, backward, copy];
-      await new Promise(resolve => setTimeout(resolve, 0));
-      if (this.qualityPreparation !== candidate) return;
-      await prepareComputePrograms(renderer, candidate.nodes, () => this.qualityPreparation === candidate);
-      candidate.programNodes?.forEach(node => node.dispose());
-      await this.prepareQualityPrograms(candidate, renderer);
-      candidate.ready = true;
-    }).catch(error => { candidate.error = error; candidate.ready = true; }).finally(() => {
-      if (this.qualityPreparation !== candidate) {
-        candidate.pressure?.dispose(); candidate.grid?.dispose(renderer);
+    candidate.completion = candidate
+      .completion!.then(async () => {
+        const grid = candidate.grid!;
+        grid.cellSize = cellSize;
+        grid.brickSize = cellSize * grid.brickSide;
+        candidate.spacing!.value = cellSize;
         candidate.nodes?.forEach(node => node.dispose());
+        const remaps = new WeakMap<object, ComputeNode>();
+        candidate.remaps = remaps;
+        const forward = this.getRemapNode(
+          this.densityCurrent,
+          this.colorCurrent,
+          this.densityNext,
+          this.colorNext,
+          grid,
+          this.volumeGrid,
+          remaps,
+        );
+        const backward = this.getRemapNode(
+          this.densityNext,
+          this.colorNext,
+          this.densityCurrent,
+          this.colorCurrent,
+          grid,
+          this.volumeGrid,
+          remaps,
+        );
+        const copy = grid.compute(index =>
+          this.velocityCurrent.element(index).assign(this.velocityNext.element(index)),
+        );
+        candidate.copyVelocity = copy;
+        candidate.nodes = [forward, backward, copy];
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (this.qualityPreparation !== candidate) return;
+        await prepareComputePrograms(renderer, candidate.nodes, () => this.qualityPreparation === candidate);
         candidate.programNodes?.forEach(node => node.dispose());
-      }
-    });
+        await this.prepareQualityPrograms(candidate, renderer);
+        candidate.ready = true;
+      })
+      .catch(error => {
+        candidate.error = error;
+        candidate.ready = true;
+      })
+      .finally(() => {
+        if (this.qualityPreparation !== candidate) {
+          candidate.pressure?.dispose();
+          candidate.grid?.dispose(renderer);
+          candidate.nodes?.forEach(node => node.dispose());
+          candidate.programNodes?.forEach(node => node.dispose());
+        }
+      });
   }
 
   /** A preparing tier must not restart compilation whenever the live resident pool grows. */
-  private growPreparedQuality(candidate: NonNullable<GasSimulation['qualityPreparation']>,
-    renderer: ParticleSpatialGridRenderer): void {
+  private growPreparedQuality(
+    candidate: NonNullable<GasSimulation['qualityPreparation']>,
+    renderer: ParticleSpatialGridRenderer,
+  ): void {
     candidate.ready = false;
     candidate.stage = 'capacity';
-    candidate.completion = candidate.completion!.then(async () => {
-      const grid = candidate.grid!, pressure = candidate.pressure!;
-      const backing = new SparseVolumeGrid({ ...this.spatialGridOptions, bounds: grid.bounds },
-        this.volumeGrid.capacity, grid.gridDimensions, grid.directoryCapacity);
-      const storage = pressure.createCapacityStorage(backing.capacity);
-      const attributes = [...backing.capacityAttributes, ...storage.attributes];
+    candidate.completion = candidate
+      .completion!.then(async () => {
+        const grid = candidate.grid!,
+          pressure = candidate.pressure!;
+        const backing = new SparseVolumeGrid(
+          { ...this.spatialGridOptions, bounds: grid.bounds },
+          this.volumeGrid.capacity,
+          grid.gridDimensions,
+          grid.directoryCapacity,
+        );
+        const storage = pressure.createCapacityStorage(backing.capacity);
+        const attributes = [...backing.capacityAttributes, ...storage.attributes];
 
-      // This replacement has never simulated: new zeroed scratch needs no field migration.
-      for (let i = 0; i < attributes.length; i++) {
-        initializeStorageAttribute(renderer, attributes[i], false);
-        if (i % 4 === 3) await new Promise(resolve => setTimeout(resolve, 0));
-      }
-      if (this.qualityPreparation !== candidate) {
-        backing.dispose(renderer);
-        storage.attributes.forEach(attribute => {
+        // This replacement has never simulated: new zeroed scratch needs no field migration.
+        for (let i = 0; i < attributes.length; i++) {
+          initializeStorageAttribute(renderer, attributes[i], false);
+          if (i % 4 === 3) await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        if (this.qualityPreparation !== candidate) {
+          backing.dispose(renderer);
+          storage.attributes.forEach(attribute => {
+            releaseSharedStorage(attribute, renderer);
+          });
+          return;
+        }
+        const retired = [...grid.adoptCapacity(backing), ...pressure.adoptCapacityStorage(storage)];
+        retired.forEach(attribute => {
           releaseSharedStorage(attribute, renderer);
         });
-        return;
-      }
-      const retired = [...grid.adoptCapacity(backing), ...pressure.adoptCapacityStorage(storage)];
-      retired.forEach(attribute => { releaseSharedStorage(attribute, renderer); });
-      backing.dispatchAttributes.forEach(attribute => attribute.dispose());
-      candidate.programNodes?.forEach(node => node.dispose());
-      await this.prepareQualityPrograms(candidate, renderer);
-      candidate.ready = true;
-    }).catch(error => {
-      candidate.error = error; candidate.ready = true;
-      console.warn('Gas quality storage preparation failed; retaining current tier.', error);
-    }).finally(() => {
-      if (this.qualityPreparation !== candidate) {
-        candidate.pressure?.dispose(); candidate.grid?.dispose(renderer);
-        candidate.nodes?.forEach(node => node.dispose());
+        backing.dispatchAttributes.forEach(attribute => attribute.dispose());
         candidate.programNodes?.forEach(node => node.dispose());
-      }
-    });
+        await this.prepareQualityPrograms(candidate, renderer);
+        candidate.ready = true;
+      })
+      .catch(error => {
+        candidate.error = error;
+        candidate.ready = true;
+        console.warn('Gas quality storage preparation failed; retaining current tier.', error);
+      })
+      .finally(() => {
+        if (this.qualityPreparation !== candidate) {
+          candidate.pressure?.dispose();
+          candidate.grid?.dispose(renderer);
+          candidate.nodes?.forEach(node => node.dispose());
+          candidate.programNodes?.forEach(node => node.dispose());
+        }
+      });
   }
 
   private cancelQualityPreparation(): void {
-    const preparation = this.qualityPreparation; this.qualityPreparation = undefined;
+    const preparation = this.qualityPreparation;
+    this.qualityPreparation = undefined;
     if (preparation?.ready) {
-      preparation.pressure?.dispose(); preparation.grid?.dispose(); preparation.nodes?.forEach(node => node.dispose());
+      preparation.pressure?.dispose();
+      preparation.grid?.dispose();
+      preparation.nodes?.forEach(node => node.dispose());
       preparation.programNodes?.forEach(node => node.dispose());
     }
   }
@@ -1446,21 +1970,29 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     const key = [grid.brickSubdivisions, grid.cellSubdivisions].join('|');
     if (key !== this.sparseStructureKey) {
       this.resolution = grid.cellsPerAxis;
-      this.gridDimensions.copy(grid.gridDimensions); this.dimensionsNode.value.copy(this.gridDimensions);
-      this.cellSize = grid.cellSize; this.cellSizeNode.value = this.cellSize;
-      this.onGridResolutionChanged(); this.sparseStructureKey = key;
+      this.gridDimensions.copy(grid.gridDimensions);
+      this.dimensionsNode.value.copy(this.gridDimensions);
+      this.cellSize = grid.cellSize;
+      this.cellSizeNode.value = this.cellSize;
+      this.onGridResolutionChanged();
+      this.sparseStructureKey = key;
       return;
     }
     const old = this.volumeGrid;
-    if (old.gridDimensions.equals(grid.gridDimensions) && old.bounds.equals(this.bounds)
-      && Math.abs(old.cellSize - grid.cellSize) < 1e-9) return;
+    if (
+      old.gridDimensions.equals(grid.gridDimensions) &&
+      old.bounds.equals(this.bounds) &&
+      Math.abs(old.cellSize - grid.cellSize) < 1e-9
+    )
+      return;
     const sameTier = Math.abs(old.cellSize - grid.cellSize) < 1e-9;
     if (sameTier) {
       const start = performance.now();
       if (!old.updateLayout(renderer, this.bounds, grid.gridDimensions)) {
         // Keep simulating the old rectangle while directory capacity prepares. Latest target wins.
         const requested = this.bounds.clone();
-        this.bounds.copy(old.bounds); this.boundsMinNode.value.copy(old.bounds.min);
+        this.bounds.copy(old.bounds);
+        this.boundsMinNode.value.copy(old.bounds.min);
         // This is a coverage rollback, not a quality request. Reinterpreting the old rectangle
         // with automatic quality can change tier before the staged solver is ready.
         grid.setBounds(grid.resolveBounds(old.bounds.clone()));
@@ -1475,35 +2007,52 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
       return;
     }
     this.domainChanges.quality++;
-    this.textureAllocation?.cancelPending(); this.textureAllocation = undefined;
-    this.poolAllocation?.cancelPending(); this.poolAllocation = undefined;
-    const pressure = this.pressureProjection; this.pressureProjection = undefined;
-    this.gridDimensions.copy(grid.gridDimensions); this.dimensionsNode.value.copy(this.gridDimensions);
-    this.cellSize = grid.cellSize; this.cellSizeNode.value = this.cellSize;
+    this.textureAllocation?.cancelPending();
+    this.textureAllocation = undefined;
+    this.poolAllocation?.cancelPending();
+    this.poolAllocation = undefined;
+    const pressure = this.pressureProjection;
+    this.pressureProjection = undefined;
+    this.gridDimensions.copy(grid.gridDimensions);
+    this.dimensionsNode.value.copy(this.gridDimensions);
+    this.cellSize = grid.cellSize;
+    this.cellSizeNode.value = this.cellSize;
     const prepared = this.qualityPreparation;
-    if (prepared?.ready && prepared.grid && Math.abs(prepared.grid.cellSize - this.cellSize) < 1e-9
-      && prepared.grid.capacity === old.capacity
-      && prepared.grid.ensureDirectory(renderer, this.gridDimensions)) {
+    if (
+      prepared?.ready &&
+      prepared.grid &&
+      Math.abs(prepared.grid.cellSize - this.cellSize) < 1e-9 &&
+      prepared.grid.capacity === old.capacity &&
+      prepared.grid.ensureDirectory(renderer, this.gridDimensions)
+    ) {
       // Live coverage can grow while shaders compile. Rectangle dimensions are runtime metadata;
       // a never-dispatched candidate has no occupied directory to reindex or specialize again.
       prepared.grid.setLayoutMetadata(this.bounds, this.gridDimensions);
       prepared.pressure!.updateTopology();
-      this.volumeGrid = prepared.grid; this.pressureProjection = prepared.pressure;
+      this.volumeGrid = prepared.grid;
+      this.pressureProjection = prepared.pressure;
       this.qualityPreparation = undefined;
     } else {
       // Explicit edits or a changed target can bypass the automatic readiness gate. Cancel the
       // old candidate, but keep its source directory alive until its in-flight compiler returns.
       this.cancelQualityPreparation();
-      this.volumeGrid = this.benchmarks.span('qualityDirectoryAllocation', () => (
-        new SparseVolumeGrid({ ...this.spatialGridOptions, bounds: this.bounds }, old.capacity, this.gridDimensions)
-      ));
-      this.pressureProjection = this.createPressureProjection(this.volumeGrid, this.cellSizeNode,
-        this.gridDimensions, pressure);
+      this.volumeGrid = this.benchmarks.span(
+        'qualityDirectoryAllocation',
+        () =>
+          new SparseVolumeGrid({ ...this.spatialGridOptions, bounds: this.bounds }, old.capacity, this.gridDimensions),
+      );
+      this.pressureProjection = this.createPressureProjection(
+        this.volumeGrid,
+        this.cellSizeNode,
+        this.gridDimensions,
+        pressure,
+      );
     }
     this.resetGasNodes();
     this.resetGridNodes();
     if (prepared?.ready && this.pressureProjection === prepared.pressure) {
-      this.remapNodes = prepared.remaps!; this.remapVelocityNode = prepared.copyVelocity;
+      this.remapNodes = prepared.remaps!;
+      this.remapVelocityNode = prepared.copyVelocity;
     }
     this.clearNewNodes = [];
     this.clearTexturesNode = undefined;
@@ -1515,44 +2064,83 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     }
     // Export textures are derived render resources, not quality-specialized storage. Retain their
     // backing and let updateExportLayout stage any necessary growth while simulation continues.
-    this.density.resolution.copy(this.gridDimensions); this.colorField.resolution.copy(this.gridDimensions);
-    this.pendingPreviousGrid = old; this.pendingPreviousBounds = old.bounds.clone();
+    this.density.resolution.copy(this.gridDimensions);
+    this.colorField.resolution.copy(this.gridDimensions);
+    this.pendingPreviousGrid = old;
+    this.pendingPreviousBounds = old.bounds.clone();
     this.pendingPreviousPreparation = prepared?.completion;
-    this.previousMinimum.value.copy(old.bounds.min); this.previousCellSize.value = old.cellSize;
+    this.previousMinimum.value.copy(old.bounds.min);
+    this.previousCellSize.value = old.cellSize;
     const adoptedPressure = this.pressureProjection;
-    this.retireGridResources(renderer, () => {
-      pressure?.dispose();
-      if (this.pressureProjection === adoptedPressure) adoptedPressure?.compactScratch(renderer);
-    }, prepared?.completion);
-    this.density.version++; this.colorField.version++;
+    this.retireGridResources(
+      renderer,
+      () => {
+        pressure?.dispose();
+        if (this.pressureProjection === adoptedPressure) adoptedPressure?.compactScratch(renderer);
+      },
+      prepared?.completion,
+    );
+    this.density.version++;
+    this.colorField.version++;
   }
 
-  private retireGridResources(renderer: ParticleSpatialGridRenderer, release: () => void,
-    preparation?: Promise<void>): void {
-    const device = (renderer.backend as {
-      device?: { queue: { onSubmittedWorkDone(): Promise<void> } };
-    } | undefined)?.device;
+  private retireGridResources(
+    renderer: ParticleSpatialGridRenderer,
+    release: () => void,
+    preparation?: Promise<void>,
+  ): void {
+    const device = (
+      renderer.backend as
+        | {
+            device?: { queue: { onSubmittedWorkDone(): Promise<void> } };
+          }
+        | undefined
+    )?.device;
     // A queue fence alone cannot protect CPU-side asynchronous shader construction.
     void (preparation ?? Promise.resolve()).then(() => device?.queue.onSubmittedWorkDone()).then(release, release);
   }
 
   private get allocatedBytes(): number {
-    return this.fieldAttributes.reduce((sum, attribute) => sum + attribute.array.byteLength, 0)
-      + this.volumeGrid.allocatedBytes + (this.pressureProjection?.allocatedBytes ?? 0)
-      + 3 * this.textureDimensions.x * this.textureDimensions.y * this.textureDimensions.z * 4 * 2;
+    return (
+      this.fieldAttributes.reduce((sum, attribute) => sum + attribute.array.byteLength, 0) +
+      this.volumeGrid.allocatedBytes +
+      (this.pressureProjection?.allocatedBytes ?? 0) +
+      3 * this.textureDimensions.x * this.textureDimensions.y * this.textureDimensions.z * 4 * 2
+    );
   }
 
   private get fieldAttributes(): StorageBufferAttribute[] {
-    return [this.velocityCurrentAttribute, this.velocityNextAttribute, this.pressureCurrentAttribute,
-      this.divergenceAttribute, this.solidAttribute, this.boundaryAttribute,
-      this.densityAttributeA, this.densityAttributeB, this.colorAttributeA, this.colorAttributeB,
-      this.visualAttribute, this.maximaAttribute, this.curlAttribute, ...this.advectionAttributes];
+    return [
+      this.velocityCurrentAttribute,
+      this.velocityNextAttribute,
+      this.pressureCurrentAttribute,
+      this.divergenceAttribute,
+      this.solidAttribute,
+      this.boundaryAttribute,
+      this.densityAttributeA,
+      this.densityAttributeB,
+      this.colorAttributeA,
+      this.colorAttributeB,
+      this.visualAttribute,
+      this.maximaAttribute,
+      this.curlAttribute,
+      ...this.advectionAttributes,
+    ];
   }
 
+  // ---------------------------------------------------------------------------
+  // Resident capacity management
+  // ---------------------------------------------------------------------------
+
   /** Capacity/binding state changes do not invalidate numerical graphs or program templates. */
-  private ensurePoolAllocation(renderer: ParticleSpatialGridRenderer, context: GPUParticleUpdateContext,
-    grid: ParticleSpatialGrid): void {
-    void context; void grid;
+  // Resident storage allocation and migration
+  private ensurePoolAllocation(
+    renderer: ParticleSpatialGridRenderer,
+    context: GPUParticleUpdateContext,
+    grid: ParticleSpatialGrid,
+  ): void {
+    void context;
+    void grid;
     const configuration = `${this.advectionMethod}`;
     if (configuration !== this.poolConfiguration) {
       this.poolAllocation?.cancelPending();
@@ -1560,143 +2148,201 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     }
     if (this.poolAllocation && this.poolAllocation.maximumCapacity === this.maximumResidentCapacity(renderer)) return;
     this.poolAllocation?.cancelPending();
-    const backend = renderer.backend as { device: { limits: { maxStorageBufferBindingSize: number };
-      queue: { onSubmittedWorkDone(): Promise<void> } } };
+    const backend = renderer.backend as {
+      device: { limits: { maxStorageBufferBindingSize: number }; queue: { onSubmittedWorkDone(): Promise<void> } };
+    };
     const maximum = this.maximumResidentCapacity(renderer);
     this.volumeGrid.reductionCellCount = maximum * this.volumeGrid.cellsPerBrick + 1;
     const pressure = this.getPressureProjection();
-    this.poolAllocation = new StagedGPUAllocation<GasPool>({ attributes: this.fieldAttributes,
-      count: this.cellCount, retired: [], adopted: true }, this.volumeGrid.capacity, {
-      maximumCapacity: maximum,
-      create: capacity => {
-        const volume = new SparseVolumeGrid({ ...this.spatialGridOptions, bounds: this.bounds,
-          brickSubdivisions: this.volumeGrid.brickSubdivisions,
-          cellSubdivisions: this.volumeGrid.cellSubdivisions },
-          capacity, this.gridDimensions, this.volumeGrid.directoryCapacity);
-        const count = volume.cellCount;
-        const attributes = this.fieldAttributes.map(attribute => {
-          // Maxima are fixed-size reduction output, not resident-cell storage.
-          if (attribute === this.maximaAttribute) return attribute;
-          const planes = attribute.count / this.cellCount;
-          return new StorageBufferAttribute(new Float32Array(count * planes * attribute.itemSize), attribute.itemSize);
-        });
-        const pressureStorage = pressure.createCapacityStorage(capacity);
-        this.peakAllocatedBytes = Math.max(this.peakAllocatedBytes, this.allocatedBytes + volume.allocatedBytes
-          + [...attributes.filter(attribute => attribute !== this.maximaAttribute), ...pressureStorage.attributes]
-            .reduce((sum, attribute) => sum + attribute.array.byteLength, 0));
-        return { grid: volume, attributes, count, pressure: pressureStorage, retired: [] };
-      },
-      prepare: async pool => {
-        const started = performance.now();
-        const attributes = [...pool.attributes.filter(attribute => attribute !== this.maximaAttribute),
-          ...pool.grid!.capacityAttributes, ...pool.pressure!.attributes];
-        let sliceStarted = performance.now();
-        for (let index = 0; index < attributes.length; index++) {
-          initializeStorageAttribute(renderer, attributes[index], false);
-          if (performance.now() - sliceStarted >= 2 && index + 1 < attributes.length) {
-            await new Promise(resolve => setTimeout(resolve, 0));
-            sliceStarted = performance.now();
-          }
-        }
-        this.capacityMetrics.storagePreparationMs = performance.now() - started;
-        this.capacityMetrics.graphConstructionMs = 0;
-        this.capacityMetrics.compilationMs = 0;
-      },
-      canCommit: (_current, replacement) => {
-        if (!pressure.canAdoptCapacityStorage(replacement.pressure!)) {
-          this.requiredBrickCapacity = Math.max(this.requiredBrickCapacity, replacement.grid!.capacity);
-          this.poolAllocation!.cancelPending();
-          return false;
-        }
-        return replacement.grid!.ensureDirectory(renderer, this.gridDimensions, this.volumeGrid.directoryCapacity);
-      },
-      migrate: (current, replacement) => {
-        current.attributes = this.fieldAttributes;
-        current.count = this.cellCount;
-        const count = this.cellCount - 1, nextCount = replacement.count;
-        const copies = current.attributes.flatMap((attribute, index) => {
-          const target = replacement.attributes[index];
-          if (attribute === target) return [];
-          // Packed plane offsets are runtime strides, so every workspace plane moves independently.
-          if (attribute === this.boundaryAttribute || attribute === this.visualAttribute) {
+    this.poolAllocation = new StagedGPUAllocation<GasPool>(
+      { attributes: this.fieldAttributes, count: this.cellCount, retired: [], adopted: true },
+      this.volumeGrid.capacity,
+      {
+        maximumCapacity: maximum,
+        create: capacity => {
+          const volume = new SparseVolumeGrid(
+            {
+              ...this.spatialGridOptions,
+              bounds: this.bounds,
+              brickSubdivisions: this.volumeGrid.brickSubdivisions,
+              cellSubdivisions: this.volumeGrid.cellSubdivisions,
+            },
+            capacity,
+            this.gridDimensions,
+            this.volumeGrid.directoryCapacity,
+          );
+          const count = volume.cellCount;
+          const attributes = this.fieldAttributes.map(attribute => {
+            // Maxima are fixed-size reduction output, not resident-cell storage.
+            if (attribute === this.maximaAttribute) return attribute;
             const planes = attribute.count / this.cellCount;
-            return Array.from({ length: planes }, (_, plane) => ({ source: attribute, target,
-              sourceOffset: plane * this.cellCount * 16, targetOffset: plane * nextCount * 16,
-              byteLength: count * 16 }));
-          }
-          return [{ source: attribute, target, byteLength: count * attribute.itemSize * 4 }];
-        });
-        copyStorageAttributes(renderer, copies);
-        this.volumeGrid.migrateCapacity(renderer, replacement.grid!);
-        pressure.migrateCapacityStorage(renderer, replacement.pressure!);
-      },
-      swap: pool => {
-        const previous = this.fieldAttributes;
-        const replacements = new Map(previous.map((attribute, index) => [attribute, pool.attributes[index]]));
-        // Every graph retains these storage nodes. Rebinding updates Three's bind groups, not its programs.
-        for (const node of [this.velocityCurrent, this.velocityNext, this.pressureCurrent,
-          this.divergence, this.solid, this.faceOpenness, this.densityCurrent, this.densityNext,
-          this.colorCurrent, this.colorNext, this.visualDensity, this.curl,
-          this.velocityAdvected, this.densityAdvected, this.colorAdvected]) {
-          const binding = node as unknown as { value: StorageBufferAttribute } | undefined;
-          const replacement = binding && replacements.get(binding.value);
-          if (binding && replacement) binding.value = replacement;
-        }
-        const names = ['velocityCurrentAttribute', 'velocityNextAttribute', 'pressureCurrentAttribute',
-          'divergenceAttribute', 'solidAttribute', 'boundaryAttribute',
-          'densityAttributeA', 'densityAttributeB', 'colorAttributeA', 'colorAttributeB',
-          'visualAttribute', 'maximaAttribute', 'curlAttribute'] as const;
-        names.forEach((key, index) => { this[key] = pool.attributes[index]; });
-        this.advectionAttributes = pool.attributes.slice(names.length);
-        this.cellCount = pool.count;
-        this.fieldStrideNode.value = this.cellCount;
-        const retiredGrid = this.volumeGrid.adoptCapacity(pool.grid!);
-        const retiredPressure = pressure.adoptCapacityStorage(pool.pressure!);
-        // Attach old storage to the retiring payload; the live grid/projection themselves retain identity.
-        const old = this.poolAllocation!.current;
-        old.retired.push(...retiredGrid, ...retiredPressure);
-        pool.grid!.dispatchAttributes.forEach(attribute => attribute.dispose());
-        pool.adopted = true;
-        this.growthEvents++;
-        this.domainChanges.capacity++;
-      },
-      dispose: pool => {
-        const live = new Set(this.fieldAttributes);
-        [...new Set([...pool.attributes, ...pool.retired])].forEach(attribute => {
-          if (!live.has(attribute)) { releaseSharedStorage(attribute, renderer); }
-        });
-        if (pool.grid && !pool.adopted) {
-          pool.grid.dispose(renderer);
-          pool.pressure?.attributes.forEach(attribute => {
-            releaseSharedStorage(attribute, renderer);
+            return new StorageBufferAttribute(
+              new Float32Array(count * planes * attribute.itemSize),
+              attribute.itemSize,
+            );
           });
-        }
+          const pressureStorage = pressure.createCapacityStorage(capacity);
+          this.peakAllocatedBytes = Math.max(
+            this.peakAllocatedBytes,
+            this.allocatedBytes +
+              volume.allocatedBytes +
+              [
+                ...attributes.filter(attribute => attribute !== this.maximaAttribute),
+                ...pressureStorage.attributes,
+              ].reduce((sum, attribute) => sum + attribute.array.byteLength, 0),
+          );
+          return { grid: volume, attributes, count, pressure: pressureStorage, retired: [] };
+        },
+        prepare: async pool => {
+          const started = performance.now();
+          const attributes = [
+            ...pool.attributes.filter(attribute => attribute !== this.maximaAttribute),
+            ...pool.grid!.capacityAttributes,
+            ...pool.pressure!.attributes,
+          ];
+          let sliceStarted = performance.now();
+          for (let index = 0; index < attributes.length; index++) {
+            initializeStorageAttribute(renderer, attributes[index], false);
+            if (performance.now() - sliceStarted >= 2 && index + 1 < attributes.length) {
+              await new Promise(resolve => setTimeout(resolve, 0));
+              sliceStarted = performance.now();
+            }
+          }
+          this.capacityMetrics.storagePreparationMs = performance.now() - started;
+          this.capacityMetrics.graphConstructionMs = 0;
+          this.capacityMetrics.compilationMs = 0;
+        },
+        canCommit: (_current, replacement) => {
+          if (!pressure.canAdoptCapacityStorage(replacement.pressure!)) {
+            this.requiredBrickCapacity = Math.max(this.requiredBrickCapacity, replacement.grid!.capacity);
+            this.poolAllocation!.cancelPending();
+            return false;
+          }
+          return replacement.grid!.ensureDirectory(renderer, this.gridDimensions, this.volumeGrid.directoryCapacity);
+        },
+        migrate: (current, replacement) => {
+          current.attributes = this.fieldAttributes;
+          current.count = this.cellCount;
+          const count = this.cellCount - 1,
+            nextCount = replacement.count;
+          const copies = current.attributes.flatMap((attribute, index) => {
+            const target = replacement.attributes[index];
+            if (attribute === target) return [];
+            // Packed plane offsets are runtime strides, so every workspace plane moves independently.
+            if (attribute === this.boundaryAttribute || attribute === this.visualAttribute) {
+              const planes = attribute.count / this.cellCount;
+              return Array.from({ length: planes }, (_, plane) => ({
+                source: attribute,
+                target,
+                sourceOffset: plane * this.cellCount * 16,
+                targetOffset: plane * nextCount * 16,
+                byteLength: count * 16,
+              }));
+            }
+            return [{ source: attribute, target, byteLength: count * attribute.itemSize * 4 }];
+          });
+          copyStorageAttributes(renderer, copies);
+          this.volumeGrid.migrateCapacity(renderer, replacement.grid!);
+          pressure.migrateCapacityStorage(renderer, replacement.pressure!);
+        },
+        swap: pool => {
+          const previous = this.fieldAttributes;
+          const replacements = new Map(previous.map((attribute, index) => [attribute, pool.attributes[index]]));
+          // Every graph retains these storage nodes. Rebinding updates Three's bind groups, not its programs.
+          for (const node of [
+            this.velocityCurrent,
+            this.velocityNext,
+            this.pressureCurrent,
+            this.divergence,
+            this.solid,
+            this.faceOpenness,
+            this.densityCurrent,
+            this.densityNext,
+            this.colorCurrent,
+            this.colorNext,
+            this.visualDensity,
+            this.curl,
+            this.velocityAdvected,
+            this.densityAdvected,
+            this.colorAdvected,
+          ]) {
+            const binding = node as unknown as { value: StorageBufferAttribute } | undefined;
+            const replacement = binding && replacements.get(binding.value);
+            if (binding && replacement) binding.value = replacement;
+          }
+          [
+            this.velocityCurrentAttribute,
+            this.velocityNextAttribute,
+            this.pressureCurrentAttribute,
+            this.divergenceAttribute,
+            this.solidAttribute,
+            this.boundaryAttribute,
+            this.densityAttributeA,
+            this.densityAttributeB,
+            this.colorAttributeA,
+            this.colorAttributeB,
+            this.visualAttribute,
+            this.maximaAttribute,
+            this.curlAttribute,
+          ] = pool.attributes;
+          this.advectionAttributes = pool.attributes.slice(GAS_FIELD_ATTRIBUTE_COUNT);
+          this.cellCount = pool.count;
+          this.fieldStrideNode.value = this.cellCount;
+          const retiredGrid = this.volumeGrid.adoptCapacity(pool.grid!);
+          const retiredPressure = pressure.adoptCapacityStorage(pool.pressure!);
+          // Attach old storage to the retiring payload; the live grid/projection themselves retain identity.
+          const old = this.poolAllocation!.current;
+          old.retired.push(...retiredGrid, ...retiredPressure);
+          pool.grid!.dispatchAttributes.forEach(attribute => attribute.dispose());
+          pool.adopted = true;
+          this.growthEvents++;
+          this.domainChanges.capacity++;
+        },
+        dispose: pool => {
+          const live = new Set(this.fieldAttributes);
+          [...new Set([...pool.attributes, ...pool.retired])].forEach(attribute => {
+            if (!live.has(attribute)) {
+              releaseSharedStorage(attribute, renderer);
+            }
+          });
+          if (pool.grid && !pool.adopted) {
+            pool.grid.dispose(renderer);
+            pool.pressure?.attributes.forEach(attribute => {
+              releaseSharedStorage(attribute, renderer);
+            });
+          }
+        },
+        fence: () => backend.device.queue.onSubmittedWorkDone(),
       },
-      fence: () => backend.device.queue.onSubmittedWorkDone(),
-    });
+    );
   }
 
   private maximumResidentCapacity(renderer: ParticleSpatialGridRenderer): number {
     const device = (renderer.backend as { device: { limits: { maxStorageBufferBindingSize: number } } }).device;
     const bytesPerBrick = Math.max(this.volumeGrid.cellsPerBrick * 64, (this.volumeGrid.brickSide + 1) ** 3 * 16);
-    const nativeMaximum = Math.min(this.maxActiveBricks,
-      Math.floor((device.limits.maxStorageBufferBindingSize - 64) / bytesPerBrick));
+    const nativeMaximum = Math.min(
+      this.maxActiveBricks,
+      Math.floor((device.limits.maxStorageBufferBindingSize - 64) / bytesPerBrick),
+    );
     // Finite domains cannot populate more positions than their world-space brick lattice permits.
     // Existing backing is retained; this is a growth ceiling, not a utilization-driven shrink.
-    if (nativeMaximum < this.volumeGrid.capacity) {
-      throw new Error('Initial gas pool exceeds this device storage limit.');
-    }
-    const maximum = Math.max(this.volumeGrid.capacity,
-      maximumFluidResidentCapacity(this.autoBounds ? this.boundsLimit : this.bounds.getSize(new THREE.Vector3()),
-        this.volumeGrid.brickSize, nativeMaximum));
-    if (maximum < this.volumeGrid.capacity) throw new Error('Initial gas pool exceeds this device storage limit.');
+    // Lowering a live limit stops growth; it must not invalidate already resident storage.
+    if (nativeMaximum < this.volumeGrid.capacity) return this.volumeGrid.capacity;
+    const maximum = Math.max(
+      this.volumeGrid.capacity,
+      maximumFluidResidentCapacity(
+        this.autoBounds ? this.boundsLimit : this.bounds.getSize(new THREE.Vector3()),
+        this.volumeGrid.brickSize,
+        nativeMaximum,
+      ),
+    );
     return maximum;
   }
 
   /** Explicit preparation/testing can await a grow; normal simulation only requests and polls. */
   private async growBrickPool(renderer: ParticleSpatialGridRenderer, required: number): Promise<void> {
     if (!this.poolContext || !this.poolParticleGrid) {
-      throw new Error('Prepare an initial gas update before pool growth.');
+      return;
     }
     this.ensurePoolAllocation(renderer, this.poolContext, this.poolParticleGrid);
     const target = Math.min(required, this.poolAllocation!.maximumCapacity);
@@ -1706,6 +2352,10 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
       this.poolAllocation!.commit();
     } while (this.volumeGrid.capacity < target);
   }
+
+  // ---------------------------------------------------------------------------
+  // Domain remapping and field migration
+  // ---------------------------------------------------------------------------
 
   private remapFields(renderer: ParticleSpatialGridRenderer): void {
     const previous = this.pendingPreviousBounds;
@@ -1717,85 +2367,120 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     this.benchmarks.span('boundsRemap', () => renderer.compute(remap));
     [this.densityCurrent, this.densityNext] = [this.densityNext, this.densityCurrent];
     [this.colorCurrent, this.colorNext] = [this.colorNext, this.colorCurrent];
-    const copyVelocity = this.remapVelocityNode ?? this.computeCells(index => {
-      this.velocityCurrent.element(index).assign(this.velocityNext.element(index));
-    });
+    const copyVelocity =
+      this.remapVelocityNode ??
+      this.computeCells(index => {
+        this.velocityCurrent.element(index).assign(this.velocityNext.element(index));
+      });
     this.remapVelocityNode = copyVelocity;
     renderer.compute(copyVelocity);
-    const retired = this.pendingPreviousGrid; this.pendingPreviousGrid = undefined;
-    const preparation = this.pendingPreviousPreparation; this.pendingPreviousPreparation = undefined;
+    const retired = this.pendingPreviousGrid;
+    this.pendingPreviousGrid = undefined;
+    const preparation = this.pendingPreviousPreparation;
+    this.pendingPreviousPreparation = undefined;
     if (retired) this.retireGridResources(renderer, () => retired.dispose(renderer), preparation);
   }
 
   private getRemapNode(
-    oldDensity: Vec4Storage, oldColor: Vec4Storage, newDensity: Vec4Storage, newColor: Vec4Storage,
-    targetGrid = this.volumeGrid, sourceGrid = this.pendingPreviousGrid ?? this.volumeGrid,
+    oldDensity: Vec4Storage,
+    oldColor: Vec4Storage,
+    newDensity: Vec4Storage,
+    newColor: Vec4Storage,
+    targetGrid = this.volumeGrid,
+    sourceGrid = this.pendingPreviousGrid ?? this.volumeGrid,
     cache = this.remapNodes,
   ): ComputeNode {
     const previousDimensions = sourceGrid.getDimensionsNode();
     const previousPages = sourceGrid !== targetGrid ? sourceGrid.pages : sourceGrid.previousPages;
     const ratio = targetGrid.cellSize / sourceGrid.cellSize;
     const oldVelocity = this.velocityCurrent;
-    const node = cache.get(oldDensity) ?? targetGrid.compute(index => {
-      const center = vec3(targetGrid.coordinate(index)).add(0.5).mul(this.cellSizeNode).add(this.boundsMinNode);
-      const read = (field: Vec4Storage, coordinate: Node<'ivec3'>) => {
-        const inside = vec3(coordinate).greaterThanEqual(0).all()
-          .and(vec3(coordinate).lessThan(vec3(previousDimensions)).all());
-        const address = sourceGrid.index(ivec3(clamp(vec3(coordinate), vec3(0), vec3(previousDimensions).sub(1))),
-          previousPages);
-        return inside.select(field.element(address), vec4(0));
-      };
-      const density = vec4(0).toVar(), color = vec4(0).toVar(), velocity = vec3(0).toVar();
-      if (ratio > 1 && Math.abs(ratio - Math.round(ratio)) < 1e-6) {
-        const side = Math.round(ratio);
-        const corner = center.sub(this.cellSizeNode.mul(0.5)).sub(this.previousMinimum)
-          .div(this.previousCellSize).round();
-        // A 2x coarsening averages eight scalar cells; MAC components average four fine faces.
-        Loop(side ** 3, ({ i }) => {
-          const offset = ivec3(i.mod(side), i.div(side).mod(side), i.div(side * side));
-          const coordinate = ivec3(corner).add(offset);
-          density.addAssign(read(oldDensity, coordinate).div(side ** 3));
-          color.addAssign(read(oldColor, coordinate).div(side ** 3));
-          const value = read(oldVelocity, coordinate).xyz;
-          velocity.addAssign(vec3(offset.x.equal(0).select(value.x, 0), offset.y.equal(0).select(value.y, 0),
-            offset.z.equal(0).select(value.z, 0)).div(side ** 2));
-        });
-      } else if (ratio < 1 - 1e-6) {
-        const coordinate = center.sub(this.previousMinimum).div(this.previousCellSize);
-        const interpolate = (field: Vec4Storage, offset: Node<'vec3'>) => {
-          const p = coordinate.sub(offset), base = p.floor(), fraction = p.sub(base);
-          const value = vec4(0).toVar();
-          Loop(8, ({ i }) => {
-            const delta = ivec3(i.mod(2), i.div(2).mod(2), i.div(4));
-            const weights = vec3(delta.x.equal(0).select(float(1).sub(fraction.x), fraction.x),
-              delta.y.equal(0).select(float(1).sub(fraction.y), fraction.y),
-              delta.z.equal(0).select(float(1).sub(fraction.z), fraction.z));
-            value.addAssign(read(field, ivec3(base).add(delta)).mul(weights.x.mul(weights.y).mul(weights.z)));
-          });
-          return value;
+    const node =
+      cache.get(oldDensity) ??
+      targetGrid.compute(index => {
+        const center = vec3(targetGrid.coordinate(index)).add(0.5).mul(this.cellSizeNode).add(this.boundsMinNode);
+        const read = (field: Vec4Storage, coordinate: Node<'ivec3'>) => {
+          const inside = vec3(coordinate)
+            .greaterThanEqual(0)
+            .all()
+            .and(vec3(coordinate).lessThan(vec3(previousDimensions)).all());
+          const address = sourceGrid.index(
+            ivec3(clamp(vec3(coordinate), vec3(0), vec3(previousDimensions).sub(1))),
+            previousPages,
+          );
+          return inside.select(field.element(address), vec4(0));
         };
-        density.assign(interpolate(oldDensity, vec3(0.5)));
-        color.assign(interpolate(oldColor, vec3(0.5)));
-        velocity.assign(vec3(interpolate(oldVelocity, vec3(ratio * 0.5, 0.5, 0.5)).x,
-          interpolate(oldVelocity, vec3(0.5, ratio * 0.5, 0.5)).y,
-          interpolate(oldVelocity, vec3(0.5, 0.5, ratio * 0.5)).z));
-      } else {
-        const coordinate = ivec3(center.sub(this.previousMinimum).div(this.previousCellSize).floor());
-        density.assign(read(oldDensity, coordinate)); color.assign(read(oldColor, coordinate));
-        velocity.assign(read(oldVelocity, coordinate).xyz);
-      }
-      newDensity.element(index).assign(density);
-      newColor.element(index).assign(color);
-      this.velocityNext.element(index).assign(vec4(velocity, 0));
-    });
+        const density = vec4(0).toVar(),
+          color = vec4(0).toVar(),
+          velocity = vec3(0).toVar();
+        if (ratio > 1 && Math.abs(ratio - Math.round(ratio)) < 1e-6) {
+          const side = Math.round(ratio);
+          const corner = center
+            .sub(this.cellSizeNode.mul(0.5))
+            .sub(this.previousMinimum)
+            .div(this.previousCellSize)
+            .round();
+          // A 2x coarsening averages eight scalar cells; MAC components average four fine faces.
+          Loop(side ** 3, ({ i }) => {
+            const offset = ivec3(i.mod(side), i.div(side).mod(side), i.div(side * side));
+            const coordinate = ivec3(corner).add(offset);
+            density.addAssign(read(oldDensity, coordinate).div(side ** 3));
+            color.addAssign(read(oldColor, coordinate).div(side ** 3));
+            const value = read(oldVelocity, coordinate).xyz;
+            velocity.addAssign(
+              vec3(
+                offset.x.equal(0).select(value.x, 0),
+                offset.y.equal(0).select(value.y, 0),
+                offset.z.equal(0).select(value.z, 0),
+              ).div(side ** 2),
+            );
+          });
+        } else if (ratio < 1 - 1e-6) {
+          const coordinate = center.sub(this.previousMinimum).div(this.previousCellSize);
+          const interpolate = (field: Vec4Storage, offset: Node<'vec3'>) => {
+            const p = coordinate.sub(offset),
+              base = p.floor(),
+              fraction = p.sub(base);
+            const value = vec4(0).toVar();
+            Loop(8, ({ i }) => {
+              const delta = ivec3(i.mod(2), i.div(2).mod(2), i.div(4));
+              const weights = vec3(
+                delta.x.equal(0).select(float(1).sub(fraction.x), fraction.x),
+                delta.y.equal(0).select(float(1).sub(fraction.y), fraction.y),
+                delta.z.equal(0).select(float(1).sub(fraction.z), fraction.z),
+              );
+              value.addAssign(read(field, ivec3(base).add(delta)).mul(weights.x.mul(weights.y).mul(weights.z)));
+            });
+            return value;
+          };
+          density.assign(interpolate(oldDensity, vec3(0.5)));
+          color.assign(interpolate(oldColor, vec3(0.5)));
+          velocity.assign(
+            vec3(
+              interpolate(oldVelocity, vec3(ratio * 0.5, 0.5, 0.5)).x,
+              interpolate(oldVelocity, vec3(0.5, ratio * 0.5, 0.5)).y,
+              interpolate(oldVelocity, vec3(0.5, 0.5, ratio * 0.5)).z,
+            ),
+          );
+        } else {
+          const coordinate = ivec3(center.sub(this.previousMinimum).div(this.previousCellSize).floor());
+          density.assign(read(oldDensity, coordinate));
+          color.assign(read(oldColor, coordinate));
+          velocity.assign(read(oldVelocity, coordinate).xyz);
+        }
+        newDensity.element(index).assign(density);
+        newColor.element(index).assign(color);
+        this.velocityNext.element(index).assign(vec4(velocity, 0));
+      });
     cache.set(oldDensity, node);
     return node;
   }
 
   public override cleanup(): void {
     this.cancelQualityPreparation();
-    this.qualityProgramNodes.forEach(node => node.dispose()); this.qualityProgramNodes = [];
-    this.poolAllocation?.cancelPending(); this.poolAllocation = undefined;
+    this.qualityProgramNodes.forEach(node => node.dispose());
+    this.qualityProgramNodes = [];
+    this.poolAllocation?.cancelPending();
+    this.poolAllocation = undefined;
     super.cleanup();
     this.sourceGrid?.dispose();
     this.sourceData.dispose();
@@ -1806,24 +2491,50 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
 
   /** Small asynchronous allocation readback, without transferring field values. */
   /** @internal Explicit watched-brick probe; never runs automatically during simulation. */
-  readBrickDiagnostics(renderer: ParticleSpatialGridRenderer, centers: readonly THREE.Vector3[],
-    occupancy?: { texture: THREE.Texture; resolution: THREE.Vector3 }) {
-    return readFluidBrickStates(renderer, this.volumeGrid, this.densityCurrent, this.densityTexture,
-      this.textureDimensions, centers, occupancy,
-      { offset: this.exportOffset.value, resolution: this.exportDimensions.value });
+  readBrickDiagnostics(
+    renderer: ParticleSpatialGridRenderer,
+    centers: readonly THREE.Vector3[],
+    occupancy?: { texture: THREE.Texture; resolution: THREE.Vector3 },
+  ) {
+    return readFluidBrickStates(
+      renderer,
+      this.volumeGrid,
+      this.densityCurrent,
+      this.densityTexture,
+      this.textureDimensions,
+      centers,
+      occupancy,
+      { offset: this.exportOffset.value, resolution: this.exportDimensions.value },
+    );
   }
 
   public async readGridDiagnostics(renderer: ParticleSpatialGridRenderer): Promise<{
-    activeBricks: number; overflowedBricks: number; capacity: number; logicalBricks: number;
-    requestedBricks: number; freshBricks: number; releasedBricks: number; activeDispatchEntries: number;
-    priorityDemand: number[]; frame: number;
+    activeBricks: number;
+    overflowedBricks: number;
+    capacity: number;
+    logicalBricks: number;
+    requestedBricks: number;
+    freshBricks: number;
+    releasedBricks: number;
+    activeDispatchEntries: number;
+    priorityDemand: number[];
+    frame: number;
   }> {
-    const grid = this.volumeGrid, frame = grid.frameNumber;
+    const grid = this.volumeGrid,
+      frame = grid.frameNumber;
     const values = new Uint32Array(await renderer.getArrayBufferAsync(grid.diagnosticsAttribute));
-    return { activeBricks: values[0], overflowedBricks: values[1],
-      capacity: grid.capacity, logicalBricks: grid.brickCount, frame,
-      requestedBricks: values[2], freshBricks: values[3], releasedBricks: values[4], activeDispatchEntries: values[5],
-      priorityDemand: [...values.slice(6, 11)] };
+    return {
+      activeBricks: values[0],
+      overflowedBricks: values[1],
+      capacity: grid.capacity,
+      logicalBricks: grid.brickCount,
+      frame,
+      requestedBricks: values[2],
+      freshBricks: values[3],
+      releasedBricks: values[4],
+      activeDispatchEntries: values[5],
+      priorityDemand: [...values.slice(6, 11)],
+    };
   }
 
   protected override onBoundaryChanged(): void {
@@ -1833,7 +2544,13 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     if (!this.preparingPool) this.poolAllocation?.cancelPending();
   }
 
-  protected override get cacheSolidOccupancy(): boolean { return true; }
+  protected override get cacheSolidOccupancy(): boolean {
+    return true;
+  }
+
+  protected override get trackBoundaryVolumeChange(): boolean {
+    return true;
+  }
 
   protected override computeNewSolidCells(callback: (index: Node<'uint'>) => void): ComputeNode {
     return this.volumeGrid.compute(callback, false, true);
@@ -1841,6 +2558,10 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
 
   protected override diagnosticCellActive(index: Node<'uint'>): Node<'bool'> {
     return this.volumeGrid.active(index);
+  }
+
+  protected override boundaryCellHasHistory(index: Node<'uint'>): Node<'bool'> {
+    return this.volumeGrid.isNew(index).not();
   }
 
   protected override cellIndex(coordinate: Node<'ivec3'>): Node<'uint'> {
@@ -1857,49 +2578,82 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
 
   private clearNewBricks(renderer: ParticleSpatialGridRenderer): void {
     if (!this.clearNewNodes.length) {
-      const vectors = [this.velocityCurrent, this.velocityNext, this.densityCurrent, this.densityNext,
-        this.colorCurrent, this.colorNext, this.curl, this.visualDensity, this.visualColor,
-        this.sourceMomentum, this.initializedSource];
+      const vectors = [
+        this.velocityCurrent,
+        this.velocityNext,
+        this.densityCurrent,
+        this.densityNext,
+        this.colorCurrent,
+        this.colorNext,
+        this.curl,
+        this.visualDensity,
+        this.visualColor,
+        this.sourceMomentum,
+        this.initializedSource,
+      ];
       const scalars = [this.pressureCurrent, this.divergence, this.solid];
       const clears = [
-        ...vectors.map(field => (index: Node<'uint'>) => { field.element(index).assign(vec4(0)); }),
-        ...scalars.map(field => (index: Node<'uint'>) => { field.element(index).assign(0); }),
+        ...vectors.map(field => (index: Node<'uint'>) => {
+          field.element(index).assign(vec4(0));
+        }),
+        ...scalars.map(field => (index: Node<'uint'>) => {
+          field.element(index).assign(0);
+        }),
       ];
       // Seven targets plus the packed slot metadata fit WebGPU's eight-buffer minimum.
       for (let start = 0; start < clears.length; start += 7) {
         const group = clears.slice(start, start + 7);
-        this.clearNewNodes.push(this.volumeGrid.compute(index => {
-          group.forEach(clear => clear(index));
-        }, false, true));
+        this.clearNewNodes.push(
+          this.volumeGrid.compute(
+            index => {
+              group.forEach(clear => clear(index));
+            },
+            false,
+            true,
+          ),
+        );
       }
     }
     this.clearNewNodes.forEach(node => renderer.compute(node));
   }
 
   /** All derived fields share coordinates, clearing and resource adoption. */
-  private writeVolumeTextures(coordinate: Node<'ivec3'>, parameters: Node<'vec4'>,
-    color: Node<'vec4'>, velocity: Node<'vec3'>): void {
+  private writeVolumeTextures(
+    coordinate: Node<'ivec3'>,
+    parameters: Node<'vec4'>,
+    color: Node<'vec4'>,
+    velocity: Node<'vec3'>,
+  ): void {
     textureStore(this.densityTextureNode, coordinate, parameters).toWriteOnly();
     textureStore(this.colorTextureNode, coordinate, color).toWriteOnly();
     textureStore(this.velocityTextureNode, coordinate, vec4(velocity, 0)).toWriteOnly();
   }
 
+  // ---------------------------------------------------------------------------
+  // Volume export programs
+  // ---------------------------------------------------------------------------
+
   private createOutputNode(outputDensity: Vec4Storage, outputColor: Vec4Storage): ComputeNode {
     return this.computeCells(index => {
       const coordinate = this.cellCoordinate(index);
       const density = outputDensity.element(index).x;
-      const normalized = this.outputColor(
-        outputColor.element(index).xyz,
-        density,
-      );
+      const normalized = this.outputColor(outputColor.element(index).xyz, density);
       const exportCoordinate = coordinate.sub(ivec3(this.exportOffset));
-      If(vec3(exportCoordinate).greaterThanEqual(0).all()
-        .and(vec3(exportCoordinate).lessThan(this.exportDimensions).all()), () => {
-        const velocity = this.velocityCurrent.element(index).xyz.toVar();
-        this.writeVolumeTextures(exportCoordinate,
-          this.outputParameters(index, density, outputDensity.element(index).y, velocity),
-          vec4(normalized, density.greaterThan(0).select(1, 0)), velocity);
-      });
+      If(
+        vec3(exportCoordinate)
+          .greaterThanEqual(0)
+          .all()
+          .and(vec3(exportCoordinate).lessThan(this.exportDimensions).all()),
+        () => {
+          const velocity = this.velocityCurrent.element(index).xyz.toVar();
+          this.writeVolumeTextures(
+            exportCoordinate,
+            this.outputParameters(index, density, outputDensity.element(index).y, velocity),
+            vec4(normalized, density.greaterThan(0).select(1, 0)),
+            velocity,
+          );
+        },
+      );
     });
   }
 
@@ -1908,44 +2662,67 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
       const coordinate = this.cellCoordinate(index);
       const fluidCell = this.isSolid(index).not();
       const totalDensity = fluidCell.select(
-        this.transientEffects.length ? this.visualDensity.element(index).x
+        this.transientEffects.length
+          ? this.visualDensity.element(index).x
           : density.element(index).x.add(this.visualDensity.element(index).x),
         float(0),
       );
       const totalColor = fluidCell.select(
-        this.transientEffects.length ? this.visualColor.element(index).xyz
+        this.transientEffects.length
+          ? this.visualColor.element(index).xyz
           : vec3(color.element(index).xyz).add(this.visualColor.element(index).xyz),
         vec3(0),
       );
       const totalTemperature = fluidCell.select(
-        this.transientEffects.length ? this.visualDensity.element(index).y
+        this.transientEffects.length
+          ? this.visualDensity.element(index).y
           : density.element(index).y.add(this.visualDensity.element(index).y),
         float(0),
       );
       const exportCoordinate = coordinate.sub(ivec3(this.exportOffset));
-      If(vec3(exportCoordinate).greaterThanEqual(0).all()
-        .and(vec3(exportCoordinate).lessThan(this.exportDimensions).all()), () => {
-        const velocity = fluidCell.select(this.transientEffects.length
-          ? vec3(this.visualDensity.element(index).zw, this.visualColor.element(index).w)
-          : this.velocityCurrent.element(index).xyz, vec3(0)).toVar();
-        this.writeVolumeTextures(exportCoordinate,
-          this.outputParameters(index, totalDensity, totalTemperature, velocity),
-          vec4(this.outputColor(totalColor, totalDensity), totalDensity.greaterThan(0).select(1, 0)), velocity);
-      });
+      If(
+        vec3(exportCoordinate)
+          .greaterThanEqual(0)
+          .all()
+          .and(vec3(exportCoordinate).lessThan(this.exportDimensions).all()),
+        () => {
+          const velocity = fluidCell
+            .select(
+              this.transientEffects.length
+                ? vec3(this.visualDensity.element(index).zw, this.visualColor.element(index).w)
+                : this.velocityCurrent.element(index).xyz,
+              vec3(0),
+            )
+            .toVar();
+          this.writeVolumeTextures(
+            exportCoordinate,
+            this.outputParameters(index, totalDensity, totalTemperature, velocity),
+            vec4(this.outputColor(totalColor, totalDensity), totalDensity.greaterThan(0).select(1, 0)),
+            velocity,
+          );
+        },
+      );
     });
   }
 
   private clearOutputTextures(renderer: ParticleSpatialGridRenderer): void {
     this.clearTexturesNode ??= Fn(() => {
       const size = this.exportDimensions;
-      const coordinate = ivec3(int(instanceIndex.mod(uint(size.x))),
-        int(instanceIndex.div(uint(size.x)).mod(uint(size.y))), int(instanceIndex.div(uint(size.x.mul(size.y)))));
+      const coordinate = ivec3(
+        int(instanceIndex.mod(uint(size.x))),
+        int(instanceIndex.div(uint(size.x)).mod(uint(size.y))),
+        int(instanceIndex.div(uint(size.x.mul(size.y)))),
+      );
       this.writeVolumeTextures(coordinate, vec4(0), vec4(0), vec3(0));
     })().compute(1);
     const size = this.exportDimensions.value;
     this.clearTexturesNode.count = size.x * size.y * size.z;
     renderer.compute(this.clearTexturesNode);
   }
+
+  // ---------------------------------------------------------------------------
+  // Field storage lifecycle
+  // ---------------------------------------------------------------------------
 
   private allocateGasFields(): void {
     this.curlAttribute = new StorageBufferAttribute(new Float32Array(this.cellCount * 4), 4);
@@ -1979,7 +2756,8 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   }
 
   private disposeGasFields(): void {
-    this.textureAllocation?.cancelPending(); this.textureAllocation = undefined;
+    this.textureAllocation?.cancelPending();
+    this.textureAllocation = undefined;
     this.pressureProjection?.dispose();
     this.pressureProjection = undefined;
     this.densityTexture?.dispose();
@@ -1994,7 +2772,7 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
       this.maximaAttribute,
       this.curlAttribute,
       ...this.advectionAttributes,
-    ].forEach((attribute) => attribute?.dispose());
+    ].forEach(attribute => attribute?.dispose());
     this.advectionAttributes = [];
   }
 
@@ -2009,33 +2787,64 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     }
     if (this.preparingPool || this.pressureProjection?.isPreparing) return PressureSolver.Multigrid;
     const hierarchy = pressureHierarchy(this.gridDimensions.toArray(), this.multigrid);
-    this.autoPressureSolver = selectPressureSolver(this.brickDiagnostics.resident * this.volumeGrid.cellsPerBrick,
-      hierarchy.usefulLevels, this.autoPressureSolver);
+    this.autoPressureSolver = selectPressureSolver(
+      this.brickDiagnostics.resident * this.volumeGrid.cellsPerBrick,
+      hierarchy.usefulLevels,
+      this.autoPressureSolver,
+    );
     return this.autoPressureSolver;
   }
 
   private getPressureProjection(): FluidPressureProjection {
-    return this.pressureProjection ??= this.createPressureProjection();
+    return (this.pressureProjection ??= this.createPressureProjection());
   }
 
-  private createPressureProjection(grid = this.volumeGrid, spacing: Node<'float'> = this.cellSizeNode,
-    dimensions = this.gridDimensions, scratch = this.pressureProjection): FluidPressureProjection {
-    const projection: FluidPressureProjection = this.benchmarks.span('pressureResourceCreation',
-      () => new FluidPressureProjection(
-        dimensions, spacing, this.maxVelocityNode, this.solid, this.pressureCurrent, this.divergence,
-        this.closedMinNode, this.closedMaxNode, grid, undefined, undefined, undefined,
-        this.faceOpenness, this.solidVelocity, () => ({ ...this.pressureControls,
-          multigrid: this.pressureSelection() === PressureSolver.Multigrid
-            || (projection?.isPreparing && this.pressureSolver === PressureSolver.Auto
-              && (this.pressureMaxIterations ?? this.pressureIterations) >= pressureAutoPolicy.minimumWork
-              && this.pressureTolerance > 0
-              && (this.pressureMinIterations ?? this.pressureIterations)
-                < (this.pressureMaxIterations ?? this.pressureIterations)),
-          autoMultigrid: this.pressureSolver === PressureSolver.Auto,
-          multigridOptions: { preSmooth: this.multigrid?.preSmoothing ?? 2,
-            postSmooth: this.multigrid?.postSmoothing ?? 4, coarseIterations: this.multigrid?.bottomIterations ?? 12 },
-          topologyVersion: this.pressureTopologyVersion }), scratch,
-    ));
+  private createPressureProjection(
+    grid = this.volumeGrid,
+    spacing: Node<'float'> = this.cellSizeNode,
+    dimensions = this.gridDimensions,
+    scratch = this.pressureProjection,
+  ): FluidPressureProjection {
+    const projection: FluidPressureProjection = this.benchmarks.span(
+      'pressureResourceCreation',
+      () =>
+        new FluidPressureProjection(
+          dimensions,
+          spacing,
+          this.maxVelocityNode,
+          this.solid,
+          this.pressureCurrent,
+          this.divergence,
+          this.closedMinNode,
+          this.closedMaxNode,
+          grid,
+          undefined,
+          undefined,
+          undefined,
+          this.faceOpenness,
+          this.solidVelocity,
+          () => ({
+            ...this.pressureControls,
+            multigrid:
+              this.pressureSelection() === PressureSolver.Multigrid ||
+              (projection?.isPreparing &&
+                this.pressureSolver === PressureSolver.Auto &&
+                (this.pressureMaxIterations ?? this.pressureIterations) >= pressureAutoPolicy.minimumWork &&
+                this.pressureTolerance > 0 &&
+                (this.pressureMinIterations ?? this.pressureIterations) <
+                  (this.pressureMaxIterations ?? this.pressureIterations)),
+            autoMultigrid: this.pressureSolver === PressureSolver.Auto,
+            multigridOptions: {
+              preSmooth: this.multigrid?.preSmoothing ?? 2,
+              postSmooth: this.multigrid?.postSmoothing ?? 4,
+              coarseIterations: this.multigrid?.bottomIterations ?? 12,
+            },
+            topologyVersion: this.pressureTopologyVersion,
+          }),
+          scratch,
+          index => this.boundaryVolumeChange(index),
+        ),
+    );
     return projection;
   }
 
@@ -2057,14 +2866,17 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   private ensureAdvectionFields(): void {
     if (this.advectionAttributes.length) return;
     this.poolAllocation?.cancelPending();
-    this.advectionAttributes = Array.from({ length: 3 }, () => (
-      new StorageBufferAttribute(new Float32Array(this.cellCount * 4), 4)
-    ));
-    [this.velocityAdvected, this.densityAdvected, this.colorAdvected] = this.advectionAttributes
-      .map((attribute) => storage(attribute, 'vec4', this.cellCount) as Vec4Storage);
+    this.advectionAttributes = Array.from(
+      { length: 3 },
+      () => new StorageBufferAttribute(new Float32Array(this.cellCount * 4), 4),
+    );
+    [this.velocityAdvected, this.densityAdvected, this.colorAdvected] = this.advectionAttributes.map(
+      attribute => storage(attribute, 'vec4', this.cellCount) as Vec4Storage,
+    );
   }
 
   /** Texture preparation must never hold back simulation coverage or page admission. */
+  // Render-field export and texture ownership
   private updateExportLayout(renderer: ParticleSpatialGridRenderer): void {
     this.ensureTextureCapacity(renderer, this.gridDimensions);
     const size = this.exportDimensions.value.copy(this.gridDimensions).min(this.textureDimensions);
@@ -2073,8 +2885,13 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     const center = support.getCenter(new THREE.Vector3()).sub(this.bounds.min).divideScalar(this.cellSize);
     for (const axis of ['x', 'y', 'z'] as const) {
       // Retain the occupied region while a larger derived texture prepares in the background.
-      offset[axis] = Math.max(0, Math.min(this.gridDimensions[axis] - size[axis],
-        Math.floor((center[axis] - size[axis] / 2) / this.volumeGrid.brickSide) * this.volumeGrid.brickSide));
+      offset[axis] = Math.max(
+        0,
+        Math.min(
+          this.gridDimensions[axis] - size[axis],
+          Math.floor((center[axis] - size[axis] / 2) / this.volumeGrid.brickSide) * this.volumeGrid.brickSide,
+        ),
+      );
     }
     const minimum = offset.clone().multiplyScalar(this.cellSize).add(this.bounds.min);
     for (const field of [this.density, this.colorField]) {
@@ -2091,56 +2908,82 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     this.requestedTextureDimensions.copy(dimensions);
     this.textureAllocation?.commit();
     if (dimensions.toArray().every((size, axis) => size <= this.textureDimensions.getComponent(axis))) return true;
-    const device = (renderer.backend as { device: { limits: { maxTextureDimension3D: number };
-      queue: { onSubmittedWorkDone(): Promise<void> } } }).device;
-    this.textureAllocation ??= new StagedGPUAllocation<GasTexturePool>({
-      dimensions: this.textureDimensions.clone(), density: this.densityTexture, color: this.colorTexture,
-      velocity: this.velocityTexture,
-    }, 1, {
-      maximumCapacity: 2 ** 30,
-      create: () => {
-        const next = this.textureDimensions.clone(), brick = this.volumeGrid.brickSide;
-        for (const axis of ['x', 'y', 'z'] as const) if (this.requestedTextureDimensions[axis] > next[axis]) {
-          next[axis] = Math.ceil(Math.max(this.requestedTextureDimensions[axis], next[axis] * 1.5) / brick) * brick;
-        }
-        if (Math.max(...next.toArray()) > device.limits.maxTextureDimension3D) {
-          throw new RangeError('Gas texture capacity exceeds maxTextureDimension3D.');
-        }
-        this.peakAllocatedBytes = Math.max(this.peakAllocatedBytes,
-          this.allocatedBytes + next.x * next.y * next.z * 3 * 4 * 2);
-        return { dimensions: next, density: this.createTexture(next), color: this.createTexture(next),
-          velocity: this.createTexture(next) };
+    const device = (
+      renderer.backend as {
+        device: { limits: { maxTextureDimension3D: number }; queue: { onSubmittedWorkDone(): Promise<void> } };
+      }
+    ).device;
+    // Retain the last valid export when the requested texture exceeds this device's capability.
+    if (Math.max(...dimensions.toArray()) > device.limits.maxTextureDimension3D) return false;
+
+    this.textureAllocation ??= new StagedGPUAllocation<GasTexturePool>(
+      {
+        dimensions: this.textureDimensions.clone(),
+        density: this.densityTexture,
+        color: this.colorTexture,
+        velocity: this.velocityTexture,
       },
-      prepare: async next => {
-        const textures = renderer as ParticleSpatialGridRenderer & { initTexture(texture: THREE.Texture): void };
-        textures.initTexture(next.density);
-        await new Promise(resolve => setTimeout(resolve, 0));
-        textures.initTexture(next.color);
-        await new Promise(resolve => setTimeout(resolve, 0));
-        textures.initTexture(next.velocity);
+      1,
+      {
+        maximumCapacity: 2 ** 30,
+        create: () => {
+          const next = this.textureDimensions.clone(),
+            brick = this.volumeGrid.brickSide;
+          for (const axis of ['x', 'y', 'z'] as const)
+            if (this.requestedTextureDimensions[axis] > next[axis]) {
+              next[axis] = Math.ceil(Math.max(this.requestedTextureDimensions[axis], next[axis] * 1.5) / brick) * brick;
+            }
+          next.clampScalar(1, device.limits.maxTextureDimension3D);
+          this.peakAllocatedBytes = Math.max(
+            this.peakAllocatedBytes,
+            this.allocatedBytes + next.x * next.y * next.z * 3 * 4 * 2,
+          );
+          return {
+            dimensions: next,
+            density: this.createTexture(next),
+            color: this.createTexture(next),
+            velocity: this.createTexture(next),
+          };
+        },
+        prepare: async next => {
+          const textures = renderer as ParticleSpatialGridRenderer & { initTexture(texture: THREE.Texture): void };
+          textures.initTexture(next.density);
+          await new Promise(resolve => setTimeout(resolve, 0));
+          textures.initTexture(next.color);
+          await new Promise(resolve => setTimeout(resolve, 0));
+          textures.initTexture(next.velocity);
+        },
+        // Export textures are derived fields. Re-exporting uses the authoritative resident values after swap.
+        migrate: () => {},
+        swap: next => {
+          this.textureDimensions.copy(next.dimensions);
+          this.densityTexture = next.density;
+          this.colorTexture = next.color;
+          this.densityTextureNode.value = next.density;
+          this.colorTextureNode.value = next.color;
+          this.density.texture = next.density;
+          this.colorField.texture = next.color;
+          this.velocityTexture = next.velocity;
+          this.velocityTextureNode.value = next.velocity;
+          if (this.velocityTextureSampler) this.velocityTextureSampler.value = next.velocity;
+          this.exportTextureDimensions.value.copy(next.dimensions);
+          this.domainChanges.capacity++;
+        },
+        dispose: previous => {
+          previous.density.dispose();
+          previous.color.dispose();
+          previous.velocity.dispose();
+        },
+        fence: () => device.queue.onSubmittedWorkDone(),
       },
-      // Export textures are derived fields. Re-exporting uses the authoritative resident values after swap.
-      migrate: () => {},
-      swap: next => {
-        this.textureDimensions.copy(next.dimensions);
-        this.densityTexture = next.density; this.colorTexture = next.color;
-        this.densityTextureNode.value = next.density; this.colorTextureNode.value = next.color;
-        this.density.texture = next.density; this.colorField.texture = next.color;
-        this.velocityTexture = next.velocity; this.velocityTextureNode.value = next.velocity;
-        if (this.velocityTextureSampler) this.velocityTextureSampler.value = next.velocity;
-        this.exportTextureDimensions.value.copy(next.dimensions);
-        this.domainChanges.capacity++;
-      },
-      dispose: previous => { previous.density.dispose(); previous.color.dispose(); previous.velocity.dispose(); },
-      fence: () => device.queue.onSubmittedWorkDone(),
-    });
+    );
     this.textureAllocation.request(this.textureAllocation.capacity);
     return false;
   }
 
   private makeTexture(): Storage3DTexture {
     if (this.textureDimensions.lengthSq() === 0) {
-      this.textureDimensions.copy(this.gridDimensions).addScalar(2 * (2 ** this.spatialGridOptions!.cellSubdivisions!));
+      this.textureDimensions.copy(this.gridDimensions).addScalar(2 * 2 ** this.spatialGridOptions!.cellSubdivisions!);
     }
     this.textureDimensions.max(this.gridDimensions);
     return this.createTexture(this.textureDimensions);
@@ -2156,45 +2999,79 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     return texture;
   }
 
+  // State-dependent behavior and source initialization
   private syncBehaviorParameters(): void {
-    for (const [range, node] of [[this.temperatureRange, this.behaviorTemperatureRange],
-      [this.densityRange, this.behaviorDensityRange]] as const) {
-      if (!range.every(Number.isFinite) || range[1] <= range[0]) {
-        throw new RangeError('Gas behavior temperatureRange/densityRange must be finite and increasing.');
-      }
-      node.value.set(...range);
-    }
+    this.temperatureRange = normalizeRange(this.temperatureRange);
+    this.densityRange = normalizeRange(this.densityRange);
+    this.behaviorTemperatureRange.value.set(...this.temperatureRange);
+    this.behaviorDensityRange.value.set(...this.densityRange);
     this.evaluateDynamicGPU.sync();
-    this.behaviorKey = [this.evaluateDynamicGPU.version, ...behaviorCoefficients.flatMap(name => [
-      this[`${name}ByTemperature`] != null, this[`${name}ByDensity`] != null,
-    ])].join(':');
+    this.behaviorKey = [
+      this.evaluateDynamicGPU.version,
+      ...behaviorCoefficients.flatMap(name => {
+        const [temperature, density] = this.behaviorModifiers(name);
+        return [temperature() != null, density() != null];
+      }),
+    ].join(':');
   }
 
   /** Shared physical normalization, materialized once per cell only for requested state inputs. */
   private behaviorState(field: Node<'vec4'>, coefficients: readonly BehaviorCoefficient[]): BehaviorState {
     const result: BehaviorState = {};
-    if (coefficients.some(name => this[`${name}ByTemperature`] != null)) {
+    if (coefficients.some(name => this.behaviorModifiers(name)[0]() != null)) {
       const range = this.behaviorTemperatureRange;
-      result.temperature = field.y.div(field.x.max(1e-6)).sub(range.x)
-        .div(range.y.sub(range.x)).clamp(0, 1).toVar('gasBehaviorTemperature');
+      result.temperature = field.y
+        .div(field.x.max(1e-6))
+        .sub(range.x)
+        .div(range.y.sub(range.x))
+        .clamp(0, 1)
+        .toVar('gasBehaviorTemperature');
     }
-    if (coefficients.some(name => this[`${name}ByDensity`] != null)) {
+    if (coefficients.some(name => this.behaviorModifiers(name)[1]() != null)) {
       const range = this.behaviorDensityRange;
       result.density = field.x.sub(range.x).div(range.y.sub(range.x)).clamp(0, 1).toVar('gasBehaviorDensity');
     }
     return result;
   }
+  /** Explicit property readers preserve live bindings without reflective option lookup. */
+  private behaviorModifiers(
+    name: BehaviorCoefficient,
+  ): readonly [() => ValueByParameter<number> | undefined, () => ValueByParameter<number> | undefined] {
+    switch (name) {
+      case BehaviorCoefficient.TurbulenceNoiseStrength:
+        return [() => this.turbulenceNoiseStrengthByTemperature, () => this.turbulenceNoiseStrengthByDensity];
+      case BehaviorCoefficient.VorticityStrength:
+        return [() => this.vorticityStrengthByTemperature, () => this.vorticityStrengthByDensity];
+      case BehaviorCoefficient.DensityDissipation:
+        return [() => this.densityDissipationByTemperature, () => this.densityDissipationByDensity];
+      case BehaviorCoefficient.TemperatureDissipation:
+        return [() => this.temperatureDissipationByTemperature, () => this.temperatureDissipationByDensity];
+      case BehaviorCoefficient.VelocityDissipation:
+        return [() => this.velocityDissipationByTemperature, () => this.velocityDissipationByDensity];
+      case BehaviorCoefficient.ColorDissipation:
+        return [() => this.colorDissipationByTemperature, () => this.colorDissipationByDensity];
+      case BehaviorCoefficient.TurbulenceNoiseFrequency:
+        return [() => this.turbulenceNoiseFrequencyByTemperature, () => this.turbulenceNoiseFrequencyByDensity];
+    }
+  }
 
   private effectiveBehavior(name: BehaviorCoefficient, base: Node<'float'>, state: BehaviorState): Node<'float'> {
+    const [temperature, density] = this.behaviorModifiers(name);
     let value = base;
-    for (const [suffix, parameter] of [['Temperature', state.temperature], ['Density', state.density]] as const) {
-      const key = `${name}By${suffix}` as const;
-      if (this[key] == null) continue;
-      const multiplier = this.evaluateDynamicGPU.parameterNumber(key, () => this[key], parameter!, 1).max(0);
-      value = value.mul(multiplier);
+    if (temperature() != null) {
+      value = value.mul(
+        this.evaluateDynamicGPU.parameterNumber(`${name}ByTemperature`, temperature, state.temperature!, 1).max(0),
+      );
+    }
+    if (density() != null) {
+      value = value.mul(this.evaluateDynamicGPU.parameterNumber(`${name}ByDensity`, density, state.density!, 1).max(0));
     }
     return value;
   }
+
+  // ---------------------------------------------------------------------------
+  // Source and neighborhood sampling
+  // ---------------------------------------------------------------------------
 
   /** Bind only immutable stage inputs. Lazy reads add no bindings when the query is unused. */
   private createGasGridQuery(density: Vec4Storage, color: Vec4Storage, velocity: Vec4Storage): GasGridQuery {
@@ -2205,76 +3082,122 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
         const address = grid.index(coordinate).toVar();
         const resident = address.lessThan(grid.getCellCountNode().sub(1));
         // Do not trust the sentinel's contents: absent cells always have canonical zero state.
-        const read = (field: Vec4Storage) => Fn(() => {
-          const value = vec4(0).toVar();
-          If(resident, () => value.assign(field.element(address)));
-          return value;
-        })().toVar();
+        const read = (field: Vec4Storage) =>
+          Fn(() => {
+            const value = vec4(0).toVar();
+            If(resident, () => value.assign(field.element(address)));
+            return value;
+          })().toVar();
         let scalar: Node<'vec4'> | undefined;
         let rgb: Node<'vec3'> | undefined;
         let flow: Node<'vec3'> | undefined;
-        const state = () => scalar ??= read(density);
+        const state = () => (scalar ??= read(density));
         return {
           position: this.cellCenter(coordinate),
-          get density() { return state().x; },
-          get temperature() { return state().y.div(state().x.max(1e-6)); },
-          get color() { return rgb ??= read(color).xyz.div(state().x.max(1e-6)); },
-          get velocity() { return flow ??= read(velocity).xyz; },
+          get density() {
+            return state().x;
+          },
+          get temperature() {
+            return state().y.div(state().x.max(1e-6));
+          },
+          get color() {
+            return (rgb ??= read(color).xyz.div(state().x.max(1e-6)));
+          },
+          get velocity() {
+            return (flow ??= read(velocity).xyz);
+          },
         };
       },
     };
   }
 
   /** Raw, pre-initializer moments are independent of pressure and reusable within one physical step. */
-  private gatherPhysicalSources(context: GPUParticleUpdateContext, renderer: ParticleSpatialGridRenderer,
-    grid: ParticleSpatialGrid, tagMask?: number): void {
-    const node = this.sourceMomentNodes.get(this.densityCurrent) ?? this.computeCells(index => {
-      this.visualDensity.element(index).assign(vec4(0));
-      this.visualColor.element(index).assign(vec4(0));
-      this.sourceMomentum.element(index).assign(vec4(0));
-      If(this.volumeGrid.sourceActive(index), () => {
-        const center = this.cellCenter(this.cellCoordinate(index));
-        const { mass, heat, count, color, momentum } = this.gatherSourceMoments(center, context, grid, tagMask);
-        this.visualDensity.element(index).assign(vec4(mass, heat, count, 0));
-        this.visualColor.element(index).assign(vec4(color, 0));
-        this.sourceMomentum.element(index).assign(vec4(momentum, 0));
-        if (this.initializers.length) {
-          const source = this.gatherInitializedEmission(center, this.cellCoordinate(index),
-            context, grid, tagMask, undefined, index);
-          const coupling = this.sourceStrength > 0
-            ? source.emission.density.div(this.sourceStrength) : source.mass;
-          this.initializedSource.element(index).assign(vec4(source.emission.velocity, coupling));
-        }
+  private gatherPhysicalSources(
+    context: GPUParticleUpdateContext,
+    renderer: ParticleSpatialGridRenderer,
+    grid: ParticleSpatialGrid,
+    tagMask?: number,
+  ): void {
+    const node =
+      this.sourceMomentNodes.get(this.densityCurrent) ??
+      this.computeCells(index => {
+        this.visualDensity.element(index).assign(vec4(0));
+        this.visualColor.element(index).assign(vec4(0));
+        this.sourceMomentum.element(index).assign(vec4(0));
+        If(this.volumeGrid.sourceActive(index), () => {
+          const center = this.cellCenter(this.cellCoordinate(index));
+          const { mass, heat, count, color, momentum } = this.gatherSourceMoments(center, context, grid, tagMask);
+          this.visualDensity.element(index).assign(vec4(mass, heat, count, 0));
+          this.visualColor.element(index).assign(vec4(color, 0));
+          this.sourceMomentum.element(index).assign(vec4(momentum, 0));
+          if (this.initializers.length) {
+            const source = this.gatherInitializedEmission(
+              center,
+              this.cellCoordinate(index),
+              context,
+              grid,
+              tagMask,
+              undefined,
+              index,
+            );
+            const coupling = this.sourceStrength > 0 ? source.emission.density.div(this.sourceStrength) : source.mass;
+            this.initializedSource.element(index).assign(vec4(source.emission.velocity, coupling));
+          }
+        });
       });
-    });
     this.sourceMomentNodes.set(this.densityCurrent, node);
     this.benchmarks.span('sourceMomentGather', () => renderer.compute(node));
   }
 
   /** One consistent weighting/eligibility rule for cached physical and uncached render-time gathers. */
-  private forEachSourceContribution(center: Node<'vec3'>, context: GPUParticleUpdateContext,
-    grid: ParticleSpatialGrid, tagMask: number | undefined, visual: GPUParticleRenderBufferState | undefined,
-    callback: (particle: GPUParticleLike, contribution: Node<'float'>) => void): void {
+  private forEachSourceContribution(
+    center: Node<'vec3'>,
+    context: GPUParticleUpdateContext,
+    grid: ParticleSpatialGrid,
+    tagMask: number | undefined,
+    visual: GPUParticleRenderBufferState | undefined,
+    callback: (particle: GPUParticleLike, contribution: Node<'float'>) => void,
+  ): void {
     const radius = gasSourceQueryRadius(grid.getMaxParticleRadiusNode(), this.cellSizeNode);
-    grid.forEachParticleInRadius(center, radius, particle => {
-      const vectors = visual?.storage.createVectorNodes(particle.index);
-      const scalars = visual?.storage.createScalarNodes(particle.index);
-      const weight = gasSourceWeight(center, vectors?.position ?? particle.position,
-        vectors?.scale ?? particle.scale, this.cellSizeNode);
-      const contribution = max(particle.mass, float(0)).mul(scalars?.alpha ?? particle.alpha)
-        .mul(weight).mul(visual ? context.deltaTimeNode : this.sourceStep(particle, context.deltaTimeNode));
-      If(contribution.greaterThan(0), () => callback(particle, contribution));
-    }, { tagMask });
+    grid.forEachParticleInRadius(
+      center,
+      radius,
+      particle => {
+        const vectors = visual?.storage.createVectorNodes(particle.index);
+        const scalars = visual?.storage.createScalarNodes(particle.index);
+        const weight = gasSourceWeight(
+          center,
+          vectors?.position ?? particle.position,
+          vectors?.scale ?? particle.scale,
+          this.cellSizeNode,
+        );
+        const contribution = max(particle.mass, float(0))
+          .mul(scalars?.alpha ?? particle.alpha)
+          .mul(weight)
+          .mul(visual ? context.deltaTimeNode : this.sourceStep(particle, context.deltaTimeNode));
+        If(contribution.greaterThan(0), () => callback(particle, contribution));
+      },
+      { tagMask },
+    );
   }
 
-  private gatherSourceMoments(center: Node<'vec3'>, context: GPUParticleUpdateContext,
-    grid: ParticleSpatialGrid, tagMask?: number, visual?: GPUParticleRenderBufferState) {
-    const mass = float(0).toVar(), heat = float(0).toVar(), count = float(0).toVar();
-    const color = vec3(0).toVar(), momentum = vec3(0).toVar();
+  private gatherSourceMoments(
+    center: Node<'vec3'>,
+    context: GPUParticleUpdateContext,
+    grid: ParticleSpatialGrid,
+    tagMask?: number,
+    visual?: GPUParticleRenderBufferState,
+  ) {
+    const mass = float(0).toVar(),
+      heat = float(0).toVar(),
+      count = float(0).toVar();
+    const color = vec3(0).toVar(),
+      momentum = vec3(0).toVar();
     this.forEachSourceContribution(center, context, grid, tagMask, visual, (particle, contribution) => {
       const vectors = visual?.storage.createVectorNodes(particle.index);
       const scalars = visual?.storage.createScalarNodes(particle.index);
-      mass.addAssign(contribution); count.addAssign(1);
+      mass.addAssign(contribution);
+      count.addAssign(1);
       heat.addAssign(contribution.mul(this.particleTemperature(scalars?.time ?? particle.time, particle.index)));
       color.addAssign((vectors?.color ?? particle.color).mul(contribution));
       momentum.addAssign(particle.velocity.mul(contribution));
@@ -2284,62 +3207,116 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
 
   /** Seed from this step's raw moments; initializer callbacks still observe their own stage's gas state. */
   private gatherInitializedEmission(
-    center: Node<'vec3'>, coordinate: Node<'ivec3'>, context: GPUParticleUpdateContext,
-    grid: ParticleSpatialGrid, tagMask?: number, visual?: GPUParticleRenderBufferState, cachedIndex?: Node<'uint'>,
+    center: Node<'vec3'>,
+    coordinate: Node<'ivec3'>,
+    context: GPUParticleUpdateContext,
+    grid: ParticleSpatialGrid,
+    tagMask?: number,
+    visual?: GPUParticleRenderBufferState,
+    cachedIndex?: Node<'uint'>,
   ): { emission: GPUGasEmission; mass: Node<'float'> } {
     const totals = cachedIndex ? this.visualDensity.element(cachedIndex).toVar() : undefined;
-    const { mass, heat, count, color, momentum } = cachedIndex ? {
-      mass: totals!.x.toVar(), heat: totals!.y.toVar(), count: totals!.z.toVar(),
-      color: this.visualColor.element(cachedIndex).xyz.toVar(),
-      momentum: this.sourceMomentum.element(cachedIndex).xyz.toVar(),
-    } : this.gatherSourceMoments(center, context, grid, tagMask, visual);
+    const { mass, heat, count, color, momentum } = cachedIndex
+      ? {
+          mass: totals!.x.toVar(),
+          heat: totals!.y.toVar(),
+          count: totals!.z.toVar(),
+          color: this.visualColor.element(cachedIndex).xyz.toVar(),
+          momentum: this.sourceMomentum.element(cachedIndex).xyz.toVar(),
+        }
+      : this.gatherSourceMoments(center, context, grid, tagMask, visual);
     const denominator = mass.max(1e-20);
     const emission: GPUGasEmission = {
-      density: mass.mul(this.sourceStrength).toVar(), temperature: heat.div(denominator).toVar(),
-      color: color.div(denominator).toVar(), velocity: momentum.div(denominator).toVar(),
+      density: mass.mul(this.sourceStrength).toVar(),
+      temperature: heat.div(denominator).toVar(),
+      color: color.div(denominator).toVar(),
+      velocity: momentum.div(denominator).toVar(),
     };
     const particles: GPUGasParticles = {
       length: count,
-      forEach: callback => this.forEachSourceContribution(center, context, grid, tagMask, visual,
-        (particle, contribution) => callback(
-          this.sourceData.particle(particle, context.buffers), contribution.mul(this.sourceStrength))),
+      forEach: callback =>
+        this.forEachSourceContribution(center, context, grid, tagMask, visual, (particle, contribution) =>
+          callback(this.sourceData.particle(particle, context.buffers), contribution.mul(this.sourceStrength)),
+        ),
     };
     const query = this.createGasGridQuery(this.densityCurrent, this.colorCurrent, this.velocityCurrent);
     for (const module of this.initializers) {
-      module.initializeGPU!(particles, emission, { module, index: coordinate, position: center, grid: query,
-        deltaTime: context.deltaTimeNode, elapsedTime: context.elapsedTimeNode });
+      module.initializeGPU!(particles, emission, {
+        module,
+        index: coordinate,
+        position: center,
+        grid: query,
+        deltaTime: context.deltaTimeNode,
+        elapsedTime: context.elapsedTimeNode,
+      });
     }
     return { emission, mass };
   }
 
   /** Inline rules at the existing coefficient sites; no coefficient fields or additional dispatches. */
   private evaluateGasModules(
-    field: Node<'vec4'>, color: Node<'vec4'>, velocity: Node<'vec3'>,
-    position: Node<'vec3'>, context: GPUParticleUpdateContext, coefficientField = field,
+    field: Node<'vec4'>,
+    color: Node<'vec4'>,
+    velocity: Node<'vec3'>,
+    position: Node<'vec3'>,
+    context: GPUParticleUpdateContext,
+    coefficientField = field,
     grid = this.createGasGridQuery(this.densityCurrent, this.colorCurrent, this.velocityCurrent),
     coordinate: Node<'ivec3'> = ivec3(position.sub(this.boundsMinNode).div(this.cellSizeNode).floor()),
   ): { cell: GPUGasCell; coefficients: GasModuleContext } | undefined {
     if (!this.gasModules.length) return undefined;
     const mass = field.x.max(1e-6);
     const cell: GPUGasCell = {
-      position, density: field.x.toVar(), temperature: field.y.div(mass).toVar(),
-      velocity: velocity.toVar(), color: color.xyz.div(mass).toVar(),
+      position,
+      density: field.x.toVar(),
+      temperature: field.y.div(mass).toVar(),
+      velocity: velocity.toVar(),
+      color: color.xyz.div(mass).toVar(),
     };
     const state = this.behaviorState(coefficientField, behaviorCoefficients);
     const coefficients: GasModuleContext = {
-      index: coordinate, grid,
-      module: this.gasModules[0], deltaTime: context.deltaTimeNode, elapsedTime: context.elapsedTimeNode,
-      buoyancy: float(this.buoyancy).toVar(), scalarDiffusion: this.scalarDiffusionNode.toVar(),
-      turbulenceNoiseStrength: this.effectiveBehavior('turbulenceNoiseStrength',
-        float(this.turbulenceNoiseStrength), state).toVar(),
-      turbulenceNoiseFrequency: this.effectiveBehavior('turbulenceNoiseFrequency',
-        float(this.turbulenceNoiseFrequency), state).toVar(),
-      vorticityStrength: this.effectiveBehavior('vorticityStrength', this.vorticityNode, state).toVar(),
-      densityDissipation: this.effectiveBehavior('densityDissipation', this.densityDissipationNode, state).toVar(),
-      temperatureDissipation: this.effectiveBehavior('temperatureDissipation',
-        this.temperatureDissipationNode, state).toVar(),
-      colorDissipation: this.effectiveBehavior('colorDissipation', this.colorDissipationNode, state).toVar(),
-      velocityDissipation: this.effectiveBehavior('velocityDissipation', this.velocityDissipationNode, state).toVar(),
+      index: coordinate,
+      grid,
+      module: this.gasModules[0],
+      deltaTime: context.deltaTimeNode,
+      elapsedTime: context.elapsedTimeNode,
+      buoyancy: float(this.buoyancy).toVar(),
+      scalarDiffusion: this.scalarDiffusionNode.toVar(),
+      turbulenceNoiseStrength: this.effectiveBehavior(
+        BehaviorCoefficient.TurbulenceNoiseStrength,
+        float(this.turbulenceNoiseStrength),
+        state,
+      ).toVar(),
+      turbulenceNoiseFrequency: this.effectiveBehavior(
+        BehaviorCoefficient.TurbulenceNoiseFrequency,
+        float(this.turbulenceNoiseFrequency),
+        state,
+      ).toVar(),
+      vorticityStrength: this.effectiveBehavior(
+        BehaviorCoefficient.VorticityStrength,
+        this.vorticityNode,
+        state,
+      ).toVar(),
+      densityDissipation: this.effectiveBehavior(
+        BehaviorCoefficient.DensityDissipation,
+        this.densityDissipationNode,
+        state,
+      ).toVar(),
+      temperatureDissipation: this.effectiveBehavior(
+        BehaviorCoefficient.TemperatureDissipation,
+        this.temperatureDissipationNode,
+        state,
+      ).toVar(),
+      colorDissipation: this.effectiveBehavior(
+        BehaviorCoefficient.ColorDissipation,
+        this.colorDissipationNode,
+        state,
+      ).toVar(),
+      velocityDissipation: this.effectiveBehavior(
+        BehaviorCoefficient.VelocityDissipation,
+        this.velocityDissipationNode,
+        state,
+      ).toVar(),
     };
     for (const module of this.gasModules) module.modifyGasGPU!(cell, { ...coefficients, module });
     return { cell, coefficients };
@@ -2356,53 +3333,76 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     this.scalarDiffusionNode.value = Math.max(0, this.scalarDiffusion);
   }
 
+  // ---------------------------------------------------------------------------
+  // Physical transport kernels
+  // ---------------------------------------------------------------------------
+
+  // Transport, vorticity and diffusion
   private applyVorticity(context: GPUParticleUpdateContext, renderer: ParticleSpatialGridRenderer): void {
     if (!(this.vorticityNode.value > 0) && !this.gasModules.length) return;
-    const sample = (field: Vec4Storage, coordinate: Node<'ivec3'>, x: number, y: number, z: number) => (
-      field.element(this.cellIndex(ivec3(clamp(
-        vec3(coordinate.add(ivec3(x, y, z))), vec3(0), this.dimensionsNode.sub(1),
-      ))))
-    );
-    const curl = this.curlNode ?? this.computeCells(index => {
-      const coordinate = this.cellCoordinate(index);
-      const dx = sample(this.velocityNext, coordinate, 1, 0, 0).xyz
-        .sub(sample(this.velocityNext, coordinate, -1, 0, 0).xyz);
-      const dy = sample(this.velocityNext, coordinate, 0, 1, 0).xyz
-        .sub(sample(this.velocityNext, coordinate, 0, -1, 0).xyz);
-      const dz = sample(this.velocityNext, coordinate, 0, 0, 1).xyz
-        .sub(sample(this.velocityNext, coordinate, 0, 0, -1).xyz);
-      const rotation = vec3(dy.z.sub(dz.y), dz.x.sub(dx.z), dx.y.sub(dy.x))
-        .mul(0.5).div(this.cellSizeNode).toVar('gasCurl');
-      this.curl.element(index).assign(this.isSolid(index).select(vec4(0), vec4(rotation, rotation.length())));
-    });
+    const sample = (field: Vec4Storage, coordinate: Node<'ivec3'>, x: number, y: number, z: number) =>
+      field.element(
+        this.cellIndex(ivec3(clamp(vec3(coordinate.add(ivec3(x, y, z))), vec3(0), this.dimensionsNode.sub(1)))),
+      );
+    const curl =
+      this.curlNode ??
+      this.computeCells(index => {
+        const coordinate = this.cellCoordinate(index);
+        const dx = sample(this.velocityNext, coordinate, 1, 0, 0).xyz.sub(
+          sample(this.velocityNext, coordinate, -1, 0, 0).xyz,
+        );
+        const dy = sample(this.velocityNext, coordinate, 0, 1, 0).xyz.sub(
+          sample(this.velocityNext, coordinate, 0, -1, 0).xyz,
+        );
+        const dz = sample(this.velocityNext, coordinate, 0, 0, 1).xyz.sub(
+          sample(this.velocityNext, coordinate, 0, 0, -1).xyz,
+        );
+        const rotation = vec3(dy.z.sub(dz.y), dz.x.sub(dx.z), dx.y.sub(dy.x))
+          .mul(0.5)
+          .div(this.cellSizeNode)
+          .toVar('gasCurl');
+        this.curl.element(index).assign(this.isSolid(index).select(vec4(0), vec4(rotation, rotation.length())));
+      });
     this.curlNode = curl;
     this.benchmarks.span('curl', () => renderer.compute(curl));
     // Capture the field identity as well as the cache key: staged compilation happens after ping-pong swaps.
     const densityField = this.densityCurrent;
-    const confinement = this.confinementNodes.get(densityField) ?? this.computeCells(index => {
-      const coordinate = this.cellCoordinate(index);
-      const gradient = vec3(
-        sample(this.curl, coordinate, 1, 0, 0).w.sub(sample(this.curl, coordinate, -1, 0, 0).w),
-        sample(this.curl, coordinate, 0, 1, 0).w.sub(sample(this.curl, coordinate, 0, -1, 0).w),
-        sample(this.curl, coordinate, 0, 0, 1).w.sub(sample(this.curl, coordinate, 0, 0, -1).w),
-      ).toVar('gasCurlGradient');
-      const normal = gradient.div(gradient.length().max(1e-6));
-      // Fedkiw et al.: epsilon * h * (normalized grad |curl u|) cross curl u.
-      const state = this.behaviorState(densityField.element(index), ['vorticityStrength']);
-      const modules = this.evaluateGasModules(densityField.element(index), this.colorCurrent.element(index),
-        // Confinement writes velocityNext in place. Module inputs instead use the unchanged
-        // pre-force velocity snapshot, for both the current cell and all neighbor queries.
-        this.velocityCurrent.element(index).xyz, this.cellCenter(coordinate), context, densityField.element(index),
-        this.createGasGridQuery(densityField, this.colorCurrent, this.velocityCurrent), coordinate);
-      const strength = modules?.coefficients.vorticityStrength
-        ?? this.effectiveBehavior('vorticityStrength', this.vorticityNode, state);
-      const force = normal.cross(this.curl.element(index).xyz)
-        .mul(strength).mul(this.cellSizeNode);
-      const velocity = this.velocityNext.element(index);
-      velocity.assign(this.isSolid(index).select(vec4(0), vec4(
-        this.clampVelocity(velocity.xyz.add(force.mul(context.deltaTimeNode))), 0,
-      )));
-    });
+    const confinement =
+      this.confinementNodes.get(densityField) ??
+      this.computeCells(index => {
+        const coordinate = this.cellCoordinate(index);
+        const gradient = vec3(
+          sample(this.curl, coordinate, 1, 0, 0).w.sub(sample(this.curl, coordinate, -1, 0, 0).w),
+          sample(this.curl, coordinate, 0, 1, 0).w.sub(sample(this.curl, coordinate, 0, -1, 0).w),
+          sample(this.curl, coordinate, 0, 0, 1).w.sub(sample(this.curl, coordinate, 0, 0, -1).w),
+        ).toVar('gasCurlGradient');
+        const normal = gradient.div(gradient.length().max(1e-6));
+        // Fedkiw et al.: epsilon * h * (normalized grad |curl u|) cross curl u.
+        const state = this.behaviorState(densityField.element(index), [BehaviorCoefficient.VorticityStrength]);
+        const modules = this.evaluateGasModules(
+          densityField.element(index),
+          this.colorCurrent.element(index),
+          // Confinement writes velocityNext in place. Module inputs instead use the unchanged
+          // pre-force velocity snapshot, for both the current cell and all neighbor queries.
+          this.velocityCurrent.element(index).xyz,
+          this.cellCenter(coordinate),
+          context,
+          densityField.element(index),
+          this.createGasGridQuery(densityField, this.colorCurrent, this.velocityCurrent),
+          coordinate,
+        );
+        const strength =
+          modules?.coefficients.vorticityStrength ??
+          this.effectiveBehavior(BehaviorCoefficient.VorticityStrength, this.vorticityNode, state);
+        const force = normal.cross(this.curl.element(index).xyz).mul(strength).mul(this.cellSizeNode);
+        const velocity = this.velocityNext.element(index);
+        velocity.assign(
+          this.isSolid(index).select(
+            vec4(0),
+            vec4(this.clampVelocity(velocity.xyz.add(force.mul(context.deltaTimeNode))), 0),
+          ),
+        );
+      });
     this.confinementNodes.set(densityField, confinement);
     this.benchmarks.span('vorticity', () => renderer.compute(confinement));
   }
@@ -2413,13 +3413,15 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     context: GPUParticleUpdateContext,
     renderer: ParticleSpatialGridRenderer,
   ): void {
-    const node = this.advectionNodes.get(source) ?? this.computeCells(index => {
-      const center = this.cellCenter(this.cellCoordinate(index));
-      const position = center.sub(this.sampleVelocity(center).mul(context.deltaTimeNode));
-      const blocked = this.isSolid(this.cellIndex(this.worldToCell(position)));
-      const value = blocked.select(source.element(index), this.sampleField(position, source));
-      target.element(index).assign(this.isSolid(index).select(vec4(0), value));
-    });
+    const node =
+      this.advectionNodes.get(source) ??
+      this.computeCells(index => {
+        const center = this.cellCenter(this.cellCoordinate(index));
+        const position = center.sub(this.sampleVelocity(center).mul(context.deltaTimeNode));
+        const blocked = this.isSolid(this.cellIndex(this.worldToCell(position)));
+        const value = blocked.select(source.element(index), this.sampleField(position, source));
+        target.element(index).assign(this.isSolid(index).select(vec4(0), value));
+      });
     this.advectionNodes.set(source, node);
     renderer.compute(node);
   }
@@ -2443,8 +3445,7 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     const base = backtrace.sub(this.boundsMinNode).div(this.cellSizeNode).sub(0.5).floor();
     const lower = vec4(1e30).toVar('gasDonorMinimum');
     const upper = vec4(-1e30).toVar('gasDonorMaximum');
-    const valid = displacement.abs().lessThanEqual(vec3(this.cellSizeNode)).all()
-      .toVar('gasAdvectionValid');
+    const valid = displacement.abs().lessThanEqual(vec3(this.cellSizeNode)).all().toVar('gasAdvectionValid');
     // Limit against the original donor cells, reverting near solids or domain edges.
     for (let z = 0; z < 2; z += 1) {
       for (let y = 0; y < 2; y += 1) {
@@ -2454,13 +3455,25 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
           const value = source.element(index);
           lower.assign(min(lower, value));
           upper.assign(max(upper, value));
-          valid.assign(valid.and(coordinate.greaterThanEqual(vec3(0)).all())
-            .and(coordinate.lessThan(this.dimensionsNode).all()).and(this.isSolid(index).not()));
-          const reverseCoordinate = reversePosition.sub(this.boundsMinNode).div(this.cellSizeNode)
-            .sub(0.5).floor().add(vec3(x, y, z));
+          valid.assign(
+            valid
+              .and(coordinate.greaterThanEqual(vec3(0)).all())
+              .and(coordinate.lessThan(this.dimensionsNode).all())
+              .and(this.isSolid(index).not()),
+          );
+          const reverseCoordinate = reversePosition
+            .sub(this.boundsMinNode)
+            .div(this.cellSizeNode)
+            .sub(0.5)
+            .floor()
+            .add(vec3(x, y, z));
           const reverseIndex = this.cellIndex(ivec3(clamp(reverseCoordinate, vec3(0), this.dimensionsNode.sub(1))));
-          valid.assign(valid.and(reverseCoordinate.greaterThanEqual(vec3(0)).all())
-            .and(reverseCoordinate.lessThan(this.dimensionsNode).all()).and(this.isSolid(reverseIndex).not()));
+          valid.assign(
+            valid
+              .and(reverseCoordinate.greaterThanEqual(vec3(0)).all())
+              .and(reverseCoordinate.lessThan(this.dimensionsNode).all())
+              .and(this.isSolid(reverseIndex).not()),
+          );
         }
       }
     }
@@ -2494,7 +3507,10 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     // Bounding heat and density separately does not bound heat / density.
     const state = transportedDensity.toVar('gasTransportedDensity');
     const specific = vec4(state.y, transportedColor.xyz).div(state.x.max(1e-6));
-    const weighted = found.greaterThan(0).select(clamp(specific, lower, upper), specific).mul(state.x);
+    const weighted = found
+      .greaterThan(0)
+      .select(clamp(specific, lower, upper), specific)
+      .mul(state.x);
     return [vec4(state.x, weighted.x, 0, 0), vec4(weighted.yzw, 0)];
   }
 
@@ -2506,12 +3522,13 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   public override getSimulationTimestep(requestedDt: number): number {
     const transportDt = super.getSimulationTimestep(requestedDt);
     if (!(this.scalarDiffusion > 0)) return transportDt;
-    if (!Number.isFinite(this.scalarDiffusion)) throw new RangeError('Scalar diffusivity must be finite.');
+    this.scalarDiffusion = clampFinite(this.scalarDiffusion, 0, Infinity, 0);
+    if (this.scalarDiffusion === 0) return transportDt;
 
     // Diffusion stability applies even when velocity-based adaptive stepping is disabled.
     // Include a newly requested finer grid before its field storage is adopted.
     const width = Math.min(this.cellSize, this.spatialGrid?.cellSize ?? this.cellSize);
-    return Math.min(transportDt, width * width / (6 * this.scalarDiffusion));
+    return Math.min(transportDt, (width * width) / (6 * this.scalarDiffusion));
   }
 
   private sourceStep(particle: GPUParticleLike, dt: Node<'float'>): Node<'float'> {
@@ -2520,33 +3537,59 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     return min(dt, max(particle.lifetime.sub(particle.realtime.div(1000)), float(0)));
   }
 
+  // ---------------------------------------------------------------------------
+  // Guard occupancy and field observations
+  // ---------------------------------------------------------------------------
+
   protected override guardSources(): FluidGuardSource[] {
-    const density = this.densityCurrent, grid = this.volumeGrid;
+    const density = this.densityCurrent,
+      grid = this.volumeGrid;
     // Field nodes survive a quality swap, but their compact dispatch/page directory does not.
     if (this.guardBehaviorKey !== this.behaviorKey || this.guardGrid !== grid) {
       this.guardGrid = grid;
-      this.guardBehaviorKey = this.behaviorKey; this.guardGasKeys = new WeakMap();
+      this.guardBehaviorKey = this.behaviorKey;
+      this.guardGasKeys = new WeakMap();
     }
     let key = this.guardGasKeys.get(density);
-    if (!key) { key = {}; this.guardGasKeys.set(density, key); }
-    return [...super.guardSources(), { key, compute: callback => grid.compute(callback),
-      sample: index => {
-        const physical = density.element(index);
-        const rate = this.effectiveBehavior('densityDissipation', this.densityDissipationNode,
-          this.behaviorState(physical, ['densityDissipation']));
-        const lifetime = rate.greaterThan(0).and(this.densityCutoffNode.greaterThan(0)).select(
-          physical.x.div(this.densityCutoffNode.max(1e-12)).max(1).log().div(rate.max(1e-12)),
-          float(GUARD_PREDICTION_HORIZON),
-        );
-        return { position: this.cellCenter(this.cellCoordinate(index)),
-          velocity: this.velocityCurrent.element(index).xyz, remainingLifetime: lifetime,
-          active: physical.x.greaterThan(0).and(physical.x.greaterThanEqual(this.densityCutoffNode)), gas: true };
-      } }];
+    if (!key) {
+      key = {};
+      this.guardGasKeys.set(density, key);
+    }
+    return [
+      ...super.guardSources(),
+      {
+        key,
+        compute: callback => grid.compute(callback),
+        sample: index => {
+          const physical = density.element(index);
+          const rate = this.effectiveBehavior(
+            BehaviorCoefficient.DensityDissipation,
+            this.densityDissipationNode,
+            this.behaviorState(physical, [BehaviorCoefficient.DensityDissipation]),
+          );
+          const lifetime = rate
+            .greaterThan(0)
+            .and(this.densityCutoffNode.greaterThan(0))
+            .select(
+              physical.x.div(this.densityCutoffNode.max(1e-12)).max(1).log().div(rate.max(1e-12)),
+              float(GUARD_PREDICTION_HORIZON),
+            );
+          return {
+            position: this.cellCenter(this.cellCoordinate(index)),
+            velocity: this.velocityCurrent.element(index).xyz,
+            remainingLifetime: lifetime,
+            active: physical.x.greaterThan(0).and(physical.x.greaterThanEqual(this.densityCutoffNode)),
+            gas: true,
+          };
+        },
+      },
+    ];
   }
 
   protected override async readOccupiedFieldBounds(renderer: ParticleSpatialGridRenderer): Promise<THREE.Box3> {
     const grid = this.volumeGrid;
-    const minimum = this.maximaMinimum.clone(), cellSize = this.maximaCellSize;
+    const minimum = this.maximaMinimum.clone(),
+      cellSize = this.maximaCellSize;
     const coordinates = new Uint32Array(await renderer.getArrayBufferAsync(this.maximaAttribute));
     const occupied = new THREE.Box3();
     if (grid !== this.volumeGrid) return occupied;
@@ -2559,67 +3602,76 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
   }
 
   private particleTemperature(time: Node<'float'>, seed: Node): Node<'float'> {
-    return float(this.sourceTemperature).mul(this.evaluateDynamicGPU.number(
-      'temperatureOverLifetime',
-      () => this.temperatureOverLifetime,
-      time,
-      1,
-      seed,
-    )) as Node<'float'>;
+    return float(this.sourceTemperature).mul(
+      this.evaluateDynamicGPU.number('temperatureOverLifetime', () => this.temperatureOverLifetime, time, 1, seed),
+    ) as Node<'float'>;
   }
 
   private reduceFieldMaxima(renderer: ParticleSpatialGridRenderer, density: Vec4Storage): void {
     // Keep the mapping associated with this reduction, even when the following frame remaps the domain.
     this.maximaMinimum.copy(this.bounds.min);
     this.maximaCellSize = this.cellSize;
-    const reset = this.maximaResetNode ?? Fn(() => {
-      const minimum = instanceIndex.greaterThanEqual(2).and(instanceIndex.lessThan(5));
-      atomicStore(this.maxima.element(instanceIndex), minimum.select(uint(0xffffffff), uint(0)));
-    })().compute(12);
+    const reset =
+      this.maximaResetNode ??
+      Fn(() => {
+        const minimum = instanceIndex.greaterThanEqual(2).and(instanceIndex.lessThan(5));
+        atomicStore(this.maxima.element(instanceIndex), minimum.select(uint(0xffffffff), uint(0)));
+      })().compute(12);
     this.maximaResetNode = reset;
     reset.name = 'rzmps.gas.supportReduction.reset';
     renderer.compute(reset);
 
-    const reduce = this.maximaNodes.get(density) ?? this.computeCells(index => {
-      const value = density.element(index);
-      const cellDensity = max(value.x, float(0));
-      const temperature = max(value.y.div(max(cellDensity, float(1e-6))), float(0));
-      atomicMax(this.maxima.element(0), floatBitsToUint(cellDensity));
-      atomicMax(this.maxima.element(1), floatBitsToUint(temperature));
-      If(cellDensity.greaterThan(0).and(cellDensity.greaterThanEqual(this.densityCutoffNode)), () => {
-        const coordinate = this.cellCoordinate(index);
-        (['x', 'y', 'z'] as const).forEach((axis, i) => {
-          atomicMin(this.maxima.element(2 + i), uint(coordinate[axis]));
-          atomicMax(this.maxima.element(5 + i), uint(coordinate[axis]).add(1));
-        });
-        atomicMax(this.maxima.element(8), floatBitsToUint(this.velocityCurrent.element(index).xyz.length()));
-        (['x', 'y', 'z'] as const).forEach((axis, i) => {
-          atomicMax(this.maxima.element(9 + i), floatBitsToUint(this.velocityCurrent.element(index)[axis].abs()));
+    const reduce =
+      this.maximaNodes.get(density) ??
+      this.computeCells(index => {
+        const value = density.element(index);
+        const cellDensity = max(value.x, float(0));
+        const temperature = max(value.y.div(max(cellDensity, float(1e-6))), float(0));
+        atomicMax(this.maxima.element(0), floatBitsToUint(cellDensity));
+        atomicMax(this.maxima.element(1), floatBitsToUint(temperature));
+        If(cellDensity.greaterThan(0).and(cellDensity.greaterThanEqual(this.densityCutoffNode)), () => {
+          const coordinate = this.cellCoordinate(index);
+          (['x', 'y', 'z'] as const).forEach((axis, i) => {
+            atomicMin(this.maxima.element(2 + i), uint(coordinate[axis]));
+            atomicMax(this.maxima.element(5 + i), uint(coordinate[axis]).add(1));
+          });
+          atomicMax(this.maxima.element(8), floatBitsToUint(this.velocityCurrent.element(index).xyz.length()));
+          (['x', 'y', 'z'] as const).forEach((axis, i) => {
+            atomicMax(this.maxima.element(9 + i), floatBitsToUint(this.velocityCurrent.element(index)[axis].abs()));
+          });
         });
       });
-    });
     this.maximaNodes.set(density, reduce);
     reduce.name = 'rzmps.gas.supportReduction';
     renderer.compute(reduce);
   }
 
   private neighborAverage(field: Vec4Storage, coordinate: Node<'ivec3'>): Node<'vec4'> {
-    const sample = (x: number, y: number, z: number) => field.element(this.cellIndex(ivec3(clamp(
-      vec3(coordinate).add(vec3(x, y, z)), vec3(0), this.dimensionsNode.sub(1),
-    ))));
-    return sample(-1, 0, 0).add(sample(1, 0, 0))
-      .add(sample(0, -1, 0)).add(sample(0, 1, 0))
-      .add(sample(0, 0, -1)).add(sample(0, 0, 1))
+    const sample = (x: number, y: number, z: number) =>
+      field.element(
+        this.cellIndex(ivec3(clamp(vec3(coordinate).add(vec3(x, y, z)), vec3(0), this.dimensionsNode.sub(1)))),
+      );
+    return sample(-1, 0, 0)
+      .add(sample(1, 0, 0))
+      .add(sample(0, -1, 0))
+      .add(sample(0, 1, 0))
+      .add(sample(0, 0, -1))
+      .add(sample(0, 0, 1))
       .div(6) as Node<'vec4'>;
   }
 
   /** Export physical quantities; visualization belongs to the volume renderer. */
-  private outputParameters(index: Node<'uint'>, density: Node<'float'>,
-    temperatureMass: Node<'float'>, visualVelocity?: Node<'vec3'>): Node<'vec4'> {
+  private outputParameters(
+    index: Node<'uint'>,
+    density: Node<'float'>,
+    temperatureMass: Node<'float'>,
+    visualVelocity?: Node<'vec3'>,
+  ): Node<'vec4'> {
     const coordinate = this.cellCoordinate(index);
-    const velocity = (x: number, y: number, z: number) => this.velocityCurrent.element(this.cellIndex(
-      ivec3(clamp(vec3(coordinate).add(vec3(x, y, z)), vec3(0), this.dimensionsNode.sub(1))),
-    )).xyz;
+    const velocity = (x: number, y: number, z: number) =>
+      this.velocityCurrent.element(
+        this.cellIndex(ivec3(clamp(vec3(coordinate).add(vec3(x, y, z)), vec3(0), this.dimensionsNode.sub(1)))),
+      ).xyz;
     const dx = velocity(1, 0, 0).sub(velocity(-1, 0, 0));
     const dy = velocity(0, 1, 0).sub(velocity(0, -1, 0));
     const dz = velocity(0, 0, 1).sub(velocity(0, 0, -1));
@@ -2627,16 +3679,22 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     // Represent mixed-cell visual coverage without changing solver mass, heat or collision blocking.
     // Premultiplied physical channels receive the same coverage, preserving specific temperature/speed/curl.
     const coverage = this.faceOpenness.element(index).w.clamp(0, 1);
-    return density.greaterThan(0).select(vec4(density,
-      temperatureMass,
-      (visualVelocity ?? this.velocityCurrent.element(index).xyz).length().mul(density), curl.length().mul(density),
-    ).mul(coverage), vec4(0));
+    return density
+      .greaterThan(0)
+      .select(
+        vec4(
+          density,
+          temperatureMass,
+          (visualVelocity ?? this.velocityCurrent.element(index).xyz).length().mul(density),
+          curl.length().mul(density),
+        ).mul(coverage),
+        vec4(0),
+      );
   }
 
   private outputColor(accumulatedColor: Node<'vec3'>, density: Node<'float'>): Node<'vec3'> {
     return accumulatedColor.div(max(density, float(1e-6))) as Node<'vec3'>;
   }
-
 }
 
 // Gas transport uses staggered face fluxes so D, G and the pressure Laplacian

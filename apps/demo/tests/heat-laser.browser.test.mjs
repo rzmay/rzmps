@@ -16,14 +16,22 @@ test('heat laser composes collision effects, contact reheating, spacing and pers
       browser = await puppeteer.launch(browserLaunchOptions('test', { protocolTimeout: 120000 }));
       const page = await browser.newPage(), errors = [];
       page.on('pageerror', error => errors.push(error.message));
-      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/heatLaser.html`);
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/heatLaser.html?gpuSparks`);
       await page.waitForFunction(() => window.ready, { timeout: 60000 });
       const result = await page.evaluate(async () => {
         const { system, scene, lifecycle, THREE, renderer, StorageBufferAttribute,
-          createGPUParticleBufferState, tsl } = window.laser;
+          createGPUParticleBufferState, TrailRenderer, tsl } = window.laser;
         const { Fn, float, bool, uint, vec4, storage } = tsl;
         const demo = system.userData.heatLaser;
         const sphere = scene.userData.wallAndSphere.sphere;
+        // Isolate stationary reheating from distance credit earned by the intentionally noisy contact path.
+        const beamEmitter = system.emitters[0], beamShape = beamEmitter.source;
+        const getPoint = beamShape.getPoint, radialSpeed = beamEmitter.radialSpeed;
+        const noise = system.modules.filter(module => module.transformMode !== undefined && module.options);
+        const strengths = noise.map(module => module.options.strength);
+        beamShape.getPoint = () => ({ position: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0) });
+        beamEmitter.radialSpeed = 0;
+        noise.forEach(module => { module.options.strength = 0; });
         const target = sphere.position.clone().add(new THREE.Vector3(0, 0, 1.5));
         demo.aimAt(target);
         const first = await window.runLaser(90), decal = demo.burns.decals[0];
@@ -40,15 +48,41 @@ test('heat laser composes collision effects, contact reheating, spacing and pers
           for (let channel = 0; channel < 3; channel++)
             colorError = Math.max(colorError, Math.abs(colors[i + channel] / density[i] - 1));
         }
+        const ribbonParticles = system.particles.slice(0, 8).map(particle => particle.clone());
+        const ribbonBuffers = createGPUParticleBufferState(ribbonParticles, ribbonParticles.length,
+          undefined, (_particle, index) => index + 2);
+        const ribbonOutput = new StorageBufferAttribute(new Float32Array(ribbonParticles.length * 4), 4);
+        const ribbonTarget = storage(ribbonOutput, 'vec4', ribbonParticles.length);
+        const ribbonNode = Fn(() => {
+          for (let index = 0; index < ribbonParticles.length; index++) {
+            const particle = ribbonBuffers.storage.createParticle(uint(index));
+            ribbonTarget.element(index).assign(vec4(...[0, 1, 2].map(ribbon =>
+              TrailRenderer.RibbonConditionGPU(3, ribbon)(particle, float(0), { system }).select(1, 0)), 0));
+          }
+        })().compute(1);
+        renderer.compute(ribbonNode);
+        const ribbonGPU = [...new Float32Array(await renderer.getArrayBufferAsync(ribbonOutput))];
+        const ribbonCPU = ribbonParticles.flatMap(particle => [...[0, 1, 2].map(ribbon =>
+          Number(TrailRenderer.RibbonCondition(3, ribbon)(particle, 0, { system }))), 0]);
+        const ribbonParity = JSON.stringify(ribbonGPU) === JSON.stringify(ribbonCPU);
+        ribbonNode.dispose(); ribbonOutput.dispose(); ribbonBuffers.dispose();
         const fumes = [...system.subSystems.keys()].find(child => child.name === 'Laser Fire and Smoke');
         const spread = fumes.modules.find(module => module.initializeParticle);
-        const spreadSample = age => {
-          const particle = system.particles[0].clone();
-          particle.velocity.set(0.7, 0.6, 0);
-          spread.initializeParticle(particle, { system: fumes, source: { age, lifetime: 16 } });
-          return particle.velocity.toArray();
-        };
-        const spreadVelocity = { hot: spreadSample(0), cool: spreadSample(8) };
+        const spreadOutput = new StorageBufferAttribute(new Float32Array(8), 4);
+        const spreadTarget = storage(spreadOutput, 'vec4', 2);
+        const spreadNode = Fn(() => {
+          for (const [index, age] of [0, 8].entries()) {
+            const particle = { velocity: vec4(0.7, 0.6, 0, 0).xyz.toVar() };
+            spread.initializeParticleGPU(particle, {
+              source: { realtime: float(age * 1000), lifetime: float(16) },
+            });
+            spreadTarget.element(index).assign(vec4(particle.velocity, 0));
+          }
+        })().compute(1);
+        renderer.compute(spreadNode);
+        const spreadValues = new Float32Array(await renderer.getArrayBufferAsync(spreadOutput));
+        const spreadVelocity = { hot: [...spreadValues.slice(0, 3)], cool: [...spreadValues.slice(4, 7)] };
+        spreadNode.dispose(); spreadOutput.dispose();
         const reheatEmitter = fumes.emitters.find(emitter => emitter.onEvent?.reheat);
         const spawnReheat = reheatEmitter.spawnParticle.bind(reheatEmitter);
         let reheatBirths = 0, invalidReheatSources = 0;
@@ -63,9 +97,11 @@ test('heat laser composes collision effects, contact reheating, spacing and pers
         const cooling = fumes.modules.find(module => module.initialize);
         const sampleParticle = system.particles[0].clone();
         system.bindParticleSource(sampleParticle, source);
-        const emission = { density: 2, temperature: 4, color: new THREE.Color('white'), velocity: new THREE.Vector3() };
-        cooling.initialize([sampleParticle], emission, {});
-        const coolingError = Math.abs(emission.temperature / 4 - (1 - source.age / source.lifetime) ** 3);
+        const cpuRejections = [() => cooling.initialize([], {}, {})].map(initialize => {
+          try { initialize(); return false; } catch (error) {
+            return error.message === 'This particle module does not support CPU processing.';
+          }
+        });
         const count = demo.burns.count;
         const limiter = system.modules.find(module => module.priority === 0.5);
         const probe = system.particles[0].clone();
@@ -90,8 +126,6 @@ test('heat laser composes collision effects, contact reheating, spacing and pers
         const coldHeat = 1 - source.age / source.lifetime, age = decal.age, lifetime = decal.lifetime;
         demo.controls.enabled = true;
         await window.runLaser(45);
-        emission.temperature = emission.density = 1;
-        cooling.initialize([sampleParticle], emission, {});
         const heatOutput = new StorageBufferAttribute(new Float32Array(4), 4);
         const heatTarget = storage(heatOutput, 'vec4', 1);
         // Probe the contacted source explicitly; a live allocation's slot zero can already have died/recycled.
@@ -116,8 +150,12 @@ test('heat laser composes collision effects, contact reheating, spacing and pers
         heatNode.dispose(); heatOutput.dispose(); buffers.dispose();
         const reheated = { age, lifetime, ageAfter: decal.age, lifetimeAfter: decal.lifetime,
           heat: 1 - source.age / source.lifetime, coldHeat,
-          temperatureFactor: emission.temperature, gpuHeat, burstHeat, reheatBirths, invalidReheatSources,
+          temperatureFactor: (1 - source.age / source.lifetime) ** 3,
+          gpuHeat, burstHeat, reheatBirths, invalidReheatSources,
           same: demo.burns.decals[0] === decal, count: demo.burns.count };
+        beamShape.getPoint = getPoint;
+        beamEmitter.radialSpeed = radialSpeed;
+        noise.forEach((module, index) => { module.options.strength = strengths[index]; });
         demo.aimAt(sphere.position.clone().add(new THREE.Vector3(0.35, 0, 1.5)));
         const beforeMove = system.emitters[0].initialValues.velocity();
         await window.runLaser(4);
@@ -137,9 +175,6 @@ test('heat laser composes collision effects, contact reheating, spacing and pers
         const cooled = { retained: demo.burns.decals.includes(decal), heat: 1 - source.age / source.lifetime };
         const sources = demo.burns.decals.map(item => item.source);
         demo.burns.clear();
-        const orphanEmission = { density: 2, temperature: 4, color: new THREE.Color('white'),
-          velocity: new THREE.Vector3() };
-        cooling.initialize([sampleParticle], orphanEmission, {});
         const orphanOutput = new StorageBufferAttribute(new Float32Array(4), 4);
         const orphanTarget = storage(orphanOutput, 'vec4', 1);
         const orphanNode = Fn(() => {
@@ -178,7 +213,7 @@ test('heat laser composes collision effects, contact reheating, spacing and pers
           rate: system.emitters[0].rate(), burns: demo.burns.count };
         scene.userData.wallAndSphere = metadata;
         return { first, reheated, moved, lingering, smoothing, sceneControls, scorchFade, count, oldAlive, cooled,
-          otherScene, beamLimit, sampledCells, colorError, spreadVelocity, coolingError, orphanEmission, orphanGPU,
+          otherScene, beamLimit, sampledCells, colorError, spreadVelocity, cpuRejections, orphanGPU, ribbonParity,
           sourcesRemoved: sources.every(item => !item.alive), errors: window.laser.errors };
       });
       console.log('Laser lifecycle:', JSON.stringify({ firstFrameMs: result.first.frameMs,
@@ -191,13 +226,14 @@ test('heat laser composes collision effects, contact reheating, spacing and pers
       assert.equal(result.count, 1, 'stationary contact retains one spaced mark');
       assert(result.sampledCells > 0, 'registered decal sources deposit visible gas');
       assert(Object.values(result.beamLimit).every(Boolean), JSON.stringify(result.beamLimit));
-      assert(result.coolingError < 1e-12);
-      assert.equal(result.orphanEmission.density, 0);
-      assert.equal(result.orphanEmission.temperature, 0);
+      assert(result.ribbonParity, 'CPU and GPU ribbon conditions agree for uploaded string identities');
+      assert(result.first.children.filter(child => ['Laser Sparks', 'Laser Debris'].includes(child.name))
+        .every(child => child.gpu), 'sparks and debris must actually use GPU simulation');
+      assert(result.cpuRejections.every(Boolean), 'GPU-only gas hooks reject CPU initialization');
       assert.deepEqual(result.orphanGPU, [0, 0, 0, 0]);
       assert(result.spreadVelocity.hot[0] > result.spreadVelocity.cool[0]);
-      assert.equal(result.spreadVelocity.hot[1], 0.6);
-      assert.equal(result.spreadVelocity.cool[1], 0.6);
+      assert(Math.abs(result.spreadVelocity.hot[1] - 0.6) < 1e-6);
+      assert(Math.abs(result.spreadVelocity.cool[1] - 0.6) < 1e-6);
       assert(result.colorError < 0.001, `specific gas color must survive density decay: ${result.colorError}`);
       assert(result.scorchFade.after < result.scorchFade.before && result.scorchFade.before <= 0.45);
       assert(!result.scorchFade.ownsSource && result.scorchFade.cap >= 256);
@@ -206,7 +242,10 @@ test('heat laser composes collision effects, contact reheating, spacing and pers
         result.first.preparedGroupingBuilds,
         'ordinary interaction reuses the prepared light-grouping programs');
       assert.equal(result.first.children.length, 3, 'only sparks, debris and decal gas are subsystems');
-      assert(result.first.children.find(child => child.name === 'Laser Sparks').particles > 0);
+      const sparkState = result.first.children.find(child => child.name === 'Laser Sparks');
+      assert(sparkState.particles > 0);
+      assert(sparkState.renderers.some(view => view.particles > 0 && view.trails > 0 && view.vertices > 4),
+        'GPU sparks must produce non-empty trail readback and geometry during staged collision emission');
       assert(result.first.children.find(child => child.name === 'Laser Debris').particles > 0);
       assert(result.first.children.find(child => child.name === 'Laser Fire and Smoke').gpu);
       assert(result.first.particles.flat().every(Number.isFinite));
@@ -225,7 +264,7 @@ test('heat laser composes collision effects, contact reheating, spacing and pers
       assert(result.reheated.heat > result.reheated.coldHeat);
       assert(result.reheated.burstHeat > 1.99, 'reheat particles deposit hotter gas than ordinary emission');
       assert(result.reheated.gpuHeat > 0.99, 'the contacted source must emit at full heat on GPU');
-      assert(result.reheated.temperatureFactor > 0.99, 'the contacted source must emit at full heat on CPU');
+      assert(result.reheated.temperatureFactor > 0.99, 'the contacted source must remain hot after reheating');
       assert(Math.abs(result.reheated.gpuHeat - result.reheated.temperatureFactor) < 0.02);
       assert(result.moved.burns > 1 && result.oldAlive);
       assert(result.cooled.retained && result.cooled.heat < 0.005);
@@ -279,6 +318,13 @@ test('live demo emits a collision-driven particle ribbon and actually draws the 
       return particles.length > 10 && particles.every(p => !previous.ids.includes(p.id))
         && window.laserLive.system.userData.heatLaser.statistics.collisions > previous.collisions + 20;
     }, {}, oldIds);
+    const backends = await page.evaluate(() => {
+      const children = [...window.laserLive.system.subSystems.keys()];
+      return Object.fromEntries(children.map(child => [child.name, child.isGPUProcessingActive]));
+    });
+    assert.equal(backends['Laser Sparks'], false, 'default sparks avoid GPU readback latency');
+    assert.equal(backends['Laser Debris'], true);
+    assert.equal(backends['Laser Fire and Smoke'], true);
     const canvas = await page.evaluate(() => {
       const { system, state } = window.laserLive;
       system.pause();

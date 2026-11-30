@@ -26,6 +26,15 @@ GitHub runner's cross-branch PR benchmarks remain a separate process.
 
 See the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
+## Shared development skills
+
+Read [AGENTS.md](AGENTS.md) for the default development workflow and task-specific skill routing.
+The reviewed skills are committed under `.agents/skills`, so a checkout needs no global skill installation.
+Claude Code and GitHub Copilot entry points direct contributors to the same shared instructions.
+Contributors using other assistants should load the same applicable instructions; human contributors can
+use them as checklists. The [inventory](.agents/skills/README.md) records pinned sources and review decisions.
+These development skills are separate from the generated RZMPS consumer skill and the npm package.
+
 ## Architecture and ownership
 
 Library sources in `packages/rzmps/src/` are grouped by feature. Place emission code
@@ -144,3 +153,37 @@ Particle presets must be self-contained: keep construction and example-specific 
 balanced documentation regions covering the relevant setup. Shared scene infrastructure may import helpers. Presets
 may import RZMPS, Three.js, normal external dependencies, media, and scene factories used only by metadata.
 See [examples/README.md](examples/README.md) for the contribution contract. Existing source-region tests check that documentation references valid source blocks.
+
+## Readability and runtime input handling
+
+Group long classes into construction/configuration, owned state, lifecycle, public controls,
+execution and cleanup sections. Separate logical blocks with blank lines and brief comments explaining
+responsibility or non-obvious constraints. Keep constructors near the start of the class. Move large
+option/type contracts into a matching options file or a related `.types.ts` collection; preserve public
+re-exports. Extract independent calculations and feature-owned operations rather than growing the
+system coordinator. Keep single-use helpers with their owner when a method or nested static class is sufficient.
+
+Use explicit property assignments or typed destructuring for configuration, resource adoption and uniform
+updates. Do not iterate over string property names and cast the owner to a record to assign fields.
+Loops over actual collections, samples, axes or shader bindings remain appropriate; repeated field names
+are not a reason to defeat static checking.
+
+Use string-valued enums for finite behavior modes, phases and trace checkpoints. Keep stable compute
+program labels in named `ALL_CAPS` constants near the owning file's imports; derive indexed labels from
+a named prefix. Property paths, user identifiers and event names are data, not new behavior enums.
+
+Normalize expected invalid tuning inputs at their public boundary: clamp numeric ranges, round bounded
+counts, replace non-finite values with documented defaults and keep remapping intervals increasing.
+Avoid throwing from the frame loop for recoverable input or unsupported optional effects. Retain the
+last valid resource or bypass an optional effect when preparation cannot provide a replacement.
+Do not hide corrupted storage, shader failures or unsupported required execution modes behind fabricated
+success; invariant failures remain explicit and must be unreachable through normal supported usage.
+
+Prefer TSL nodes for GPU calculations. When a dependency exposes a WGSL-only ABI, isolate that adapter
+in a purpose-named helper and document the constraint rather than embedding shader templates in a
+resource-owning class. Remove helpers and tests for retired features after checking callers.
+
+Keep development reports, screenshots and timing evidence local and ignored. Completed features should
+retain maintained usage documentation and reproducible benchmarks, not historical milestone reports.
+Use `.local/development-reports/` for temporary notes; keep public benchmark documentation and reusable
+benchmark/test runners tracked.

@@ -92,13 +92,14 @@ try {
       }
       const windows = Array.from({ length: Math.ceil(seconds / 15) }, (_, index) => {
         const selected = frames.filter(row => row.time >= index * 15 && row.time < (index + 1) * 15);
-        const stages = [...new Set(selected.flatMap(row => Object.keys(row.gpu?.allStageGPUms ?? {})))];
+        const timed = selected.filter(row => row.gpu);
+        const stages = [...new Set(timed.flatMap(row => Object.keys(row.gpu.allStageGPUms)))];
         return { from: index * 15, to: (index + 1) * 15, frames: selected.length,
           raf: frameDistribution(selected.map(row => row.rafMs)),
           cpu: frameDistribution(selected.map(row => row.cpuMs)),
           gpu: frameDistribution(selected.map(row => row.gpu?.totalGPUms)),
           stages: Object.fromEntries(stages.map(key => [key,
-            frameDistribution(selected.map(row => row.gpu?.allStageGPUms[key] ?? 0))])) };
+            frameDistribution(timed.map(row => row.gpu.allStageGPUms[key] ?? 0))])) };
       });
       return { seconds, detailedStages, timingStride, frameCount: frames.length, windows, checkpoints, fields,
         errors, deviceLost: lost,

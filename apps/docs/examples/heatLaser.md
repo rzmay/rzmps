@@ -44,6 +44,9 @@ particles remain small.
 
 Both renderers follow the same particles, so their silhouettes stay together. The halo uses
 `Textures.Simple` through the trail's `texture` option; a supplied Three.js material can also use `map`.
+To keep the beam bright along its body, `textureStretch` holds the radial texture's center slice over
+the middle and puts its fade into 0.4-unit end caps. The commented easing alternative lets you try a
+softer transition without changing the texture or material.
 
 <ExampleCode region="renderers:beam" />
 
@@ -52,20 +55,24 @@ Joining them into ribbons hides the individual births and makes the stream look 
 is disabled because this energy should travel straight. World-space simulation leaves existing beam
 segments where they were emitted as the aim changes.
 
-The root runs on the CPU so its collision events can directly drive the contact effects. The gas
-subsystem added later uses GPU simulation; different parts of this preset deliberately use different
-processing modes.
+The root runs on the CPU so its collision events can directly drive the contact effects. The spark
+subsystem also uses CPU simulation so its short contact trails can follow the beam without waiting
+for GPU readback. Debris and the gas subsystem use GPU simulation.
 
 <ExampleCode region="system" />
 
 ## 2. Make it jagged without losing the aim
 
 A perfectly straight ribbon looks too clean for the unstable beam we want. Each of its three strands
-gets a different noise offset, selected with `core.RibbonCondition(ribbon)`, so the strands do not all
+gets a different noise offset, selected with `core.RibbonCondition(ribbon)` and its
+`core.RibbonConditionGPU(ribbon)` counterpart, so the strands do not all
 follow the same wiggle. Scrolling the noise keeps the beam moving even when the aim is stationary.
 
 `TransformMode.Position` at transient priority adds visible offsets around the underlying trajectory.
 That gives us a jagged outline without accumulating sideways drift into the beam's simulated motion.
+The emitter samples a zero-radius shape in vertex mode so all collision rays start at the same point.
+Even a tiny random emission volume would make a held beam's hit points wander and accumulate distance
+for decal placement; the visible noise belongs on the rendered ribbons instead.
 The ribbon conditions assume the original particle population; they are not suitable for grouped
 particles or renderer children.
 
@@ -79,18 +86,36 @@ extend into open space again.
 
 <ExampleCode region="modules:beamCollision" />
 
+The contact tracker only remembers where the beam recently hit so old ribbon segments can be trimmed.
+Decal spacing and interpolation belong to `DecalRenderer`, independently of that beam lifetime rule.
+
+<ExampleCode region="helpers:sweep" />
+
 ## 3. Separate surface damage from active heat
 
 One dark decal can suggest damage, but it does not communicate an actively heated surface. We use two
 layers: a rough, translucent scorch that remains visible as damage, and a glowing burn that represents
 fresh heat. They have independent textures, opacity and deformation, so the damage can stay broad and
-subdued while the hot stroke looks brighter and more continuous.
+subdued while the smaller hot stroke looks brighter and more continuous. Its white-hot glow cools
+toward the same orange used by the flame, then loses brightness as the burn cools.
 
-Random rotation breaks up repeated texture stamps. `Warp.FromPoints` then fits each burn between the
-last accepted mark and the current hit. Its overlap multiplier extends that fitted length beyond both
-ends to join the hot stroke. Scorches use restrained overlap and a lower stretch cap to keep more of
-their original shape. Spacing prevents redundant marks at the same location, and lifetime fades let
-both layers disappear gradually.
+We want a smooth damage trail even when the aim moves quickly. `rateOverDistance` distributes marks
+along the traveled distance: slow motion does not pile up redundant stamps, and fast motion gets intermediate
+placements so the stroke stays connected. The renderer handles that spacing for both decal layers.
+When a beam particle expires without hitting anything, reset that distance history and start a new
+warp stroke. Returning to a different surface location then creates a fresh mark without drawing a
+line across the empty gap. Particles that collided before dying retain normal contact continuity.
+
+Random rotation breaks up repeated texture stamps. `Warp.FromPoints` joins each burn to the last newly
+placed mark, making the hot stroke feel continuous. Our textures soften and fade near their edges,
+so the stretch cutoff can be lowered to connect neighboring visible cores before their full texture
+footprints separate. Setting it to zero removes that cutoff entirely. Small segments grow gently
+rather than forcing long marks, keeping the glowing cut connected while the surrounding damage
+retains its softer shape.
+
+Lifetime fades let both layers disappear gradually. The burn's callable `Curve` holds its opacity
+until normalized age 0.6 and then eases out;
+the scorch keeps its own simpler linear fade.
 
 Appearance inheritance is disabled because the beam's tiny collision scale and pale color should not
 determine the size or tint of surface damage. Only the glowing burns receive `emissionTags`; those
@@ -100,14 +125,16 @@ marks will become the ongoing fire and smoke sources. The scorch layer is purely
 
 ### Keep a held hit hot
 
-If the beam stays on one spot, spacing should stop it from adding endless decals. That existing mark
-must nevertheless remain hot. The collision listener finds an overlapping burn, restarts its cooling
-clock, and sends its source a `reheat` event. We register this listener before attaching the decal
-renderers so it can refresh an existing mark before new placement is considered.
+When contact holds at one position, the collision listener renews the first overlapping mark in
+each layer. The burn restarts its cooling clock and sends its source a `reheat` event; the scorch
+also restarts its fade so damage remains visible under a held beam. Distance-based placement runs
+independently, keeping the stroke continuous as the aim moves over existing marks.
+The beam's transient position noise affects rendering after collision, keeping a held contact steady.
 
-Reheating also makes that mark the next sweep anchor. Rejected spacing candidates do not move the
-anchor; a newly accepted mark does. Receiver-local source frames keep it attached to a moving object.
-Changing receiver, losing contact or switching scenes resets the connection.
+The warp always connects from the last newly placed mark in that layer. Reheating an older mark only refreshes
+its heat and emission; it cannot redirect the stroke. Each layer reads its last actual placement,
+including intermediate marks added during a fast sweep. Receiver-local placement points keep that
+connection attached to a moving object; different receivers are never joined.
 
 `lifetimeHeat` uses cubic easing so a fresh mark loses its strongest heat quickly and spends more of
 its lifetime cooling. The same value dims the molten glow. The scorch layer follows its own opacity
@@ -115,15 +142,11 @@ fade instead of disappearing as soon as the heat drops.
 
 <ExampleCode region="events" />
 
-The small sweep tracker is application policy: it remembers which accepted or reheated mark should
-connect to the next one. The actual deformation remains the built-in `Warp.FromPoints` operation.
-
-<ExampleCode region="helpers:sweep" />
-
 ## 4. Sell contact with sparks and fragments
 
 Sparks make an otherwise smooth beam feel forceful. A collision-triggered subsystem throws out short,
-bright particles with tiny trails. Their color cools toward red as they fade, and gravity and bounce
+bright particles with tiny trails. Their color cools toward red as they fade. A single eaz polynomial easing is constructed beside the
+system and reused by its alpha callback; gravity and bounce
 make them separate visibly from the beam.
 
 Only a fraction of beam collisions trigger sparks. The beam needs a dense particle stream to draw a
@@ -131,6 +154,24 @@ continuous ribbon, but that does not mean every one of those particles needs a f
 Explicit inheritance keeps the sparks' lifetime, scale and color independent of the beam.
 
 <ExampleCode region="emitters:sparks" />
+
+### Keep contact trails responsive under a busy GPU
+
+The sparks are a small, short-lived effect whose trail heads should stay aligned with the beam's
+current contact point. `TrailRenderer` constructs trail geometry on the CPU. With GPU-simulated
+particles it obtains those positions through asynchronous readback, which can arrive late when the
+volume's simulation and rendering keep the GPU busy.
+
+This preset therefore sets `gpuProcessing: false` on the spark subsystem. It updates the particles
+and trail geometry together on CPU, avoiding that extra readback delay. This is a latency choice for
+a small collision-driven effect, not a requirement of trail rendering. The particle-trail and
+ribbon-trail examples use GPU simulation successfully under lighter workloads. Debris renders as
+meshes and stays on GPU; the gas simulation also remains on GPU.
+
+`gpuProcessing` normally defaults to `true`. Remove the spark override to use its supported GPU path
+when that better suits the workload. Changing the spark backend does not reduce the cost of the
+volume itself or guarantee a higher scene frame rate.
+
 
 Fragments add a different cue: the surface appears to be losing small pieces of material. Their mesh
 shapes come from the destruction asset, and `MaterialCopy` samples the contacted surface so debris
@@ -167,9 +208,12 @@ We want fresh burns to emit strongly, old burns to smoke gently, and expired bur
 The functional `GasModule` applies the source's heat to deposited density and temperature. Reheat
 particles receive an extra temperature multiplier so renewed contact has a hotter center.
 
-Both `initialize` and `initializeGPU` express that same choice. The CPU version shows the rule in plain
-JavaScript; the GPU version expresses it with nodes over the contributing particles. Cooling changes
-new deposition. Gas already in the field continues to flow and dissipate normally.
+`initializeGPU` expresses this rule with nodes over the contributing particles. The fumes system
+requires GPU simulation, so its unused CPU gas initializer uses `Module.CPU_UNSUPPORTED`. Registered
+decal sources still stage particle births on the CPU, so the spread module retains its CPU birth hook
+alongside the GPU hook. The beam and collision-event handlers still use CPU paths. Sparks use CPU simulation; debris uses
+GPU simulation.
+Cooling changes new deposition; gas already in the field continues to flow and dissipate normally.
 
 <ExampleCode region="modules:cooling" />
 
@@ -201,11 +245,14 @@ flame stays bright under colored scene lights, while cool smoke remains external
 Animated density noise breaks up the volume into less uniform shapes. Its temperature-dependent
 strength, contrast and frequency give flame and smoke different detail. Velocity stretching aligns some
 of that detail with flow, while its lower hot-temperature multiplier preserves the flame's flickering look.
-These are render-time choices; they do not change simulated gas density.
+These are render-time choices; they do not change simulated gas density. Callable curves express the
+opacity, emissive and color transitions at explicit temperature keys. Color keys are `THREE.Color`s;
+`.cast(...)` restores the interpolated linear RGB components to that type before RZMPS consumes them.
+The density-to-emissive ramp requests `Easing.linear` explicitly so it reaches one at density 0.125.
 
 <ExampleCode region="renderers:gas" />
 
-Emissive shading makes the flame itself visible, but does not illuminate nearby surfaces. Two warm
+Emissive shading makes the flame itself visible, but does not illuminate nearby surfaces. Grouped warm
 `LightRenderer` lights provide that cue without giving every gas contributor a real scene light.
 Their brightness falls with estimated source heat and particle
 age, so fresh burns illuminate the scene more than cooling smoke. Grouped lights use a representative
@@ -227,13 +274,15 @@ Clearing marks when the scene changes prevents old receivers from retaining this
 <ExampleCode region="modules:aim" />
 
 The root owns the spark, debris and gas subsystems. Attach it to the scene and update that root once;
-its children share its timing. The beam, sparks and debris use CPU simulation, and the gas system
-requires native WebGPU. Initialize the renderer before updating. The existing optional `prepare()` call
+its children share its timing. The beam and sparks use CPU simulation; debris and gas use GPU simulation
+and require native WebGPU. Initialize the renderer before updating. The existing optional `prepare()` call
 can allocate and compile GPU resources ahead of the first interaction.
 
 `system.userData.heatLaser` exposes demo controls and `aimAt(point)`. Setting `controls.enabled` to
 false stops the beam while existing marks keep cooling. Destroying the root releases its subsystems;
 the preset also disposes the textures, materials, fragment geometry and event handlers it owns.
+The same controls object is published as `system.userData.controls`, which the demo editor exposes
+under System → Preset Controls. Scene controls remain in their own folder.
 
 <ExampleCode region="lifecycle" />
 

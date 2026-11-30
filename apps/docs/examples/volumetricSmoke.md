@@ -9,78 +9,91 @@ example: volumetricSmoke
 
 <ExampleTags />
 
-A continuous cloud of rolling warm-gray smoke with a subtle reddish tint.
+We want a continuous, rolling smoke cloud rather than separate puffs or a narrow chimney column.
+It should rise, broaden gently, and fade before it envelops the scene. A uniform warm-gray tint with
+only a mild reddish cast keeps the result readable as smoke rather than flame.
 
 <ExamplePreview />
 
 ## Particle System Configuration
 
-This native WebGPU preset continuously emits through a repeating ten-second loop. Directional automatic padding and delayed shrinking
-keep the domain aligned with source motion and existing smoke support.
+### Separate the short-lived sources from the lasting cloud
+
+The looping system continuously emits contributors into a native WebGPU gas simulation. Gravity is
+disabled for those particles so deposition does not sink toward the floor. Contributors disappear
+quickly, but gas already deposited in the Eulerian field keeps moving and dissipating independently.
+
+Attach the returned system to your scene and update it after initializing the renderer. The source,
+solver and volume renderer are configured together in this self-contained factory; there is no
+separate smoke sprite layer to synchronize.
 
 <ExampleCode region="system" />
 
 ## Emitters
 
-White source particles continuously leave a small sphere with radial and upward velocity.
-Short lifetimes and shrinking sizes keep the source compact; the Eulerian field retains smoke after
-each particle expires. There is no pulsed emission gate. The renderer supplies the warm-gray tint.
+### Start with a broad, continuous source
+
+One hundred particles per second leave a 0.45-unit sphere. Radial speed 1.5 broadens the cloud while
+upward velocity 1.6 starts its ascent. Short 0.7-second lifetimes and shrinking splat support keep
+contributors local instead of letting them seed distant gas. There is no burst gate: continuity comes
+from ongoing emission and the field retaining previous contributions.
+
+White particles deliberately carry no tint. The renderer supplies one warm-gray color for the whole
+cloud, which makes it easier to adjust its appearance without changing deposition.
 
 <ExampleCode region="emitters" />
 
 ## Modules
 
-Density/color, temperature and velocity dissipate independently. Buoyancy lifts warm gas, scalar
-diffusion spreads concentration, turbulence noise adds motion, and vorticity confinement preserves
-rolling detail. Turbulence strength and frequency are both 1.5, adding smaller-scale motion without
-strongly pushing the entire cloud sideways. Temperature emission cools over particle lifetime. Turbulence settings use the
-`turbulenceNoiseStrength`, `turbulenceNoiseFrequency`, `turbulenceNoiseSpeed` and `turbulenceNoiseOctaves` names.
+### Encourage rising, rolling smoke rather than an expanding ground cloud
 
-Upward lifetime force, particle noise motion, shrinking source sizes and lifetime alpha fade shape
-the source. ColorOverLifetime changes alpha while particle color remains white.
-Source collision uses lifetime loss one and the grid discovers fluid colliders automatically.
-Large mesh-collider sets share an occupancy atlas to stay within WebGPU sampled-texture limits.
-Closed meshes rendered with `BackSide` are collected as containers with a fluid interior; open sheets
-remain surface obstacles.
+Buoyancy two lifts warm gas, temperature dissipation 1.2 cools it, and density dissipation 0.35 removes
+it over time. Velocity dissipation damps motion independently. Scalar diffusion spreads concentration;
+turbulence noise introduces motion, while vorticity confinement preserves curls already present.
+These have different purposes: changing noise masking later will not make the simulated gas roll.
 
-Source strength uses emitted mass per second, and scalar diffusion uses world units²/second.
-The source emits 0.5 mass units per particle per second before particle mass/alpha weighting,
-and diffusivity is 0.005 world units²/second. Density dissipation of 0.35 lets the stronger source
-accumulate into a larger cloud while gentle diffusion broadens its footprint. Coarser automatic quality
-no longer increases physical emission or diffusion rate.
+Source strength 0.5 sets deposited mass per particle per second before mass/alpha weighting. Diffusivity
+0.005 uses world units²/second, so changing grid quality does not intentionally change those physical
+rates. `Curve.decreaseFloat(Easing.linear)` cools each contributor from full temperature to zero across
+its normalized lifetime; the explicit linear easing avoids the curve package's default eased ramp.
+
+The particles also receive mild upward force and noise. Their scale decreases linearly, and an alpha
+curve holds full contribution through age 0.65 before easing to zero. A two-value `DynamicValue` range
+would randomize instead of describing this timed fade. Collision kills contributors at surfaces; the
+gas simulation separately collects geometry so already-deposited gas respects obstacles.
+
+The 3+3 subdivisions demonstrate automatic quality from 0.125 to 0.25-unit cells, using reference sides
+8 through 16. `maxVolumeQuality: 16` prevents coarsening beyond 0.25, including when the physical domain
+keeps growing. Automatic padding follows actual gas support, and delayed shrinking avoids repeated
+domain changes. Render sampling remains a separate choice.
 
 <ExampleCode region="modules" />
 
 ## Renderers
 
-The renderer's warm-gray `color` multiplies transported particle color; white particles preserve this
-tint. The `densityNoiseStrength`, `densityNoiseContrast`, `densityNoiseFrequency` and `densityNoiseSpeed`
-settings supply visual breakup independently of simulated turbulence. Two samples per voxel and a
-256-step limit resolve masked detail without intentionally changing opacity.
-Sampling is relative to cell width: when cells coarsen from 0.125 to 0.25 units, four samples per voxel
-restore the 0.0625-unit spacing provided by two samples at the finer tier. Larger bounds can also reach
-the maximum-step budget. Increasing either sampling control costs rendering work; density-noise frequency
-stays fixed in simulation space, independently of the grid tier.
+### Keep one smoke color while adding finer wisps
 
+The renderer multiplies transported white color by `color: '#867979'`, giving the desired slightly
+reddish gray. There is no temperature color gradient: cooling should change the motion and persistence,
+not turn this smoke into fire. Scene lighting can still vary its brightness and tint.
+Color dissipation returns transported color toward neutral white, revealing the renderer's tint rather
+than darkening the cloud. White contributors therefore keep the same tint as density dissipates.
 
-There is no temperature-driven tint or lifetime color gradient. Simulation lighting/shadows can vary
-brightness, while the transported smoke keeps its single slightly reddish gray hue.
-`lightingGridOptions` enables managed lighting with 0.25-unit probes and a fixed sixteen-unit distance.
-It inherits two cascades, four finest directions, four interval samples and one scattering iteration. Moving scene lights,
-new lights entering range and HDRI changes refresh lighting even when particle simulation is paused.
+Animated density noise adds visual breakup without changing stored density. Stretching its coordinates
+along local flow makes detail align with the plume, tapering to an unstretched mask at rest. This is a
+render-only detail control, separate from turbulence in the simulation.
+
+Four samples per voxel and a 256-step limit resolve the masked edges. `samplesPerVoxel` is the intended
+visual-quality control at coarse simulation qualities: increasing it reduces sampling distance without
+changing opacity or simulation resolution. Increase `steps` too if long rays exhaust the sample budget.
+No appearance compensation is applied automatically when quality changes.
+
+`lightingGridOptions` enables incoming scene and environment lighting. The renderer manages that grid
+and refreshes it when lights move or the environment changes, including while simulation is paused.
 
 <ExampleCode region="renderers" />
 
-The demo uses three brick subdivisions and three cell subdivisions for its realtime performance budget.
-`minVolumeQuality: 8` starts it at a 0.125-unit cell width rather than oversampling its compact initial
-domain. Larger smoke support can still request a coarser automatic tier.
-
-Density noise stretches along local flow, tapering to an unstretched mask as the gas comes to rest.
-
-## Render sampling quality
-
-Use `VolumeRenderer.samplesPerVoxel` for finer visual sampling at coarse gas qualities; the demo GUI
-calls it **Samples Per Voxel**. Increase `steps` too if a larger ray interval reaches that sample budget.
-This changes rendering cost and sample spacing, not gas density or simulation resolution. No automatic
-sampling or appearance adjustment is applied when the simulation quality changes. See
-[volume sampling](../guides/gpu-processing.md#volume-sampling) for the quality/performance tradeoff.
+To adapt this cloud, change source spread and buoyancy first, then density dissipation for persistence.
+Use opacity and density noise for appearance rather than trying to reproduce simulation motion through
+masking alone. See [dynamic values](../guides/dynamic-values.md) and
+[volume sampling](../guides/gpu-processing.md#volume-sampling).

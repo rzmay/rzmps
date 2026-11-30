@@ -266,6 +266,16 @@ densityMapping: VolumeDensityMapping;
 
 ***
 
+<a id="densitynoisecacheresolution"></a>
+
+### densityNoiseCacheResolution
+
+```ts
+densityNoiseCacheResolution: number;
+```
+
+***
+
 <a id="densitynoisecontrast"></a>
 
 ### densityNoiseContrast

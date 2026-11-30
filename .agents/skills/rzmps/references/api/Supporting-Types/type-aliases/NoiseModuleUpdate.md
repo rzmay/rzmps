@@ -24,7 +24,7 @@ type NoiseModuleUpdate = (particle, deltaTime, noise, context) => void;
 
 ### noise
 
-[`ParticleNoiseValues`](../interfaces/ParticleNoiseValues-1.md)
+[`ParticleNoiseValues`](../../interfaces/ParticleNoiseValues.md)
 
 ### context
 

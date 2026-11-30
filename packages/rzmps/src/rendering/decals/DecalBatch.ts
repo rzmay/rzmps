@@ -8,6 +8,20 @@ export interface DecalBatchSlot {
   vertices: number;
 }
 
+interface ReceiverTransform {
+  world: THREE.Matrix4;
+  local: THREE.Matrix4;
+  batchRevision: number;
+  revision: number;
+  scope: number;
+}
+
+interface SlotState {
+  transform: ReceiverTransform;
+  revision: number;
+  color: THREE.Vector4;
+}
+
 /** One compatible shared material, geometrically growing storage, independently recyclable decal slots. @internal */
 export default class DecalBatch {
   readonly mesh: THREE.BatchedMesh;
@@ -18,6 +32,14 @@ export default class DecalBatch {
   growths = 0;
   repacks = 0;
   private reclaimed = 0;
+  private scope = 0;
+  private updating = false;
+  private batchRevision = 0;
+  private readonly world = new THREE.Matrix4();
+  private readonly inverse = new THREE.Matrix4();
+  private readonly tint = new THREE.Vector4();
+  private readonly receivers = new WeakMap<THREE.Object3D, ReceiverTransform>();
+  private readonly states = new WeakMap<DecalBatchSlot, SlotState>();
 
   private static readonly resources = new WeakMap<object, number>();
   private static nextResource = 1;
@@ -98,15 +120,77 @@ export default class DecalBatch {
     return slot;
   }
 
-  update(slot: DecalBatchSlot, receiver: THREE.Object3D, color: THREE.Color, alpha: number): void {
-    receiver.updateWorldMatrix(true, false);
+  /** Share receiver transforms during one synchronous renderer update. */
+  beginUpdate(): void {
+    this.scope++;
+    this.updating = true;
+    this.updateBatchTransform();
+  }
+
+  endUpdate(): void {
+    this.updating = false;
+  }
+
+  private updateBatchTransform(): void {
     this.mesh.updateWorldMatrix(true, false);
-    this.mesh.setMatrixAt(slot.instance, this.mesh.matrixWorld.clone().invert().multiply(receiver.matrixWorld));
-    this.mesh.setColorAt(slot.instance, new THREE.Vector4(color.r, color.g, color.b, alpha));
-    this.mesh.receiveShadow ||= receiver.receiveShadow;
+
+    if (!this.batchRevision || !this.world.equals(this.mesh.matrixWorld)) {
+      this.world.copy(this.mesh.matrixWorld);
+      this.inverse.copy(this.world).invert();
+      this.batchRevision++;
+    }
+  }
+
+  update(slot: DecalBatchSlot, receiver: THREE.Object3D, color: THREE.Color, alpha: number): void {
+    if (!this.updating) this.updateBatchTransform();
+
+    let transform = this.receivers.get(receiver);
+
+    if (!transform || !this.updating || transform.scope !== this.scope) {
+      receiver.updateWorldMatrix(true, false);
+
+      if (!transform) {
+        transform = {
+          world: new THREE.Matrix4(), local: new THREE.Matrix4(),
+          batchRevision: -1, revision: 0, scope: -1,
+        };
+        this.receivers.set(receiver, transform);
+      }
+
+      if (transform.batchRevision !== this.batchRevision || !transform.world.equals(receiver.matrixWorld)) {
+        transform.world.copy(receiver.matrixWorld);
+        transform.local.copy(this.inverse).multiply(transform.world);
+        transform.batchRevision = this.batchRevision;
+        transform.revision++;
+      }
+
+      transform.scope = this.scope;
+      this.mesh.receiveShadow ||= receiver.receiveShadow;
+    }
+
+    // Unchanged instances need neither matrix-texture writes nor color-texture uploads.
+    let state = this.states.get(slot);
+
+    if (!state || state.transform !== transform || state.revision !== transform.revision) {
+      this.mesh.setMatrixAt(slot.instance, transform.local);
+    }
+
+    this.tint.set(color.r, color.g, color.b, alpha);
+
+    if (!state || !state.color.equals(this.tint)) this.mesh.setColorAt(slot.instance, this.tint);
+
+    if (!state) {
+      state = { transform, revision: transform.revision, color: this.tint.clone() };
+      this.states.set(slot, state);
+    } else {
+      state.transform = transform;
+      state.revision = transform.revision;
+      state.color.copy(this.tint);
+    }
   }
 
   remove(slot: DecalBatchSlot): void {
+    this.states.delete(slot);
     this.mesh.deleteInstance(slot.instance);
     this.mesh.deleteGeometry(slot.geometry);
     this.live--;

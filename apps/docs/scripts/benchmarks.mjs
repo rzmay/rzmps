@@ -9,6 +9,9 @@ These measurements describe one machine and browser, rather ` +
     'resolution, and hardware all affect results. Simulation-only cases still ' +
     `run in a browser render loop; their particle renderer does no drawing.
 
+For live component counters, collection sessions, and builtin fluid metrics, see the
+[live profiling guide](profiling.md).
+
 ## ` +
     `Published Results
 

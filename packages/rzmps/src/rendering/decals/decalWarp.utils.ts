@@ -182,17 +182,27 @@ export const decalWarps = {
   /**
    * Fit the tangent footprint between two world-space points, centered halfway between them.
    * Preserve its crosswise width and do not shrink below its original length along the connection.
-   * Overlap extends the fitted length equally beyond both ends; the stretch cap can limit coverage.
+   * Stretch starts beyond stretchThreshold times the original footprint length. Overlap scales the
+   * extra length beyond that coverage, extending both ends equally; the stretch cap can limit coverage.
    * Point vectors are read at placement time, so callers can update them between collision events.
    * Base texture rotation is applied before this deformation, as with the other warp factories.
    * @param from Previous world-space contact point.
    * @param to Current world-space contact point.
    * @param maxStretch Maximum length multiplier; defaults to 4 and is clamped to at least 1.
-   * @param overlap Multiplier of the fitted length; 1 fits, 1.2 adds 20% overlap. Default/minimum 1.
+   * @param overlap Multiplier of required extra length; 1 fits, 1.2 adds 20% to that extension. Default/minimum 1.
+   * @param stretchThreshold Nonnegative cutoff in footprint widths; default 1. Zero disables the cutoff.
+   * Use 0.5 to start stretching beyond half a width. Negative/nonfinite values fall back to 1.
    */
-  FromPoints(from: THREE.Vector3, to: THREE.Vector3, maxStretch = 4, overlap = 1): DecalWarpSampler {
+  FromPoints(
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    maxStretch = 4,
+    overlap = 1,
+    stretchThreshold = 1,
+  ): DecalWarpSampler {
     const multiplier = Number.isFinite(overlap) ? Math.max(1, overlap) : 1;
     const limit = Number.isFinite(maxStretch) ? Math.max(1, maxStretch) : 4;
+    const coverage = Number.isFinite(stretchThreshold) && stretchThreshold >= 0 ? stretchThreshold : 1;
     return (particle, _ray, hit) => {
       const normal = decalHitNormal(hit);
       const frame = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
@@ -209,7 +219,9 @@ export const decalWarps = {
       const sx = projector?.size.x ?? 1, sy = projector?.size.y ?? 1;
       const c = Math.cos(projector?.rotation ?? 0), s = Math.sin(projector?.rotation ?? 0);
       const width = Math.abs(x * c + y * s) * sx + Math.abs(-x * s + y * c) * sy;
-      const stretch = Math.min(limit, Math.max(1, distance / width) * multiplier) - 1;
+      // Soft/clipped edges can use less than the full footprint as their visible coverage.
+      const extension = Math.max(0, distance / width - coverage);
+      const stretch = Math.min(limit, 1 + extension * multiplier) - 1;
       const center = from.clone().add(to).multiplyScalar(0.5)
         .sub(projector?.position ?? hit.point).applyQuaternion(frame);
       const result = {};

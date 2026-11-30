@@ -1,6 +1,5 @@
 /* eslint-env node */
 import assert from 'node:assert/strict';
-import * as THREE from 'three';
 import { Module, ParticleSystem, FLIPSimulation, GasSimulation, VolumeRenderer } from '../../build/index.mjs';
 
 const gas = new GasSimulation({ maxBrickCapacity: 128 });
@@ -31,9 +30,19 @@ flip.adaptiveTimestep = false;
 assert.equal(flip.getSimulationTimestep(request), Infinity);
 flip.adaptiveTimestep = true;
 flip.cfl = 0;
-assert.throws(() => flip.getSimulationTimestep(request), /CFL/);
-for (const options of [{ initialBrickCapacity: 0 }, { initialBrickCapacity: 32, maxBrickCapacity: 16 },
-  { maxBrickCapacity: Infinity }]) assert.throws(() => new GasSimulation(options), /capacities/);
+assert(flip.getSimulationTimestep(request) > 0);
+assert(flip.cfl > 0);
+for (const options of [
+  { initialBrickCapacity: 0 },
+  { initialBrickCapacity: 32, maxBrickCapacity: 16 },
+  { maxBrickCapacity: Infinity },
+]) {
+  const normalized = new GasSimulation(options);
+  assert(Number.isSafeInteger(normalized.initialBrickCapacity) && normalized.initialBrickCapacity > 0);
+  assert(Number.isSafeInteger(normalized.maxActiveBricks));
+  assert(normalized.initialBrickCapacity <= normalized.maxActiveBricks);
+  normalized.cleanup();
+}
 assert.equal(new GasSimulation({ maxBrickCapacity: 4 }).volumeGrid.capacity, 1);
 
 // A long browser frame must not multiply the fluid budget through the system's
@@ -41,8 +50,13 @@ assert.equal(new GasSimulation({ maxBrickCapacity: 4 }).volumeGrid.capacity, 1);
 const limiter = new Module(() => {});
 limiter.getSimulationTimestep = () => 1 / 120;
 limiter.getSimulationSubstepLimit = () => 4;
-const limited = new ParticleSystem({ emitters: [], renderers: [], modules: limiter,
-  substepDeltaTime: 1 / 240, maxCatchup: 10 });
+const limited = new ParticleSystem({
+  emitters: [],
+  renderers: [],
+  modules: limiter,
+  substepDeltaTime: 1 / 240,
+  maxCatchup: 10,
+});
 const executed = [];
 limited._advanceSimulationStep = () => executed.push(limited.deltaTime);
 limited.advanceFrames(1, 2);
@@ -54,7 +68,9 @@ const system = new ParticleSystem({ emitters: [], renderers: [] });
 let prepared = 0;
 let rendererPrepared = 0;
 let finishRendererPreparation;
-const rendererPreparation = new Promise(resolve => { finishRendererPreparation = resolve; });
+const rendererPreparation = new Promise(resolve => {
+  finishRendererPreparation = resolve;
+});
 const volume = new VolumeRenderer();
 volume.prepareResources = async owner => {
   assert.equal(owner, system);
@@ -62,14 +78,18 @@ volume.prepareResources = async owner => {
   await rendererPreparation;
 };
 system.addRenderer(volume);
-const module = new Module(() => { throw new Error('Preparation must not call modify'); });
+const module = new Module(() => {
+  throw new Error('Preparation must not call modify');
+});
 module.prepareResources = async owner => {
   assert.equal(owner, system);
   assert.equal(rendererPrepared, 1, 'renderer preparation starts alongside module preparation');
   prepared++;
   finishRendererPreparation();
 };
-module.prepare = () => { throw new Error('Preparation must not call per-step prepare'); };
+module.prepare = () => {
+  throw new Error('Preparation must not call per-step prepare');
+};
 system.modules = [module];
 const before = { time: system._elapsedTime, particles: system.liveParticleCount };
 await system.prepare({ isWebGPURenderer: true });

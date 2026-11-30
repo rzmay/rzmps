@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { StorageBufferAttribute } from 'three/webgpu';
 import { createWebGPURenderer } from '../../../src/rendering/createWebGPURenderer.js';
-import { uniform, Fn, storage, vec3, vec4 } from 'three/tsl';
-import { Module, GasModule, ParticleSystem, VolumeRenderer } from '@rzmps/rzmps';
+import { uniform, Fn, storage, vec3, vec4, float, floor, fract, mix,
+  mx_fractal_noise_float, instanceIndex } from 'three/tsl';
+import { Module, GasModule, ParticleSystem, VolumeRenderer, GPUNoiseCache,
+  generateGPUParticleNoise4D } from '@rzmps/rzmps';
 
 const gpu = new URLSearchParams(location.search).get('backend') === 'webgpu';
 const renderer = gpu ? await createWebGPURenderer({
@@ -65,7 +67,8 @@ window.renderVolume = async tags => {
 };
 window.volumeFixture = {
   red, blue, volume, system, renderer, scene, camera, THREE, GasModule, uniform,
-  gpu: { Fn, storage, vec3, vec4, StorageBufferAttribute },
+  gpu: { Fn, storage, vec3, vec4, StorageBufferAttribute, float, floor, fract, mix,
+    mx_fractal_noise_float, instanceIndex, GPUNoiseCache, generateGPUParticleNoise4D },
 };
 await window.renderVolume();
 window.ready = true;

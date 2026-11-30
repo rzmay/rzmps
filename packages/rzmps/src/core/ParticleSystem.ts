@@ -1,32 +1,45 @@
+import registerParticleSystemBenchmarks from './registerParticleSystemBenchmarks';
+import getGPUEmissionSupport from '../emission/getGPUEmissionSupport';
+import type {
+  ParticleSystemOptions,
+  SubSystemOptions,
+  ParticleListener,
+  ParticleSystemGPUEmissionSupportReport,
+} from './particleSystem.types';
+export type {
+  ParticleSystemOptions,
+  SubSystemGPUContext,
+  SubSystemGPUCondition,
+  SubSystemOptions,
+  ParticleListener,
+  ParticleSystemGPUEmissionSupportReport,
+} from './particleSystem.types';
 import { SpatialBackend } from '../enums/SpatialBackend';
-import { BenchmarkMetricType } from '../enums/BenchmarkMetricType';
 import { EventOrigin } from '../enums/EventOrigin';
-import { registerRendererBenchmarks } from '../rendering/benchmarkRenderer.utils';
 import Benchmarks from './Benchmarks';
 import GlobalSettings from './GlobalSettings';
 import * as THREE from 'three';
 import { If, uint } from 'three/tsl';
-import { WebGPURenderer, type Node } from 'three/webgpu';
+import { WebGPURenderer } from 'three/webgpu';
 import type { CollisionHit } from '../collision/collision.types';
 import EmissionRuntime from '../emission/EmissionRuntime';
 import EmissionSource, { type EmissionSourceData, type SubSystemSource } from '../emission/EmissionSource';
 import Emitter, { type EmissionContext } from '../emission/Emitter';
-import type { GPUEmissionSupportReport } from '../emission/gpu/GPUEmissionRunBufferState';
 import overrideEmitterOptions from '../emission/overrideEmitterOptions';
 import { EndBehavior } from '../enums/EndBehavior';
 import { MaxCulling } from '../enums/MaxCulling';
 import { SourceLossBehavior } from '../enums/SourceLossBehavior';
 import { SimulationSpace } from '../enums/SimulationSpace';
-import EventReceiver, { type EventScope, type SimulationEvent } from '../events/EventReceiver';
+import EventReceiver, { type SimulationEvent } from '../events/EventReceiver';
 import EventRuntime from '../events/EventRuntime';
-import { cpuEventHandler, eventNames, type EventSubscriptions } from '../events/events.utils';
+import { cpuEventHandler, eventNames } from '../events/events.utils';
 import { emptyGPUEvents, SharedGPUEventBatch, type GPUEventBatch } from '../events/gpu/SharedGPUEventBatch';
 import { GPUEventBufferState, GPU_EVENT_FLOAT_SLOT_COUNT } from '../events/gpu/EventBuffer';
 import { isWebGPURenderer } from '../utils/gpu/isWebGPURenderer';
 import type { PackedFloatStorage } from '../utils/gpu/storage.utils';
 import Collision, { type CollisionListener } from '../modules/Collision';
 import { MaterialCopyRegistry } from '../rendering/compositing/MaterialCopyRegistry';
-import LiveCubemap, { PARTICLE_RENDERER_OBJECT_KEY, type LiveCubemapOptions } from '../rendering/renderers/LiveCubemap';
+import LiveCubemap, { PARTICLE_RENDERER_OBJECT_KEY } from '../rendering/renderers/LiveCubemap';
 import SpriteRenderer from '../rendering/renderers/SpriteRenderer';
 import { type GPUAllocationDiagnostics } from '../simulation/gpu/AllocationBuffer';
 import {
@@ -34,8 +47,10 @@ import {
   type GPUParticleBufferState,
   type GPUParticleLike,
 } from '../simulation/gpu/Particle';
-import { type GPUParticleReadbackField, type GPUSelectiveReadbackResult }
-  from '../simulation/gpu/GPUSelectiveReadbackState';
+import {
+  type GPUParticleReadbackField,
+  type GPUSelectiveReadbackResult,
+} from '../simulation/gpu/GPUSelectiveReadbackState';
 import { buildGPUSystemSchedule, type GPUSystemSchedule } from '../simulation/gpu/buildGPUSystemSchedule';
 import GPUSimulation from '../simulation/GPUSimulation';
 import SimulationFrames from '../simulation/SimulationFrames';
@@ -43,7 +58,6 @@ import ParticleOctree from '../spatial/structures/ParticleOctree';
 import ParticleSpatialGrid, { type ParticleSpatialGridOptions } from '../spatial/structures/ParticleSpatialGrid';
 import SpatialEffect from '../spatial/effects/SpatialEffect';
 import SpatialRuntime from '../spatial/structures/SpatialRuntime';
-import type { Multiple } from '../types/multiple.types';
 import type { Tag } from '../types/tag.types';
 import acceptMultiple from '../utils/acceptMultiple';
 import type { DynamicValue } from '../values/dynamicValue.types';
@@ -59,206 +73,106 @@ import Particle, {
 import Renderer from './Renderer';
 import tagsIntersect from './tags/tagsIntersect';
 
-/** Construction options; fields can be omitted to use the documented defaults. */
-export interface ParticleSystemOptions {
-  /** Sources that create particles. Omission creates one default emitter; pass [] for manual particles. */
-  emitters: Multiple<Emitter>;
-  /** Views of the simulated population. Omission creates a sprite renderer; pass [] for simulation only. */
-  renderers: Multiple<Renderer>;
-  /** Ordered composition of particle modifiers; numeric priority determines the execution phase. */
-  modules: Multiple<Module>;
-  /** Explicit generic spatial effects, combined with matching scene effects. */
-  spatialEffects: Multiple<SpatialEffect>;
-  /** Selects which discovered or explicit spatial effects may affect this system. */
-  spatialEffectFilter: (spatialEffect: SpatialEffect) => boolean;
-  /** Enables generic spatial-effect processing.
-   * @defaultValue true */
-  useSpatialEffects: boolean;
-  /** Filters built-in bounded effects against conservative system travel bounds. */
-  spatialEffectBoundsFiltering: boolean;
-  /** Nonnegative multiplier applied to simulation delta seconds.
-   * @defaultValue 1 */
-  simulationSpeed: number;
-  /** Emission cycle length in seconds, independent of particle lifetime.
-   * @defaultValue 10 */
-  duration: number;
-  /** Simulates a cycle before normal playback begins.
-   * @defaultValue false */
-  prewarm: boolean;
-  /** Fixed prewarm steps per second; invalid values fall back to 24.
-   * @defaultValue 24 */
-  prewarmFPS: number;
-  /**
-   * Whether to divide large simulation intervals into smaller steps.
-   *
-   * When enabled (default), elapsed time is simulated in increments of at most
-   * substepDeltaTime. Each increment performs normal emission, particle updates,
-   * and spatial interactions, improving collisions, forces, emission timing, and
-   * other time-dependent behavior after irregular or delayed frames.
-   *
-   * Substepping is more computationally expensive because multiple simulation
-   * updates may occur during one rendered frame. Only the most recent maxCatchup
-   * seconds are simulated; null estimates this limit from emitter lifetimes and
-   * system duration. An internal step-count safeguard also bounds work.
-   *
-   * When disabled, the entire elapsed interval is processed in one simulation
-   * step. Continuous births still receive distributed spawn times and per-particle
-   * deltas, but spatial interactions, collisions, and nonlinear motion may be
-   * inaccurate over large intervals. This is faster and may suit simple effects
-   * or performance-sensitive applications.
-   *
-   * Neither mode guarantees exact reconstruction of missed frames.
-   * @default true
-   */
-  substep: boolean;
-  /** Maximum simulation step in seconds. Defaults to 1 / prewarmFPS. */
-  substepDeltaTime: number;
-  /** Maximum simulation seconds recovered per interval; null uses duration and finite emitter lifetimes.
-   * @default null */
-  maxCatchup: number | null;
-  /** Restarts the emission cycle after duration.
-   * @defaultValue true */
-  looping: boolean;
-  /** Controls cleanup after a nonlooping system ends; existing particles may remain.
-   * @defaultValue EndBehavior.None */
-  endBehavior: EndBehavior;
-  /** Maximum retained particles; excess particles are culled during simulation. */
-  maxParticles: number;
-  /** Begin preparing GPU particle storage when estimated population exceeds this fraction of capacity.
-   * Uses the built-in population estimator; 1 means 100%, and lower values prepare earlier.
-   * Must be greater than zero and at most one. @default 1 */
-  capacityGrowthThreshold: number;
-  /** Initial GPU particle-slot reserve, rounded to a capacity tier and capped by maxParticles.
-   * Defaults to ParticleSystem.Settings.GPU_INITIAL_BUFFER_SIZE. Does not create particles. */
-  initialCapacity: number;
-  /** Chooses whether old or newly spawned particles are culled at capacity.
-   * @defaultValue MaxCulling.New */
-  maxCullingMode: MaxCulling;
-  /** Camera-distance limit for normal updates; zero disables distance culling.
-   * @defaultValue 0 */
-  simulationDistance: number;
-  /** Distance-based simulated population quality; omission disables LOD. */
-  lod: Partial<LODSettings>;
-  /** Gravity acceleration vector; supplying it enables gravity unless gravityModifier overrides that choice. */
-  gravity: THREE.Vector3;
-  /** Particle-age-dependent gravity multiplier; defaults to 1 with explicit gravity, otherwise 0. */
-  gravityModifier: DynamicValue<number>;
-  /** Multiplier for velocity inherited from movement of the emitter context. */
-  inheritVelocity: number;
-  /** World, Local, Transform or per-particle Source coordinates; changing modes preserves existing world poses. */
-  simulationSpace: SimulationSpace;
-  /** Live world-space frame for Transform mode; a Matrix4 is caller-managed. Omission uses identity. */
-  simulationSpaceTransform: THREE.Object3D | THREE.Matrix4 | null;
-  /** Source mode behavior when an emitting source disappears. Defaults to detach at its last valid frame. */
-  sourceLossBehavior: SourceLossBehavior;
-  /** Requests GPU simulation when a WebGPURenderer and compatible components are available. */
-  gpuProcessing: boolean;
-  /** Enables periodic GPU allocation and dispatch diagnostics. */
-  gpuDebug: boolean;
-  /** Frames between GPU diagnostic snapshots. */
-  gpuDebugInterval: number;
-
-  /** Enables dynamic environment captures; requires renderer/camera context from rendering. */
-
-  useLiveCubemap: boolean;
-  /** Dynamic reflection capture options; capture work is separate from simulation. */
-  cubemapSettings: Partial<LiveCubemapOptions>;
-  /** Legacy shorthand for cubemapSettings.fps. */
-  liveCubemapFPS: number;
-  /** Legacy shorthand for cubemapSettings.resolutionScale. */
-  liveCubemapResolutionScale: number;
-  /** Legacy shorthand for cubemapSettings.intensity. */
-  liveCubemapIntensity: number;
-}
-
-/** Source-system context for a subsystem's GPU eligibility predicate. */
-export interface SubSystemGPUContext {
-  /** The parent system whose live particle or captured event is being tested. */
-  system: ParticleSystem;
-  childSystem: ParticleSystem;
-  /** Current parent-particle neighborhood, when requested by the predicate. */
-  spatialGrid?: ParticleSpatialGrid;
-  /** Undefined for continuous emission; captured GPUEventType for event emission. */
-  eventType?: Node<'uint'>;
-}
-
-/** TSL predicate; optional grid options request a fresh, system-managed parent query grid. */
-export type SubSystemGPUCondition = ((
-  particle: GPUParticleLike,
-  deltaTime: Node<'float'>,
-  context: SubSystemGPUContext,
-) => Node<'bool'>) & { spatialGridOptions?: Partial<ParticleSpatialGridOptions> };
-
-/** Parent-event emission and inheritance; child systems share their parent simulation clock. */
-export interface SubSystemOptions {
-  /** Predicate or switch selecting whether a parent particle may trigger child emission. */
-  shouldEmit: boolean | ((source: SubSystemSource) => boolean);
-  /** GPU counterpart of shouldEmit; false still disables emission on both backends. */
-  shouldEmitGPU: SubSystemGPUCondition | null;
-  /** Select parent source tags, using the same intersection rule as modules/renderers. */
-  tags?: Tag[];
-  /** Named events, optionally with CPU and TSL context handlers. */
-  onEvent?: EventSubscriptions;
-  events?: readonly string[];
-  /** Exclusive event origins; an explicit attachment value overrides the emitter scope. */
-  eventScope?: EventScope;
-  /** Fraction of eligible parent particles selected for subsystem emission. */
-  ratio: number;
-  /** Emits while a parent particle remains alive, using an independent emission context. */
-  emitContinuous: boolean;
-  /** Starts child emission from collision events reported by a Collision module. */
-  emitOnCollision: boolean;
-  /** Starts child emission when a parent particle is born. */
-  emitOnSpawn: boolean;
-  /** Starts child emission when a parent particle expires. */
-  emitOnDeath: boolean;
-  /** Blends child scale with the triggering particle scale; zero retains child configuration. */
-  inheritScale: number;
-  /** Blends child lifetime with the parent lifetime; zero retains independent child timing. */
-  inheritLifetime: number;
-  /** Blends child color with the triggering particle color. */
-  inheritColor: number;
-  /** Blends child alpha with the triggering particle alpha. */
-  inheritAlpha: number;
-  /** Blends child mass with the triggering particle mass. */
-  inheritMass: number;
-  inheritVelocity: number;
-
-  /** Exponent scaling burst counts and emission rates by contact impulse; zero disables scaling. */
-  impulseAffectsCount?: number;
-  /** Exponent controlling contact-impulse scaling of child size. */
-
-  impulseAffectsScale: number;
-  /** Exponent controlling contact-impulse scaling of child velocity. */
-  impulseAffectsSpeed: number;
-  /** Exponent controlling contact-impulse scaling of child lifetime. */
-  impulseAffectsLifetime: number;
-  /** Exponent controlling contact-impulse scaling of child mass. */
-  impulseAffectsMass: number;
-  /** Aligns child emission with collision impulse direction. */
-  impulseAffectsAlignment: boolean;
-  /** Minimum contact impulse needed to trigger collision emission. */
-  impulseThreshold: number;
-}
-
-export type ParticleListener = (particle: Particle) => void;
-
-/** Describes whether every emitter and subsystem can use GPU-native emission. */
-export interface ParticleSystemGPUEmissionSupportReport {
-  supported: boolean;
-  reasons: string[];
-  emitters: GPUEmissionSupportReport[];
-  subsystems: Array<{
-    system: ParticleSystem;
-    supported: boolean;
-    reasons: string[];
-  }>;
-}
-
 /** Owns particle simulation and renderer objects; attach to a Three.js scene and update once per frame. */
 class ParticleSystem extends THREE.Object3D {
   static readonly Settings = GlobalSettings;
 
+  // Construction and default configuration
+
+  /** Creates a playing, looping system; omitted emitters and renderers receive sprite defaults. */
+  constructor(options: Partial<ParticleSystemOptions> = {}) {
+    super();
+
+    this.emitters = acceptMultiple(options.emitters ?? new Emitter()) ?? [];
+    this.renderers = acceptMultiple(options.renderers ?? new SpriteRenderer()) ?? [];
+    this.modules = acceptMultiple(options.modules) ?? [];
+    this.spatialEffects = acceptMultiple(options.spatialEffects) ?? [];
+    this.spatialEffectFilter = options.spatialEffectFilter;
+    this.useSpatialEffects = options.useSpatialEffects ?? true;
+    this.spatialEffectBoundsFiltering = options.spatialEffectBoundsFiltering ?? false;
+    this.simulationSpeed = options.simulationSpeed ?? 1;
+    this._gpuProcessing = options.gpuProcessing ?? true;
+    this.gpuDebug = options.gpuDebug ?? false;
+    this.gpuDebugInterval = Math.max(1, options.gpuDebugInterval ?? GlobalSettings.GPU_DEBUG_INTERVAL);
+    this.duration = options.duration ?? 10;
+    this.prewarm = options.prewarm ?? false;
+    this.prewarmFPS = options.prewarmFPS ?? 24;
+    this.substep = options.substep ?? true;
+    this.maxCatchup = options.maxCatchup ?? null;
+    this.substepDeltaTime =
+      options.substepDeltaTime ?? 1 / (Number.isFinite(this.prewarmFPS) && this.prewarmFPS > 0 ? this.prewarmFPS : 24);
+    this.looping = options.looping ?? true;
+    this.endBehavior = (options.endBehavior as EndBehavior) ?? EndBehavior.None;
+
+    this.maxParticles = Math.max(options.maxParticles ?? this.maxParticles, 0);
+    this.capacityGrowthThreshold = options.capacityGrowthThreshold ?? 1;
+    const initialCapacity = options.initialCapacity ?? GlobalSettings.GPU_INITIAL_BUFFER_SIZE;
+    if (!Number.isFinite(initialCapacity) || initialCapacity < 0)
+      throw new RangeError('initialCapacity must be finite and nonnegative.');
+    this.initialCapacity = Math.floor(initialCapacity);
+    this.maxCullingMode = (options.maxCullingMode as MaxCulling) ?? MaxCulling.New;
+    this.simulationDistance = Math.max(options.simulationDistance ?? 0, 0);
+    this.lod = options.lod;
+    this._lodHelper = new LODHelper(this.lod);
+
+    // Init live cubemap, even if unused
+    this.useLiveCubemap =
+      options.useLiveCubemap ??
+      Boolean(options.cubemapSettings || options.liveCubemapFPS || options.liveCubemapResolutionScale);
+    this.liveCubemap = new LiveCubemap({
+      ...(options.cubemapSettings ?? {}),
+      fps: options.cubemapSettings?.fps ?? options.liveCubemapFPS,
+      resolutionScale: options.cubemapSettings?.resolutionScale ?? options.liveCubemapResolutionScale,
+      intensity: options.cubemapSettings?.intensity ?? options.liveCubemapIntensity,
+    });
+    this.liveCubemap.setup(this);
+
+    // If gravity is passed in, gravityModifier will be set to 1.
+    // In effect, this means gravity will be turned off by default,
+    // but if either gravity or gravityModifier are specified, they will be used.
+    this.gravity = options.gravity ?? new THREE.Vector3(0, -9.81, 0);
+    this.gravityModifier = options.gravityModifier ?? (options.gravity ? 1 : 0);
+    this.inheritVelocity = Math.max(0, options.inheritVelocity ?? 0);
+    this.frameRuntime._simulationSpace =
+      (options.simulationSpace as SimulationSpace) ?? this.frameRuntime._simulationSpace;
+    this.frameRuntime._simulationSpaceExplicit = options.simulationSpace !== undefined;
+    this.frameRuntime._simulationSpaceTransform = options.simulationSpaceTransform ?? null;
+    this.sourceLossBehavior = options.sourceLossBehavior ?? SourceLossBehavior.Detach;
+    this._worldRendererRoot.name = 'ParticleSystem World Renderers';
+
+    this.lastFrame = Date.now();
+
+    registerParticleSystemBenchmarks(this);
+
+    this.emitters.forEach(e => e.setup(this));
+    this.renderers.forEach(r => r.setup(this));
+
+    // Store these here so that other renderers/modules can access easily.
+    // The dummy renders no color, but avoids frustum culling so offscreen roots
+    // can still capture the active renderer, scene, and camera.
+    this._contextCaptureDummy = new THREE.Mesh();
+    this._contextCaptureDummy.frustumCulled = false;
+    this.add(this._contextCaptureDummy);
+
+    this._contextCaptureDummy.onBeforeRender = (renderer, scene, camera) => {
+      if (LiveCubemap.isLiveCubemapCamera(camera)) return;
+
+      this._renderer = renderer;
+      this._scene = scene;
+      this._camera = camera;
+      camera.getWorldQuaternion(this._sceneCameraQuaternion);
+    };
+
+    // Cleanup on remove from scene. Anything done here should not be permanent.
+    // If the system is removed from one scene and added to another, it should
+    // still function.
+    this.addEventListener('removed', () => this.cleanup());
+    this._gpuProcessingInitialized = true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Owned runtimes and component state
+  // ---------------------------------------------------------------------------
   /** @internal Feature owner; public accessors below preserve the system API. */
   readonly spatialRuntime = new SpatialRuntime();
   /** @internal Event transport owner. */
@@ -383,7 +297,9 @@ class ParticleSystem extends THREE.Object3D {
   initialCapacity = GlobalSettings.GPU_INITIAL_BUFFER_SIZE;
   private _capacityGrowthThreshold = 1;
   /** Estimated GPU population fraction that starts background capacity preparation; defaults to 1. */
-  get capacityGrowthThreshold(): number { return this._capacityGrowthThreshold; }
+  get capacityGrowthThreshold(): number {
+    return this._capacityGrowthThreshold;
+  }
   set capacityGrowthThreshold(value: number) {
     if (!Number.isFinite(value) || value <= 0 || value > 1)
       throw new RangeError('capacityGrowthThreshold must be greater than zero and at most one.');
@@ -542,20 +458,24 @@ class ParticleSystem extends THREE.Object3D {
     };
   }
 
-
-
+  // ---------------------------------------------------------------------------
+  // GPU preparation and execution capabilities
+  // ---------------------------------------------------------------------------
   /** Allocate/compile component resources without emitting, advancing time, or dispatching simulation work.
    * The renderer must already be initialized. Ordinary update remains valid without this optional call. */
   public async prepare(renderer: WebGPURenderer = this.sceneRenderer as WebGPURenderer): Promise<void> {
     if (!ParticleSystem.isWebGPURenderer(renderer)) throw new Error('GPU preparation requires a WebGPU renderer.');
     const visited = new Set<ParticleSystem>();
     const visit = async (
-      system: ParticleSystem, parent?: ParticleSystem, options?: SubSystemOptions,
+      system: ParticleSystem,
+      parent?: ParticleSystem,
+      options?: SubSystemOptions,
     ): Promise<void> => {
       if (visited.has(system)) return;
       visited.add(system);
       system._renderer = renderer;
-      const modules = system.getModules(Module), effects = system._getSpatialEffects();
+      const modules = system.getModules(Module),
+        effects = system._getSpatialEffects();
       system.emitters.forEach(emitter => emitter.syncGPUConfiguration());
       modules.forEach(module => module.syncGPUConfiguration());
       system.renderers.forEach(component => component.syncGPUConfiguration());
@@ -564,9 +484,11 @@ class ParticleSystem extends THREE.Object3D {
       system.gpuSimulation._prepareGPUTagRegistry(modules, effects);
       // Rendering can compile against persistent provider fields while simulation pipelines prepare.
       // Providers without a field yet retain their normal first-use rendering path.
-      const readbackRenderers = system.renderers.filter(component =>
-        component.supportsGPUInput && !component.supportsGPUEventInput);
-      const renderPreparation = system.renderers.filter(component => !readbackRenderers.includes(component))
+      const readbackRenderers = system.renderers.filter(
+        component => component.supportsGPUInput && !component.supportsGPUEventInput,
+      );
+      const renderPreparation = system.renderers
+        .filter(component => !readbackRenderers.includes(component))
         .map(rendererComponent => rendererComponent.prepareResources(system, renderer));
       const modulePreparation = async () => {
         for (const module of system.getModules(Module)) {
@@ -578,8 +500,12 @@ class ParticleSystem extends THREE.Object3D {
       // before generic collision/modifier cache keys are captured for the first ordinary update.
       modules.forEach(module => module.syncGPUConfiguration());
       if (system._canProcessParticlesOnGPU(modules, effects)) {
-        await system.gpuSimulation.preparePrograms(renderer, modules, effects,
-          parent && options ? { parent, options } : undefined);
+        await system.gpuSimulation.preparePrograms(
+          renderer,
+          modules,
+          effects,
+          parent && options ? { parent, options } : undefined,
+        );
       }
       // Grouped readback graphs capture both render-input and simulation-buffer identities/versions.
       // Finalize the generic particle bindings before warming their spatial snapshots.
@@ -591,13 +517,18 @@ class ParticleSystem extends THREE.Object3D {
 
   /** Persistent input selected by the ordinary GPU renderer handoff. @internal */
   prepareGPURenderInput(renderer: WebGPURenderer) {
-    const modifiers = [...this.getModules(Module).filter(module => module.modifiesParticles),
-      ...this._getSpatialEffects().filter(effect => effect.supportsGPU)];
+    const modifiers = [
+      ...this.getModules(Module).filter(module => module.modifiesParticles),
+      ...this._getSpatialEffects().filter(effect => effect.supportsGPU),
+    ];
     return modifiers.some(modifier => modifier.priority >= 0)
       ? this.gpuSimulation.prepareRenderBuffers(renderer)
       : this.gpuSimulation.prepareContext(renderer).buffers;
   }
 
+  // ---------------------------------------------------------------------------
+  // Component lookup and shared spatial queries
+  // ---------------------------------------------------------------------------
   /** Finds modules by constructor (including subclasses) or the presence of all requested members.
    * Includes dependents before their owners, preserves attachment order, and returns each instance once.
    * Optional tags select overlapping modules; null/undefined tags on either side match all.
@@ -613,8 +544,11 @@ class ParticleSystem extends THREE.Object3D {
     tags?: Tag[] | null,
   ): Module[] {
     const modules = new Set(this.modules.flatMap(module => module.withDependents()));
-    return Array.from(modules).filter(module => (!tags || !module.tags || tagsIntersect(tags, module.tags))
-      && (typeof type === 'function' ? module instanceof type : type.every(member => member in module)));
+    return Array.from(modules).filter(
+      module =>
+        (!tags || !module.tags || tagsIntersect(tags, module.tags)) &&
+        (typeof type === 'function' ? module instanceof type : type.every(member => member in module)),
+    );
   }
 
   getGPUFilterTagMask(tags: Tag[] | undefined): number | undefined {
@@ -648,42 +582,7 @@ class ParticleSystem extends THREE.Object3D {
 
   /** Audits built-in/custom emitter and subsystem eligibility for GPU-native emission. */
   getGPUEmissionSupport(): ParticleSystemGPUEmissionSupportReport {
-    const emitters = this.emitters.map(emitter => emitter.getGPUEmissionSupport());
-    const reasons = emitters.flatMap((report, index) =>
-      report.supported ? [] : report.reasons.map(reason => `Emitter ${index}: ${reason}`),
-    );
-    const subsystems: ParticleSystemGPUEmissionSupportReport['subsystems'] = [];
-
-    this.subSystems.forEach((options, subSystem) => {
-      const subReasons: string[] = [];
-      if (typeof options.shouldEmit === 'function' && !options.shouldEmitGPU) {
-        subReasons.push('Subsystem shouldEmit function requires an explicit GPU predicate.');
-      }
-      if (options.emitOnCollision && !this.modules.some(module => module instanceof Collision && module.supportsGPU)) {
-        subReasons.push('Collision-triggered GPU emission requires a GPU collision event producer.');
-      }
-      const childReport = subSystem.getGPUEmissionSupport();
-      subReasons.push(...childReport.reasons.map(reason => `Child: ${reason}`));
-
-      subsystems.push({
-        system: subSystem,
-        supported: subReasons.length === 0,
-        reasons: subReasons,
-      });
-    });
-
-    reasons.push(
-      ...subsystems.flatMap((report, index) =>
-        report.supported ? [] : report.reasons.map(reason => `Subsystem ${index}: ${reason}`),
-      ),
-    );
-
-    return {
-      supported: reasons.length === 0,
-      reasons,
-      emitters,
-      subsystems,
-    };
+    return getGPUEmissionSupport(this);
   }
 
   /** Returns the stable parent-before-child GPU subsystem schedule. */
@@ -693,6 +592,9 @@ class ParticleSystem extends THREE.Object3D {
   /** Behavior when an attached source dies or its slot is reused. Defaults to detach. */
   sourceLossBehavior: SourceLossBehavior = SourceLossBehavior.Detach;
 
+  // ---------------------------------------------------------------------------
+  // Simulation frames and source bindings
+  // ---------------------------------------------------------------------------
   get simulationSpace(): SimulationSpace {
     return this.frameRuntime.simulationSpace;
   }
@@ -855,6 +757,9 @@ class ParticleSystem extends THREE.Object3D {
     route(root);
   }
 
+  // ---------------------------------------------------------------------------
+  // Event discovery and routing
+  // ---------------------------------------------------------------------------
   private _reconcileEventReceivers(): void {
     const root = this._eventRoot();
     const reconcile = (system: ParticleSystem) => {
@@ -907,8 +812,13 @@ class ParticleSystem extends THREE.Object3D {
         if (emitter.events.length > 0) return true;
         const options = system.getEmitterOptions(emitter);
         // CPU source callbacks stage births directly; only native GPU subscribers need a shared journal.
-        return emitter.visibleSystems(system).some(producer => system._emitterEventNames(emitter)
-          .some(name => system.gpuSimulation._canHandleNativeGPUEvent(producer, options, name)));
+        return emitter
+          .visibleSystems(system)
+          .some(producer =>
+            system
+              ._emitterEventNames(emitter)
+              .some(name => system.gpuSimulation._canHandleNativeGPUEvent(producer, options, name)),
+          );
       }) ||
       [...system._subSystemOverrides.values()].some(options => options.eventScope !== undefined) ||
       [...system.subSystems.keys()].some(uses);
@@ -950,18 +860,25 @@ class ParticleSystem extends THREE.Object3D {
     };
     if (!root.eventRuntime._sharedGPUEvents) count(root);
     // A journal stores live and snapshot rows in one binding; its rounded capacity must fit the device.
-    const limits = (renderer.backend as unknown as {
-      device?: { limits: { maxStorageBufferBindingSize: number; maxBufferSize: number } };
-    }).device?.limits;
+    const limits = (
+      renderer.backend as unknown as {
+        device?: { limits: { maxStorageBufferBindingSize: number; maxBufferSize: number } };
+      }
+    ).device?.limits;
     const bytesPerEvent = GPU_EVENT_FLOAT_SLOT_COUNT * 16 * 2;
-    const maximumBytes = Math.min(limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024,
-      limits?.maxBufferSize ?? 256 * 1024 * 1024);
+    const maximumBytes = Math.min(
+      limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024,
+      limits?.maxBufferSize ?? 256 * 1024 * 1024,
+    );
     const maximumEvents = 2 ** Math.floor(Math.log2(maximumBytes / bytesPerEvent));
-    return root.eventRuntime.acquireJournal(renderer,
-      Math.min(262144, maximumEvents, Math.max(4096, capacity)), journal => {
+    return root.eventRuntime.acquireJournal(
+      renderer,
+      Math.min(262144, maximumEvents, Math.max(4096, capacity)),
+      journal => {
         root._reconcileEventReceivers();
         root._registerGPUEventReceivers(journal, renderer);
-      });
+      },
+    );
   }
 
   private _playing = true;
@@ -1011,125 +928,23 @@ class ParticleSystem extends THREE.Object3D {
   private readonly _inverseWorldMatrix = new THREE.Matrix4();
   private _cpuSubSystemFrameActive = false;
 
-  /** Creates a playing, looping system; omitted emitters and renderers receive sprite defaults. */
-  constructor(options: Partial<ParticleSystemOptions> = {}) {
-    super();
-
-    this.emitters = acceptMultiple(options.emitters ?? new Emitter()) ?? [];
-    this.renderers = acceptMultiple(options.renderers ?? new SpriteRenderer()) ?? [];
-    this.modules = acceptMultiple(options.modules) ?? [];
-    this.spatialEffects = acceptMultiple(options.spatialEffects) ?? [];
-    this.spatialEffectFilter = options.spatialEffectFilter;
-    this.useSpatialEffects = options.useSpatialEffects ?? true;
-    this.spatialEffectBoundsFiltering = options.spatialEffectBoundsFiltering ?? false;
-    this.simulationSpeed = options.simulationSpeed ?? 1;
-    this._gpuProcessing = options.gpuProcessing ?? true;
-    this.gpuDebug = options.gpuDebug ?? false;
-    this.gpuDebugInterval = Math.max(1, options.gpuDebugInterval ?? GlobalSettings.GPU_DEBUG_INTERVAL);
-    this.duration = options.duration ?? 10;
-    this.prewarm = options.prewarm ?? false;
-    this.prewarmFPS = options.prewarmFPS ?? 24;
-    this.substep = options.substep ?? true;
-    this.maxCatchup = options.maxCatchup ?? null;
-    this.substepDeltaTime =
-      options.substepDeltaTime ?? 1 / (Number.isFinite(this.prewarmFPS) && this.prewarmFPS > 0 ? this.prewarmFPS : 24);
-    this.looping = options.looping ?? true;
-    this.endBehavior = (options.endBehavior as EndBehavior) ?? EndBehavior.None;
-
-    this.maxParticles = Math.max(options.maxParticles ?? this.maxParticles, 0);
-    this.capacityGrowthThreshold = options.capacityGrowthThreshold ?? 1;
-    const initialCapacity = options.initialCapacity ?? GlobalSettings.GPU_INITIAL_BUFFER_SIZE;
-    if (!Number.isFinite(initialCapacity) || initialCapacity < 0)
-      throw new RangeError('initialCapacity must be finite and nonnegative.');
-    this.initialCapacity = Math.floor(initialCapacity);
-    this.maxCullingMode = (options.maxCullingMode as MaxCulling) ?? MaxCulling.New;
-    this.simulationDistance = Math.max(options.simulationDistance ?? 0, 0);
-    this.lod = options.lod;
-    this._lodHelper = new LODHelper(this.lod);
-
-    // Init live cubemap, even if unused
-    this.useLiveCubemap =
-      options.useLiveCubemap ??
-      Boolean(options.cubemapSettings || options.liveCubemapFPS || options.liveCubemapResolutionScale);
-    this.liveCubemap = new LiveCubemap({
-      ...(options.cubemapSettings ?? {}),
-      fps: options.cubemapSettings?.fps ?? options.liveCubemapFPS,
-      resolutionScale: options.cubemapSettings?.resolutionScale ?? options.liveCubemapResolutionScale,
-      intensity: options.cubemapSettings?.intensity ?? options.liveCubemapIntensity,
-    });
-    this.liveCubemap.setup(this);
-
-    // If gravity is passed in, gravityModifier will be set to 1.
-    // In effect, this means gravity will be turned off by default,
-    // but if either gravity or gravityModifier are specified, they will be used.
-    this.gravity = options.gravity ?? new THREE.Vector3(0, -9.81, 0);
-    this.gravityModifier = options.gravityModifier ?? (options.gravity ? 1 : 0);
-    this.inheritVelocity = Math.max(0, options.inheritVelocity ?? 0);
-    this.frameRuntime._simulationSpace =
-      (options.simulationSpace as SimulationSpace) ?? this.frameRuntime._simulationSpace;
-    this.frameRuntime._simulationSpaceExplicit = options.simulationSpace !== undefined;
-    this.frameRuntime._simulationSpaceTransform = options.simulationSpaceTransform ?? null;
-    this.sourceLossBehavior = options.sourceLossBehavior ?? SourceLossBehavior.Detach;
-    this._worldRendererRoot.name = 'ParticleSystem World Renderers';
-
-    this.lastFrame = Date.now();
-
-    const gauge = (name: string, get: () => number | null, unit = 'count') =>
-      this.benchmarks.register(name, { type: BenchmarkMetricType.Gauge, unit, get });
-    gauge('system/particleCount', () => this.liveParticleCount);
-    gauge('system/capacity', () => this.isGPUProcessingActive ? this.gpuBufferStats.allocated : this.maxParticles);
-    gauge('system/childrenCount', () =>
-      this.renderers.reduce((count, renderer) => count + renderer.renderedChildCount, 0));
-    gauge('system/emitterCount', () => this.emitters.length);
-    gauge('system/moduleCount', () => this.modules.flatMap(module => module.withDependents()).length);
-    gauge('system/rendererCount', () => this.renderers.length);
-    gauge('system/gpuActive', () => this.isGPUProcessingActive ? 1 : 0);
-    gauge('system/allocatedSlots', () => this.isGPUProcessingActive ? this.gpuBufferStats.allocated : 0);
-    gauge('system/usedSlots', () => this.isGPUProcessingActive ? this.gpuBufferStats.activeSlots : 0);
-    this.benchmarks.derive('system/slotUtilization', ['system/usedSlots', 'system/allocatedSlots'],
-      values => values['system/allocatedSlots'] > 0 ? values['system/usedSlots'] / values['system/allocatedSlots'] : 0);
-    this.benchmarks.register('system/spawnCount', { type: BenchmarkMetricType.Counter, unit: 'count', perFrame: true });
-    this.benchmarks.register('system/deathCount', { type: BenchmarkMetricType.Counter, unit: 'count', perFrame: true });
-    // The shared renderer describes the whole scene. Never attribute its totals to individual subsystems.
-    registerRendererBenchmarks(this.benchmarks, () => this.isSubSystem ? undefined : this.sceneRenderer);
-    this.benchmarks.attach('gpu', this.gpuSimulation.benchmarks);
-
-    this.emitters.forEach(e => e.setup(this));
-    this.renderers.forEach(r => r.setup(this));
-
-    // Store these here so that other renderers/modules can access easily.
-    // The dummy renders no color, but avoids frustum culling so offscreen roots
-    // can still capture the active renderer, scene, and camera.
-    this._contextCaptureDummy = new THREE.Mesh();
-    this._contextCaptureDummy.frustumCulled = false;
-    this.add(this._contextCaptureDummy);
-
-    this._contextCaptureDummy.onBeforeRender = (renderer, scene, camera) => {
-      if (LiveCubemap.isLiveCubemapCamera(camera)) return;
-
-      this._renderer = renderer;
-      this._scene = scene;
-      this._camera = camera;
-      camera.getWorldQuaternion(this._sceneCameraQuaternion);
-    };
-
-    // Cleanup on remove from scene. Anything done here should not be permanent.
-    // If the system is removed from one scene and added to another, it should
-    // still function.
-    this.addEventListener('removed', () => this.cleanup());
-    this._gpuProcessingInitialized = true;
-  }
-
-  /*
-   * PROCESSING
-   */
-
+  // ---------------------------------------------------------------------------
+  // Frame lifecycle and simulation
+  // ---------------------------------------------------------------------------
   /** Advances from wall-clock time, respecting pause, simulation distance, and population LOD. */
   update(): void {
-    if (!this.benchmarks.enabled) { this.updateInterval(); return; }
+    if (!this.benchmarks.enabled) {
+      this.updateInterval();
+      return;
+    }
     this.syncBenchmarks();
     const end = this.benchmarks.begin('system/update');
-    try { this.updateInterval(); } finally { end?.(); this.benchmarks.frame(); }
+    try {
+      this.updateInterval();
+    } finally {
+      end?.();
+      this.benchmarks.frame();
+    }
   }
 
   private updateInterval(): void {
@@ -1210,10 +1025,18 @@ class ParticleSystem extends THREE.Object3D {
    * Finite systems can naturally end, including their configured end behavior.
    */
   public advanceFrames(frames: number, deltaTime: number = 1 / 60): void {
-    if (!this.benchmarks.enabled) { this.advanceIntervals(frames, deltaTime); return; }
+    if (!this.benchmarks.enabled) {
+      this.advanceIntervals(frames, deltaTime);
+      return;
+    }
     this.syncBenchmarks();
     const end = this.benchmarks.begin('system/update');
-    try { this.advanceIntervals(frames, deltaTime); } finally { end?.(); this.benchmarks.frame(); }
+    try {
+      this.advanceIntervals(frames, deltaTime);
+    } finally {
+      end?.();
+      this.benchmarks.frame();
+    }
   }
 
   private advanceIntervals(frames: number, deltaTime: number): void {
@@ -1299,8 +1122,11 @@ class ParticleSystem extends THREE.Object3D {
     const automatic = Math.max(0, this.duration, ...this.emitters.map(emitter => emitter.getMaxLifetime() ?? 0));
     const configured = this.maxCatchup === null ? automatic : this.maxCatchup;
     const catchupStep = this.substep && configuredStep > 0 ? configuredStep : step;
-    const budget = Math.min(240 * catchupStep, substepLimit * step,
-      Number.isNaN(configured) ? automatic : Math.max(0, configured));
+    const budget = Math.min(
+      240 * catchupStep,
+      substepLimit * step,
+      Number.isNaN(configured) ? automatic : Math.max(0, configured),
+    );
     if (elapsed <= Math.min(step, budget)) {
       this._advanceSimulationStep(handleEndBehavior);
       return;
@@ -1382,7 +1208,10 @@ class ParticleSystem extends THREE.Object3D {
   /** Reconcile mutable component arrays at collection/snapshot boundaries, not per particle. */
   private syncBenchmarks(): void {
     if (this._destroyed) return;
-    this.benchmarks.reconcile('modules', this.modules.flatMap(module => module.withDependents()));
+    this.benchmarks.reconcile(
+      'modules',
+      this.modules.flatMap(module => module.withDependents()),
+    );
     this.benchmarks.reconcile('emitters', this.emitters);
     this.benchmarks.reconcile('renderers', this.renderers);
     this.benchmarks.reconcile('effects', this._getSpatialEffects());
@@ -1438,7 +1267,8 @@ class ParticleSystem extends THREE.Object3D {
     this.gpuSimulation._prepareGPUTagRegistry(modules, spatialEffects);
 
     const processingMode = this._canProcessParticlesOnGPU(modules, spatialEffects)
-      ? SpatialBackend.GPU : SpatialBackend.CPU;
+      ? SpatialBackend.GPU
+      : SpatialBackend.CPU;
     if (this._processingMode && this._processingMode !== processingMode) {
       this.reset(false);
     }
@@ -1454,7 +1284,11 @@ class ParticleSystem extends THREE.Object3D {
     modules.forEach(module => module.beginExecution(this, this.deltaTime));
     modules.forEach(module => {
       const end = module.benchmarks.begin('prepare');
-      try { module.prepare(module.executionContext!); } finally { end?.(); }
+      try {
+        module.prepare(module.executionContext!);
+      } finally {
+        end?.();
+      }
     });
 
     const modifiers = [...modules.filter(module => module.modifiesParticles), ...spatialEffects];
@@ -1487,8 +1321,10 @@ class ParticleSystem extends THREE.Object3D {
     );
 
     // Update particles, caching permanent state before render-time transients.
-    this._updateParticles(transientBaseValues, modules.filter(module => module.finalize !== Module.prototype.finalize)
-      .sort((a, b) => a.priority - b.priority));
+    this._updateParticles(
+      transientBaseValues,
+      modules.filter(module => module.finalize !== Module.prototype.finalize).sort((a, b) => a.priority - b.priority),
+    );
     this._particlesIntegrated = true;
 
     if (!transientBaseValues) {
@@ -1597,8 +1433,8 @@ class ParticleSystem extends THREE.Object3D {
       return (
         total +
         (maximum(emitter.rate) * maximum(emitter.initialValues.lifetime ?? 1) +
-          emitter.bursts.reduce((sum, burst) => sum + maximum(burst.count), 0))
-          * Math.max(1, executions.get(emitter) ?? 0)
+          emitter.bursts.reduce((sum, burst) => sum + maximum(burst.count), 0)) *
+          Math.max(1, executions.get(emitter) ?? 0)
       );
     }, 0);
     const result = Math.ceil(predicted);
@@ -1735,16 +1571,21 @@ class ParticleSystem extends THREE.Object3D {
         continue;
       }
 
-      const permanent = transientBase && transientFrame
-        ? this._getAdvancedPermanentValues(p, transientBase, transientFrame, gravityScale, deltaTime) : undefined;
+      const permanent =
+        transientBase && transientFrame
+          ? this._getAdvancedPermanentValues(p, transientBase, transientFrame, gravityScale, deltaTime)
+          : undefined;
       const beforePosition = permanent && finalizers.length ? p.position.clone() : undefined;
       const beforeVelocity = permanent && finalizers.length ? p.velocity.clone() : undefined;
       for (const module of finalizers) {
-        if (!p.alive || module.tags && !tagsIntersect(module.tags, p.tags ?? [])) continue;
+        if (!p.alive || (module.tags && !tagsIntersect(module.tags, p.tags ?? []))) continue;
         if (module.condition(p, deltaTime, module.executionContext!))
           module.finalize(p, deltaTime, module.executionContext!);
       }
-      if (!p.alive) { this._notifyParticleDeath(p); continue; }
+      if (!p.alive) {
+        this._notifyParticleDeath(p);
+        continue;
+      }
       if (permanent) {
         // Preserve permanent constraint corrections without making visual transient offsets persistent.
         if (beforePosition) permanent.position.add(p.position).sub(beforePosition);
@@ -1929,11 +1770,9 @@ class ParticleSystem extends THREE.Object3D {
     if (options.emitContinuous) this._handleEndBehavior();
   }
 
-  /*
-   * CONTROL
-   */
-
-  // Start emitting
+  // ---------------------------------------------------------------------------
+  // Playback controls
+  // ---------------------------------------------------------------------------
   /** Starts or restarts emission from time zero; existing particles are retained. */
   public start(children: boolean = true): void {
     const now = Date.now();
@@ -2299,6 +2138,9 @@ class ParticleSystem extends THREE.Object3D {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Subsystem composition
+  // ---------------------------------------------------------------------------
   /** Adds a system to this system as a subsystem, using this system's particles as its emission points. */
   public addSubSystem(subSystem: ParticleSystem, options: Partial<SubSystemOptions> = {}): this {
     // No adding recursive self
@@ -2510,6 +2352,9 @@ class ParticleSystem extends THREE.Object3D {
     this._dispatchSourceEvent(particle, 'collision', collision, true);
   }
 
+  // ---------------------------------------------------------------------------
+  // Resource cleanup
+  // ---------------------------------------------------------------------------
   private cleanup(): void {
     this.gpuSimulation._disposeGPUComputeCaches();
 

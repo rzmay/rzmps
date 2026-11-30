@@ -4,7 +4,9 @@ import seedrandom from 'seedrandom';
 import Renderer, { type RendererOptions } from '../../core/Renderer';
 import Particle from '../../core/Particle';
 import ParticleSystem from '../../core/ParticleSystem';
-import type { ParticleCondition } from '../../core/particleCondition.types';
+import type { ParticleCondition, ParticleGPUCondition } from '../../core/particleCondition.types';
+import { getParticleIdentity } from '../../core/particleIdentity.utils';
+import { uint } from 'three/tsl';
 import type { DynamicValue } from '../../values/dynamicValue.types';
 import evaluateDynamicNumber from '../../values/evaluateDynamicNumber';
 import evaluateDynamicColor from '../../values/evaluateDynamicColor';
@@ -17,28 +19,41 @@ import type { GPUParticleReadbackField } from '../../simulation/gpu/GPUSelective
 
 export const TRAIL_RENDERER_USER_DATA_KEY = '__rzmps_trailRenderer';
 
+/** Remaps longitudinal texture U after textureMode, without changing the trail geometry or width.
+ * @param x Texture-mode U: normalized for Stretch/DistributePerSegment, unbounded for tiled modes.
+ * @param worldX Arc distance from the beginning of this trail, in world units.
+ * @param trailLength Total arc length in world units.
+ * @remarks Sampled at existing trail vertices and interpolated between them, like widthOverTrail.
+ */
+export type TrailTextureStretch = (x: number, worldX: number, trailLength: number) => number;
+
 export interface TrailRendererOptions extends RendererOptions {
-  /** Particle mode keeps one history per particle; Ribbon mode connects particles into shared strands. */
+  /** Particle mode keeps one history per particle; Ribbon mode connects particles. Defaults to Particle. */
   mode: TrailMode;
   /** Trail texture or URL; defaults to the material map or the built-in sprite texture. */
   texture: string | THREE.Texture;
-  /** Controls stretching versus tiling along the generated trail. */
+  /** Controls stretching versus tiling along the generated trail. Defaults to Stretch. */
   textureMode: TrailTextureMode;
+  /** Remaps longitudinal texture coordinates. Defaults to TextureStretch.Linear; accepts ordinary easing functions. */
+  textureStretch: TrailTextureStretch;
 
-  /** Fraction of particles selected by stable particle ID; zero hides all trails. */
+  /** Fraction selected by stable particle ID; zero hides all trails. Defaults to one. */
   ratio: number;
-  /** Seconds each trail point survives, independently of the source particle lifetime. */
+  /** Trail-point lifetime multiplier of the source particle's lifetime. Defaults to one. Particle mode only. */
   lifetime: DynamicValue<number>;
-  /** Distance a source must move before adding a trail vertex; smaller values increase geometry cost. */
+  /** Minimum spacing between retained interior vertices. Defaults to 0.1.
+   * Particle mode samples motion history; Ribbon mode filters connected particles. Both retain a live endpoint,
+   * so the final segment may be shorter. Smaller values retain more geometry, but do not subdivide long segments.
+   */
   minimumVertexDistance: number;
   /** Removes a trail when its particle dies; false lets remaining points expire naturally. Defaults to true. */
   dieWithParticles: boolean;
   /** Number of shared strands in Ribbon mode. Defaults to 1. */
   ribbonCount: number;
 
-  /** Base width, evaluated using particle lifetime. */
+  /** Base width, evaluated using particle lifetime. Defaults to one. */
   width: DynamicValue<number>;
-  /** Width multiplier along normalized trail length. */
+  /** Width multiplier along normalized trail length. Defaults to one. */
   widthOverTrail: DynamicValue<number>;
 
   /** Multiplies trail width by particle size. Defaults to false. */
@@ -48,19 +63,19 @@ export interface TrailRendererOptions extends RendererOptions {
 
   /** Multiplies trail color by particle color. Defaults to true. */
   inheritParticleColor: boolean;
-  /** Color multiplier based on source particle age. */
+  /** Color multiplier based on source particle age. Defaults to white. */
   colorOverLifetime: DynamicValue<ColorRepresentation>;
-  /** Color multiplier along normalized trail length. */
+  /** Color multiplier along normalized trail length. Defaults to white. */
   colorOverTrail: DynamicValue<ColorRepresentation>;
 
   /** Custom material; omission creates a transparent double-sided MeshStandardMaterial with depth writing disabled. */
   material: THREE.Material;
-  /** Construction options for the default material; ignored when material is supplied. */
+  /** Construction options for the default material; ignored when material is supplied. Defaults to no overrides. */
   materialOptions: THREE.MeshStandardMaterialParameters;
 
-  /** Enables trail shadow casting when supported by scene lighting. */
+  /** Enables trail shadow casting when supported by scene lighting. Defaults to false. */
   castShadow: boolean;
-  /** Enables shadows on trail geometry when supported by the material. */
+  /** Enables shadows on trail geometry when supported by the material. Defaults to false. */
   receiveShadow: boolean;
 }
 
@@ -93,73 +108,125 @@ type RenderPoint = {
 
 /** Builds particle trails or ribbons; trail lifetime and vertex spacing control persistence and geometry costs. */
 class TrailRenderer extends Renderer {
+  /** Reusable longitudinal UV mappings, independent of the material and rendering backend. */
+  static readonly TextureStretch = {
+    /** Preserve the coordinates produced by textureMode. */
+    Linear: (x: number): number => x,
+
+    /** Hold the texture's center slice over the body, mapping its two halves onto world-space end caps.
+     * Caps are limited to half the trail length, so short trails map the full texture continuously.
+     * Zero samples the center slice everywhere. Uses worldX rather than the texture mode's U.
+     */
+    CapLength(capLength: number): TrailTextureStretch {
+      if (!Number.isFinite(capLength) || capLength < 0) {
+        throw new RangeError('Trail texture cap length must be finite and nonnegative.');
+      }
+      const stretch: TrailTextureStretch = (_x, worldX, trailLength) => {
+        const cap = Math.min(capLength, trailLength * 0.5);
+        if (cap <= 0) return 0.5;
+        if (worldX < cap) return 0.5 * worldX / cap;
+        if (worldX > trailLength - cap) return 1 - 0.5 * (trailLength - worldX) / cap;
+        return 0.5;
+      };
+
+      // Preserve the factory argument when exporting demo code instead of serializing a closed-over variable.
+      stretch.toString = () => `TrailRenderer.TextureStretch.CapLength(${capLength})`;
+      return stretch;
+    },
+  };
+
   /**
-   * Selects original particles in a zero-based ribbon, using the renderer's stable oldest-first ordering.
-   * @remarks CPU predicate. Renderer children and grouping change the rendered population, so this helper
-   * does not work correctly with either. Other renderer filtering must preserve the same particle population.
+   * Selects a zero-based ribbon using stable particle identity, independent of population ordering/deaths.
+   * @remarks GPU snapshots use slot/generation identity; CPU-only IDs use a stable hash. Renderer children
+   * and grouping change the rendered population, so this helper does not support either.
    */
   static RibbonCondition(ribbonCount: number, index: number): ParticleCondition {
     const count = Math.max(1, Math.floor(ribbonCount));
-    return (particle, _deltaTime, context) => {
-      let ordinal = 0, found = false;
-      // Count earlier births without sorting or allocating an array for every condition evaluation.
-      for (const candidate of context.system.particles) {
-        if (!candidate.alive) continue;
-        if (candidate === particle) { found = true; continue; }
-        if (candidate.startTime < particle.startTime || candidate.startTime === particle.startTime && !found) ordinal++;
-      }
-      return found && ordinal % count === index;
+    return particle => {
+      const [slot, generation] = getParticleIdentity(particle);
+      return particle.alive && ((slot ^ generation) >>> 0) % count === index;
     };
   }
 
   /**
-   * Shortcut for TrailRenderer.RibbonCondition(this.ribbonCount, index), using the current ribbon count.
-   * @remarks Does not work correctly with renderer children or grouping; other renderer filtering must
-   * preserve the same original particle population.
+   * GPU counterpart of RibbonCondition, using the same slot/generation identity rule.
+   * @remarks Does not support renderer children or grouping. CPU trail geometry can still use GPU readback.
    */
+  static RibbonConditionGPU(ribbonCount: number, index: number): ParticleGPUCondition {
+    const count = Math.max(1, Math.floor(ribbonCount));
+    return particle => particle.alive.notEqual(0)
+      .and(particle.id.x.bitXor(particle.id.y).mod(uint(count)).equal(index));
+  }
+
+  /** Shortcut using this renderer's ribbon count. Does not support renderer children or grouping. */
   RibbonCondition(index: number): ParticleCondition {
     return TrailRenderer.RibbonCondition(this.ribbonCount, index);
   }
 
+  /** GPU shortcut using this renderer's ribbon count. Does not support renderer children or grouping. */
+  RibbonConditionGPU(index: number): ParticleGPUCondition {
+    return TrailRenderer.RibbonConditionGPU(this.ribbonCount, index);
+  }
+
   protected get groupingRatio(): number { return 1; }
+  /** Particle histories or shared ribbons. Defaults to Particle. */
   mode: TrailMode = TrailMode.Particle;
 
+  /** Explicit texture, supplied material map, or the built-in sprite texture (in that order). */
   texture: THREE.Texture;
 
+  /** Particle-mode history lifetime multiplier. Defaults to one times the particle lifetime. */
   lifetime: DynamicValue<number> = 1;
 
+  /** Retained interior vertex spacing in either mode. Defaults to 0.1; live endpoints can be closer. */
   minimumVertexDistance = 0.1;
 
+  /** Remove particle histories when their source dies. Defaults to true; Particle mode only. */
   dieWithParticles = true;
 
+  /** Number of strands in Ribbon mode. Defaults to one. */
   ribbonCount = 1;
 
+  /** Longitudinal UV distribution. Defaults to Stretch. */
   textureMode: TrailTextureMode = TrailTextureMode.Stretch;
 
+  /** Remaps texture-mode U at trail vertices. Defaults to TextureStretch.Linear. */
+  textureStretch: TrailTextureStretch = TrailRenderer.TextureStretch.Linear;
+
+  /** Base trail width. Defaults to one. */
   width: DynamicValue<number> = 1;
 
+  /** Multiply width by particle size. Defaults to false. */
   sizeAffectsWidth = false;
 
+  /** Multiply particle-mode history lifetime by particle size. Defaults to false. */
   sizeAffectsLifetime = false;
 
+  /** Multiply trail vertex color/alpha by particle color/alpha. Defaults to true. */
   inheritParticleColor = true;
 
+  /** Color multiplier over particle age. Defaults to white. */
   colorOverLifetime: DynamicValue<ColorRepresentation> =
     new THREE.Color(0xffffff);
 
+  /** Width multiplier over normalized trail length. Defaults to one. */
   widthOverTrail: DynamicValue<number> = 1;
 
+  /** Color multiplier over normalized trail length. Defaults to white. */
   colorOverTrail: DynamicValue<ColorRepresentation> =
     new THREE.Color(0xffffff);
 
   geometry: THREE.BufferGeometry;
 
+  /** Supplied material(s), otherwise a transparent double-sided MeshStandardMaterial with depthWrite false. */
   material: THREE.Material | THREE.Material[];
 
   mesh: THREE.Mesh;
 
+  /** Cast scene shadows where supported. Defaults to false. */
   castShadow = false;
 
+  /** Receive scene shadows where supported. Defaults to false. */
   receiveShadow = false;
 
   // Necessary to store a copy for ribbons
@@ -196,6 +263,7 @@ class TrailRenderer extends Renderer {
     this.dieWithParticles = options.dieWithParticles ?? this.dieWithParticles;
     this.ribbonCount = options.ribbonCount ?? this.ribbonCount;
     this.textureMode = (options.textureMode as TrailTextureMode) ?? this.textureMode;
+    this.textureStretch = options.textureStretch ?? this.textureStretch;
 
     this.width = options.width ?? this.width;
     this.sizeAffectsWidth = options.sizeAffectsWidth ?? this.sizeAffectsWidth;
@@ -472,8 +540,9 @@ class TrailRenderer extends Renderer {
 
     const ribbons: RenderPoint[][] = Array.from({ length: ribbonCount }, () => []);
 
-    particles.forEach((particle, index) => {
-      const ribbonIndex = index % ribbonCount;
+    particles.forEach(particle => {
+      const [slot, generation] = getParticleIdentity(particle);
+      const ribbonIndex = ((slot ^ generation) >>> 0) % ribbonCount;
 
       ribbons[ribbonIndex].push({
         position: particle.position,
@@ -485,7 +554,19 @@ class TrailRenderer extends Renderer {
       });
     });
 
-    return ribbons.filter((ribbon) => ribbon.length >= 2);
+    // Ribbon points are current particles rather than history samples. Apply the same spacing
+    // policy here, keeping both ends so spacing edits never shorten the beam or drop its live tip.
+    const minimumSquared = Math.max(0, this.minimumVertexDistance) ** 2;
+    return ribbons.filter(ribbon => ribbon.length >= 2).map(ribbon => {
+      const retained = [ribbon[0]];
+      for (let i = 1; i < ribbon.length - 1; i++) {
+        if (retained[retained.length - 1].position.distanceToSquared(ribbon[i].position) >= minimumSquared) {
+          retained.push(ribbon[i]);
+        }
+      }
+      retained.push(ribbon[ribbon.length - 1]);
+      return retained;
+    });
   }
 
   private rebuildGeometry(camera: THREE.Camera): void {
@@ -726,7 +807,9 @@ class TrailRenderer extends Renderer {
         totalDistance,
       );
 
-      uvs.push(u, 0, u, 1);
+      // Warp only the longitudinal texture coordinate; both sides retain the same U and unchanged V.
+      const stretchedU = this.textureStretch(u, distances[i], totalDistance);
+      uvs.push(stretchedU, 0, stretchedU, 1);
 
       const lifetimeColor = evaluateDynamicColor(
         this.colorOverLifetime,

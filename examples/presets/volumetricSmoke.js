@@ -1,11 +1,22 @@
 import * as THREE from 'three';
+import { Curve } from 'curves';
+import { Easing } from 'eaz';
 import {
-  Collision, ColorOverLifetime, Emitter, EmissionShape, ForceOverLifetime, GasSimulation, ParticleSystem,
-  ScaleOverLifetime, TransformByNoise, VolumeRenderer
+  Collision,
+  ColorOverLifetime,
+  Emitter,
+  EmissionShape,
+  ForceOverLifetime,
+  GasSimulation,
+  ParticleSystem,
+  ScaleOverLifetime,
+  TransformByNoise,
+  VolumeRenderer,
 } from '@rzmps/rzmps';
 
 export default async function createVolumetricSmoke() {
   // #region docs:system:1
+  // Keep supplying smoke so the cloud rolls continuously rather than arriving as isolated bursts.
   const system = new ParticleSystem({
     duration: 10,
     gravityModifier: 0,
@@ -30,6 +41,7 @@ export default async function createVolumetricSmoke() {
     // #endregion docs:emitters:1
     // #region docs:modules:1
     modules: [
+      // Warm gas rises; diffusion and turbulence broaden the cloud while dissipation limits its reach.
       new GasSimulation({
         supportSpatialEffects: true,
         collisionOptions: { surfaceThickness: 0.02, bakedFieldResolution: 32 },
@@ -42,23 +54,24 @@ export default async function createVolumetricSmoke() {
         buoyancy: 2,
         weight: 0.08,
         sourceTemperature: 1,
-        temperatureOverLifetime: time => 1 - time,
+        temperatureOverLifetime: Curve.decreaseFloat(Easing.linear),
         // Mass emission per second and diffusivity in world units²/second.
         sourceStrength: 0.5,
         velocitySourceStrength: 0.0045,
         scalarDiffusion: 0.005,
-        turbulenceNoiseStrength: 1.5,
+        turbulenceNoiseStrength: 0.5,
         vorticityStrength: 10,
 
         turbulenceNoiseFrequency: 1.5,
-        turbulenceNoiseSpeed: 0.7,
-        turbulenceNoiseOctaves: 2,
+        turbulenceNoiseSpeed: 2,
+        turbulenceNoiseOctaves: 1,
         automaticPadding: true,
         spatialGridOptions: {
           brickSubdivisions: 3,
           cellSubdivisions: 3,
-          // 8 / 64 = 0.125 world units per cell, independently of the initially compact domain.
+          // Demonstrate automatic quality between 0.125 and 0.25 world units per cell (reference / 64).
           minVolumeQuality: 8,
+          maxVolumeQuality: 16,
           powerOfTwoBounds: true,
           autoExpand: false,
           shrinkDelay: 180,
@@ -68,17 +81,15 @@ export default async function createVolumetricSmoke() {
       new ForceOverLifetime({ force: new THREE.Vector3(0, 0.35, 0) }),
       new TransformByNoise({ strength: new THREE.Vector3(1.6, 0.25, 1.6), frequency: 0.9 }),
       new ScaleOverLifetime({
-        scale: time => {
-          const size = 1 - 0.8 * time;
-          return new THREE.Vector3(size, size, size);
-        }
+        scale: time => 1 - 0.8 * time,
       }),
       // Fade particle emission near the end of its lifetime.
-      new ColorOverLifetime({ alpha: time => 1 - THREE.MathUtils.smoothstep(time, 0.65, 1) }),
+      new ColorOverLifetime({ alpha: new Curve({ 0: 1, 0.65: 1, 1: 0 }) }),
     ],
     // #endregion docs:modules:1
     // #region docs:renderers:1
     renderers: [
+      // One warm-gray tint unifies the plume; animated masking supplies smaller visual wisps.
       new VolumeRenderer({
         lightingGridOptions: { cellSize: 0.25, maxDistance: 16 },
         color: '#867979',
@@ -87,9 +98,9 @@ export default async function createVolumetricSmoke() {
         range: 0.02,
         densityNoiseStrength: 2,
         densityNoiseContrast: 1,
-        densityNoiseFrequency: 1,
+        densityNoiseFrequency: 0.5,
         densityNoiseSpeed: 0.5,
-        densityNoiseStretch: 0.125,
+        densityNoiseStretch: 0.075,
         densityNoiseStretchBySpeed: [0, 1],
         // Masked thin structures need finer ray sampling than the standard one-sample tier.
         samplesPerVoxel: 4,

@@ -15,11 +15,11 @@
 ## Extended by
 
 - [`LightRendererOptions`](LightRendererOptions.md)
+- [`TrailRendererOptions`](TrailRendererOptions.md)
 - [`SurfaceRendererOptions`](SurfaceRendererOptions.md)
 - [`VolumeRendererOptions`](VolumeRendererOptions.md)
 - [`MeshRendererOptions`](../Supporting-Types/interfaces/MeshRendererOptions.md)
 - [`SpriteRendererOptions`](../Supporting-Types/interfaces/SpriteRendererOptions.md)
-- [`TrailRendererOptions`](../Supporting-Types/interfaces/TrailRendererOptions.md)
 
 ## Properties
 

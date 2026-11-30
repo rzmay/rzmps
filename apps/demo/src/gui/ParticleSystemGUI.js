@@ -269,6 +269,7 @@ export class ParticleSystemGUI {
     const folder = root.addFolder('Demo');
     folder.domElement.classList.add('psgui-section', 'psgui-demo');
     folder.open();
+
     const presetNames = Object.keys(this.presets);
     if (presetNames.length > 0) {
       const state = { preset: this.currentPresetName ?? '(current)' };
@@ -290,6 +291,18 @@ export class ParticleSystemGUI {
         .onChange(name => {
           if (name !== '(current)') void this.setScene(name);
         });
+    }
+
+    // Preset and scene settings share the same object/callback editor contract.
+    const presetFactory = this.getPresetFactory(this.presets[this.currentPresetName]);
+    const presetGUI = this.system.userData.controls ?? presetFactory?.gui;
+    if (presetGUI) {
+      const settingsFolder = folder.addFolder('Preset Settings');
+      settingsFolder.close();
+      this.buildSettings(settingsFolder, presetGUI);
+    }
+
+    if (sceneNames.length > 0 && this.scene) {
       const settingsFolder = folder.addFolder('Scene Settings');
       settingsFolder.close();
       this.buildSceneBackgroundControl(settingsFolder);
@@ -351,18 +364,17 @@ export class ParticleSystemGUI {
 
   buildSceneSettings(folder) {
     const sceneBuilder = this.getPresetFactory(this.scenes[this.currentSceneName]);
-    const sceneGUI = this.sceneGUI ?? sceneBuilder?.gui;
-    if (!sceneGUI) {
+    this.buildSettings(folder, this.sceneGUI ?? sceneBuilder?.gui);
+  }
+
+  buildSettings(folder, settings) {
+    if (typeof settings === 'function') {
+      settings(folder, this.scene, this.renderer);
       return;
     }
 
-    if (typeof sceneGUI === 'function') {
-      sceneGUI(folder, this.scene, this.renderer);
-      return;
-    }
-
-    if (typeof sceneGUI === 'object') {
-      this.addObject(folder, sceneGUI);
+    if (settings && typeof settings === 'object') {
+      this.addObject(folder, settings);
     }
   }
 

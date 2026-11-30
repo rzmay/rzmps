@@ -1,3 +1,4 @@
+import { setParticleGPUIdentity } from '../../core/particleIdentity.utils';
 import type EventReceiver from '../EventReceiver';
 import type { GPUEventData, GPUEventPayload } from '../events.utils';
 import { bitcastFloatToUint, bitcastUintToFloat } from '../../utils/gpu/storage.utils';
@@ -635,6 +636,7 @@ export class GPUEventBufferState {
       const particle = identity?.clone() ?? new Particle();
       // Synthetic GPU identity names the captured generation, never the current slot occupant.
       if (!identity) particle.id = `gpu:${slot}:${generation}`;
+      setParticleGPUIdentity(particle, slot, generation);
       // Decode the event snapshot using its own slot layout, independent of particle buffers.
       this.readVector(eventFloatData, index, EventFloatSlot.PositionSpeed, particle.position);
       this.readVector(eventFloatData, index, EventFloatSlot.OrbitCenterAlpha, particle.orbitCenter);

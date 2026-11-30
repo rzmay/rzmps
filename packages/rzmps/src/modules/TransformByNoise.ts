@@ -5,11 +5,9 @@ import Particle from '../core/Particle';
 import type { DynamicValue } from '../values/dynamicValue.types';
 import evaluateDynamicNumber from '../values/evaluateDynamicNumber';
 import evaluateDynamicVector from '../values/evaluateDynamicVector';
-import { generateGPUParticleNoise4D, generateParticleNoise4D } from '../utils/noise.utils';
+import { generateGPUParticleNoiseVector, generateParticleNoiseVector } from '../utils/noise.utils';
 import NoiseModule, { NoiseOptions } from './NoiseModule';
-import type { GPUParticleLike } from '../simulation/gpu/Particle';
-import type { Node } from 'three/webgpu';
-import { float, vec3 } from 'three/tsl';
+import { float } from 'three/tsl';
 import { TransformMode } from '../enums/TransformMode';
 
 export interface TransformByNoiseOptions extends Partial<ModuleOptions>, NoiseOptions {
@@ -30,24 +28,22 @@ class TransformByNoise extends NoiseModule {
     /** Particle property modified by the sampled noise. Defaults to Velocity. */
     transformMode: TransformByNoiseOptions['transformMode'];
 
+    private readonly _noiseVector = new THREE.Vector3();
+
     /** Creates the modifier with its built-in priority and optional filtering/LOD settings. */
     constructor(public options: Partial<TransformByNoiseOptions> = {}) {
-      super((particle: Particle, deltaTime: number, _noise, context) => {
+      super(() => {}, { ...options, modifyGPU: undefined });
+
+      // Vector sampling owns the per-particle hooks; no unused parent scalar fields are evaluated.
+      this._modify = (particle: Particle, deltaTime: number, context) => {
         const scrollSpeed = evaluateDynamicNumber(this.options.scrollSpeed ?? 0, particle.time, particle.id);
         const time = this.time + (context.system.getEmitterContext().elapsedTime ?? 0) * scrollSpeed;
 
         const strength = evaluateDynamicVector(this.options.strength, particle.time, particle.id);
         if (this.options.damping) strength.multiplyScalar(1 / Math.max(this.options.frequency ?? 1, 1));
 
-        const noiseX = this.generateOffsetNoise(particle, time, new THREE.Vector3(0, 0, 0));
-        const noiseY = this.generateOffsetNoise(particle, time, new THREE.Vector3(31.416, 0, 0));
-        const noiseZ = this.generateOffsetNoise(particle, time, new THREE.Vector3(0, 31.416, 0));
-
-        const force = new THREE.Vector3(
-          (noiseX * 2 - 1) * strength.x,
-          (noiseY * 2 - 1) * strength.y,
-          (noiseZ * 2 - 1) * strength.z,
-        );
+        const force = generateParticleNoiseVector(particle.position, this, time, this._noiseVector)
+          .multiplyScalar(2).addScalar(-1).multiply(strength);
 
         switch (this.transformMode) {
           case TransformMode.Position:
@@ -61,80 +57,43 @@ class TransformByNoise extends NoiseModule {
           default:
             particle.velocity.addScaledVector(force, deltaTime);
         }
-      }, {
-        ...options,
-        modifyGPU: (particle: GPUParticleLike, deltaTime, _noise, context) => {
-          let strength = this.evaluateDynamicGPU.vector(
-            'strength',
-            () => this.options.strength,
-            particle.time,
-            new THREE.Vector3(),
-            particle.index,
-          );
-          if (this.options.damping) {
-            strength = strength.div(Math.max(this.options.frequency ?? 1, 1));
-          }
-          const scrollSpeed = this.evaluateDynamicGPU.number(
-            'scrollSpeed',
-            () => this.options.scrollSpeed,
-            particle.time,
-            0,
-            particle.index,
-          );
-          const time = context.elapsedTimeNode.mul(scrollSpeed).add(this.time);
-          const noiseX = this.generateOffsetNoiseGPU(particle, time, new THREE.Vector3(0, 0, 0));
-          const noiseY = this.generateOffsetNoiseGPU(particle, time, new THREE.Vector3(31.416, 0, 0));
-          const noiseZ = this.generateOffsetNoiseGPU(particle, time, new THREE.Vector3(0, 31.416, 0));
+      };
+      this.modifyGPU = (particle, deltaTime, context) => {
+        let strength = this.evaluateDynamicGPU.vector(
+          'strength',
+          () => this.options.strength,
+          particle.time,
+          new THREE.Vector3(),
+          particle.index,
+        );
+        if (this.options.damping) {
+          strength = strength.div(Math.max(this.options.frequency ?? 1, 1));
+        }
+        const scrollSpeed = this.evaluateDynamicGPU.number(
+          'scrollSpeed',
+          () => this.options.scrollSpeed,
+          particle.time,
+          0,
+          particle.index,
+        );
+        const time = context.elapsedTimeNode.mul(scrollSpeed).add(this.time);
+        const force = generateGPUParticleNoiseVector(particle.position, this, time).mul(2).sub(1).mul(strength);
 
-          const force = vec3(
-            noiseX.mul(2).sub(1).mul(strength.x),
-            noiseY.mul(2).sub(1).mul(strength.y),
-            noiseZ.mul(2).sub(1).mul(strength.z),
-          );
-
-          switch (this.transformMode) {
-            case TransformMode.Position:
-              particle.position.addAssign(force);
-              break;
-            case TransformMode.Force: {
-              const mass = particle.mass.greaterThan(0).and(particle.mass.lessThanEqual(3.402823466e38))
-                .select(particle.mass, float(1));
-              particle.acceleration.addAssign(force.div(mass));
-              break;
-            }
-            default:
-              particle.velocity.addAssign(force.mul(deltaTime));
+        switch (this.transformMode) {
+          case TransformMode.Position:
+            particle.position.addAssign(force);
+            break;
+          case TransformMode.Force: {
+            const mass = particle.mass.greaterThan(0).and(particle.mass.lessThanEqual(3.402823466e38))
+              .select(particle.mass, float(1));
+            particle.acceleration.addAssign(force.div(mass));
+            break;
           }
-        },
-      });
+          default:
+            particle.velocity.addAssign(force.mul(deltaTime));
+        }
+      };
       this.transformMode = options.transformMode ?? TransformMode.Velocity;
-    }
-
-    private generateOffsetNoise(
-      particle: Particle,
-      time: number,
-      offset: THREE.Vector3,
-    ) {
-      const previousTime = this.time;
-      const previousOffset = this.offset;
-      this.time = time;
-      this.offset = previousOffset.clone().add(offset);
-      const noise = generateParticleNoise4D(particle.position, this);
-      this.time = previousTime;
-      this.offset = previousOffset;
-      return noise;
-    }
-
-    private generateOffsetNoiseGPU(
-      particle: GPUParticleLike,
-      time: Node<'float'>,
-      offset: THREE.Vector3,
-    ) {
-      const previousOffset = this.offset;
-      this.offset = previousOffset.clone().add(offset);
-      const noise = generateGPUParticleNoise4D(particle.position, this, time);
-      this.offset = previousOffset;
-      return noise;
     }
 
 }

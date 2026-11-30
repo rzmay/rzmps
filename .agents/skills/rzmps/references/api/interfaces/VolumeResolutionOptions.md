@@ -30,4 +30,4 @@ Lowest adaptive scale relative to the fixed downsample setting. Defaults to 0.5.
 optional targetFrameTime?: number;
 ```
 
-GPU frame budget in milliseconds. Defaults to 16.7.
+Scene-render GPU budget in milliseconds, excluding simulation compute. Defaults to 16.7.

@@ -1,6 +1,6 @@
 {
   "name": "@rzmps/rzmps",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "\ud83e\uddc5 Modular and extendable particle system for Three.js",
   "homepage": "https://github.com/rzmay/rzmps#readme",
   "bugs": {
@@ -47,7 +47,7 @@
   "scripts": {
     "build": "node ../../apps/docs/scripts/package-agents.mjs && tsdown && tsc --emitDeclarationOnly && npm run copy:static && npm run copy:declarations",
     "copy:assets": "npm run copy:static",
-    "copy:static": "mkdir -p build && cp src/global.d.ts build/global.d.ts && rm -rf build/assets && cp -r src/assets build/assets",
+    "copy:static": "mkdir -p build && cp src/global.d.ts build/global.d.ts && cp src/utils/noise/THIRD_PARTY_NOTICES.md build/THIRD_PARTY_NOTICES.md && rm -rf build/assets && cp -r src/assets build/assets",
     "copy:declarations": "if [ -f build/index.d.ts ]; then cp build/index.d.ts build/index.d.mts && cp build/index.d.ts build/index.d.cts; else echo \"Skipping declaration aliases; build/index.d.ts has not been emitted yet.\"; fi",
     "dev": "concurrently -k \"tsdown --watch --no-clean\" \"tsc --emitDeclarationOnly --watch\" \"watch 'npm run copy:static' src/assets\"",
     "test": "node ../../tests/run.mjs --workspace packages/rzmps",
@@ -56,7 +56,6 @@
   "author": "Robert May",
   "license": "MIT",
   "dependencies": {
-    "fast-simplex-noise": "^4.0.0",
     "nanoid": "^3.1.23",
     "seedrandom": "^3.0.5"
   },

@@ -5,6 +5,8 @@ import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { DecalRenderer } from '../../build/index.mjs';
 
 const renderer = new DecalRenderer(new THREE.MeshBasicMaterial());
+// Isolate receiver selection against unmodified Three.js output; exact-footprint clipping is tested separately.
+renderer.trimGeometry = () => {};
 const axis = new THREE.Vector3(0, 0, 1);
 
 function compare(receiver, point = new THREE.Vector3(), warp = new THREE.Matrix3()) {

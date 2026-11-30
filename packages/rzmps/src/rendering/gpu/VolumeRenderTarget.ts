@@ -20,7 +20,7 @@ import {
 } from 'three/tsl';
 
 export interface VolumeResolutionOptions {
-  /** GPU frame budget in milliseconds. Defaults to 16.7. */
+  /** Scene-render GPU budget in milliseconds, excluding simulation compute. Defaults to 16.7. */
   targetFrameTime?: number;
   /** Lowest adaptive scale relative to the fixed downsample setting. Defaults to 0.5. */
   minimumScale?: number;
@@ -52,46 +52,64 @@ export default class VolumeRenderTarget {
   private disposed = false;
 
   constructor() {
-    this.material.fragmentNode = Fn(() => {
+    this.material.fragmentNode = this.createCompositeNode();
+  }
+
+  /** Four-tap reference remains available for focused reconstruction regressions. */
+  private createCompositeNode(fast = true): Node<'vec4'> {
+    return Fn(() => {
       const uv = screenUV;
-      const raw = this.sceneDepth.sample(uv).level(float(0)).r;
-      const orthographic = cameraProjectionMatrix.mul(vec4(0, 0, 0, 1)).w.equal(1);
-      const viewDepth = (depth: Node<'float'>) =>
-        orthographic.select(
-          orthographicDepthToViewZ(depth, cameraNear, cameraFar),
-          perspectiveDepthToViewZ(depth, cameraNear, cameraFar),
-        );
-      const sceneZ = viewDepth(raw);
-      const p = uv.mul(this.size).sub(0.5),
-        base = floor(p),
-        fraction = p.sub(base);
-      const sum = vec4(0).toVar(),
-        weights = float(0).toVar();
+      const sum = vec4(0).toVar(), weights = float(0).toVar();
       const fallback = vec4(0).toVar(), closestDepth = float(1e30).toVar();
-      // Reconstruct premultiplied radiance/transmittance; never interpolate straight RGB through vacuum.
-      for (const y of [0, 1])
-        for (const x of [0, 1]) {
-          const sampleUV = base.add(vec2(x, y)).add(0.5).div(this.size);
-          const sample = this.color.sample(sampleUV).level(float(0));
-          const info = this.metadata.sample(sampleUV).level(float(0));
-          const tolerance = max(sceneZ.abs().mul(0.002), 0.01);
-          const spatial = (x ? fraction.x : float(1).sub(fraction.x)).mul(y ? fraction.y : float(1).sub(fraction.y));
-          // Reject low-resolution rays clipped by a different opaque surface, or whose
-          // representative volume depth lies behind this full-resolution scene pixel.
-          const compatible = info.y.greaterThanEqual(sceneZ.sub(tolerance));
-          const difference = info.x.sub(sceneZ).abs();
-          const bilateral = exp(difference.div(tolerance).negate()).mul(compatible.select(1, 0));
-          const weight = spatial.mul(this.respectDepth.greaterThan(0).select(bilateral, float(1)));
-          sum.addAssign(vec4(sample.rgb.mul(sample.a), sample.a).mul(weight));
-          weights.addAssign(weight);
-          // A narrow full-resolution depth gap may have no matching low-resolution depth.
-          // Retain the nearest valid contributing ray instead of dividing an empty sum into vacuum.
-          If(compatible.and(info.w.greaterThan(0)).and(sample.a.greaterThan(0))
-            .and(spatial.greaterThan(0)).and(difference.lessThan(closestDepth)), () => {
-            closestDepth.assign(difference);
-            fallback.assign(vec4(sample.rgb.mul(sample.a), sample.a));
-          });
-        }
+      const reconstruct = () => {
+        const raw = this.sceneDepth.sample(uv).level(float(0)).r;
+        const orthographic = cameraProjectionMatrix.mul(vec4(0, 0, 0, 1)).w.equal(1);
+        const sceneZ = orthographic.select(
+          orthographicDepthToViewZ(raw, cameraNear, cameraFar),
+          perspectiveDepthToViewZ(raw, cameraNear, cameraFar),
+        ).toVar();
+        const tolerance = max(sceneZ.abs().mul(0.002), 0.01).toVar();
+        const p = uv.mul(this.size).sub(0.5), base = floor(p), fraction = p.sub(base);
+        const taps = [0, 1].flatMap(y => [0, 1].map(x => ({
+          uv: base.add(vec2(x, y)).add(0.5).div(this.size),
+          spatial: (x ? fraction.x : float(1).sub(fraction.x)).mul(y ? fraction.y : float(1).sub(fraction.y)),
+        })));
+        const metadata = taps.map(tap => this.metadata.sample(tap.uv).level(float(0)).toVar());
+        const compatible = metadata.map(info => info.y.greaterThanEqual(sceneZ.sub(tolerance)));
+        const weighted = () => {
+          for (let index = 0; index < taps.length; index++) {
+            const { uv, spatial } = taps[index], info = metadata[index];
+            const sample = this.color.sample(uv).level(float(0));
+            const difference = info.x.sub(sceneZ).abs();
+            const bilateral = exp(difference.div(tolerance).negate()).mul(compatible[index].select(1, 0));
+            const weight = spatial.mul(this.respectDepth.greaterThan(0).select(bilateral, float(1)));
+            sum.addAssign(sample.mul(weight));
+            weights.addAssign(weight);
+            If(compatible[index].and(sample.a.greaterThan(0))
+              .and(spatial.greaterThan(0)).and(difference.lessThan(closestDepth)), () => {
+              closestDepth.assign(difference);
+              fallback.assign(sample);
+            });
+          }
+        };
+        if (fast) {
+          // Matching opaque depths have a common bilateral weight, which cancels during normalization.
+          // Preserve the four-tap fallback if normalization would instead choose a representative ray.
+          const common = exp(metadata[0].x.sub(sceneZ).abs().div(tolerance).negate());
+          let flat = common.greaterThan(1e-6);
+          for (let index = 0; index < metadata.length; index++) {
+            flat = flat.and(compatible[index]).and(metadata[index].x.equal(metadata[0].x));
+          }
+          If(flat, () => { sum.assign(this.color.sample(uv).level(float(0))); weights.assign(1); })
+            .Else(weighted);
+        } else weighted();
+      };
+      if (fast) {
+        // With depth disabled, premultiplied hardware interpolation needs no metadata reads at all.
+        If(this.respectDepth.lessThan(0.5), () => {
+          sum.assign(this.color.sample(uv).level(float(0))); weights.assign(1);
+        }).Else(reconstruct);
+      } else reconstruct();
       const result = weights.greaterThan(1e-6).select(sum.div(weights.max(1e-6)), fallback);
       return vec4(result.rgb.div(result.a.max(1e-6)), result.a);
     })();
@@ -185,10 +203,11 @@ export default class VolumeRenderTarget {
       target = new THREE.RenderTarget(1, 1, { count: 2, type: THREE.HalfFloatType, depthBuffer: false });
       target.textures[0].name = 'output';
       target.textures[1].name = 'volumeMetadata';
-      for (const map of target.textures) {
-        map.minFilter = THREE.NearestFilter;
-        map.magFilter = THREE.NearestFilter;
-      }
+      // Only opaque depth and representative volume depth are consumed; alpha already marks empty rays.
+      target.textures[1].format = THREE.RGFormat;
+      // Filter radiance in premultiplied space; depth metadata must stay point sampled.
+      target.textures[0].minFilter = target.textures[0].magFilter = THREE.LinearFilter;
+      target.textures[1].minFilter = target.textures[1].magFilter = THREE.NearestFilter;
       this.targets.set(scale, target);
     }
     // Retain the active scale and one recent scale, rather than every adaptive/user setting ever visited.
@@ -219,7 +238,7 @@ export default class VolumeRenderTarget {
       depthTest = rayMaterial.depthTest;
     try {
       // The outer opaque-stage snapshot is already ordered before this nested volume draw.
-      // MRT writes straight radiance and explicit metadata; composition performs blending exactly once.
+      // MRT writes premultiplied radiance and explicit metadata; composition performs blending exactly once.
       rayMaterial.blending = THREE.NoBlending;
       rayMaterial.depthTest = false;
       renderer.setMRT(null);

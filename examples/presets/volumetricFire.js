@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Curve } from 'curves';
 import { Easing } from 'eaz';
 import { float, mix, smoothstep } from 'three/tsl';
 import warpNormal from 'examples/assets/images/warp_norm.jpg?url';
@@ -24,6 +25,7 @@ import {
 
 export default async function createVolumetricFire() {
   // #region docs:modules:1
+  // Let heat rise and cool into smoke; keep fine flame structures instead of diffusing them away.
   const gas = new GasSimulation({
     supportSpatialEffects: true,
     collisionOptions: { surfaceThickness: 0.02, bakedFieldResolution: 32 },
@@ -39,7 +41,7 @@ export default async function createVolumetricFire() {
     sourceStrength: 0.016,
     velocitySourceStrength: 0.0045,
     sourceTemperature: 1.2,
-    temperatureOverLifetime: (time) => 1 - time,
+    temperatureOverLifetime: time => 1 - time,
     // Preserve thin structures: strong diffusion rounds the plume into soft smoke lobes.
     scalarDiffusion: 0.00005,
     vorticityStrength: 10,
@@ -68,6 +70,7 @@ export default async function createVolumetricFire() {
   // #endregion docs:modules:1
 
   // #region docs:system:1
+  // Short-lived contributors seed a persistent gas field rather than visible flame sprites.
   const system = new ParticleSystem({
     duration: 10,
     looping: true,
@@ -110,14 +113,11 @@ export default async function createVolumetricFire() {
         frequency: 1.8,
       }),
       new ScaleOverLifetime({
-        scale: (time) => {
-          const size = 1 - 0.8 * time;
-          return new THREE.Vector3(size, size, size);
-        },
+        scale: time => 1 - 0.8 * time,
       }),
       new ColorOverLifetime({
         color: new THREE.Color('white'),
-        alpha: (time) => 1 - THREE.MathUtils.smoothstep(time, 0.65, 1),
+        alpha: new Curve({ 0: 1, 0.65: 1, 1: 0 }),
       }),
     ],
     // #endregion docs:modules:2
@@ -134,18 +134,17 @@ export default async function createVolumetricFire() {
         samplesPerVoxel: 2,
         color: 0xffffff,
         temperatureRange: [0, 1],
-        colorByTemperature: (heat) => {
-          const smoke = new THREE.Color('#62656b');
-          const flame = new THREE.Color('#ff5108');
-          const core = new THREE.Color('#fff4b0');
-          return heat < 0.35 ? smoke.lerp(flame, THREE.MathUtils.smoothstep(heat, 0.08, 0.35))
-            : flame.lerp(core, THREE.MathUtils.smoothstep(heat, 0.35, 1));
-        },
+        colorByTemperature: new Curve({
+          0: new THREE.Color('#62656b'),
+          0.08: new THREE.Color('#62656b'),
+          0.35: new THREE.Color('#ff5108'),
+          1: new THREE.Color('#fff4b0'),
+        }).cast(color => new THREE.Color().setRGB(color.r, color.g, color.b)),
         opacityByTemperature: [0.25, 2],
         // Keep cool smoke externally lit; hot, dense cores retain their transported fire color.
         emissive: 1,
-        emissiveByTemperature: heat => THREE.MathUtils.smoothstep(heat, 0.08, 0.45),
-        emissiveByDensity: density => Math.min(1, density * 8),
+        emissiveByTemperature: new Curve({ 0.08: 0, 0.45: 1 }),
+        emissiveByDensity: new Curve({ 0: [0, Easing.linear], 0.125: [1, Easing.linear] }),
         // Hot gas has distinct flame tongues; smoke uses a gentler, slightly finer mask.
         densityNoiseStrengthByTemperature: [0.25, 1.5],
         densityNoiseContrastByTemperature: [0.5, 1.25],
@@ -163,7 +162,7 @@ export default async function createVolumetricFire() {
       new LightRenderer({
         count: 2,
         ratio: 0.1,
-        brightness: (time) => 4 * (1 - time) ** 2,
+        brightness: time => 4 * Easing.quadratic.in(1 - time),
         rangeMultiplier: 4,
         decay: 1,
         alphaAffectsIntensity: true,
@@ -205,14 +204,12 @@ export default async function createVolumetricFire() {
         frequency: 1.7,
       }),
       new ScaleOverLifetime({
-        scale: (time) => {
-          const size = (0.35 + (1.8 - 0.35) * time) * (1 - Easing.cubic.in(THREE.MathUtils.clamp(time, 0, 1)));
-          return size;
-        },
+        // Expand the shimmer while easing its strength to zero.
+        scale: time => (0.35 + 1.45 * time) * (1 - Easing.cubic.in(time)),
       }),
       new ColorOverLifetime({
-        alpha: (time) => Easing.cubic.in(THREE.MathUtils.clamp(time * 5, 0,
-          1)) * (1 - Easing.cubic.in(THREE.MathUtils.clamp((time - 0.8) * 5, 0, 1))),
+        // Ease in briefly, remain visible, then ease out near death.
+        alpha: new Curve({ 0: 0, 0.2: 1, 0.8: 1, 1: 0 }),
       }),
       new RotationOverLifetime({
         angularVelocity: [-0.45, 0.45],
@@ -256,7 +253,11 @@ createVolumetricFire.metadata = {
   description: 'Flickering volumetric flames, cooling smoke, particle lights and secondary heat distortion.',
   tags: ['gas', 'fire', 'volume', 'lights', 'distortion', 'webgpu'],
   previewSettings: {
-    backend: 'webgpu', duration: 10, scene: checkerboardScene,
-    cameraPosition: [3, 2, 4.5], cameraTarget: [0, 0.8, 0], cameraFov: 45
+    backend: 'webgpu',
+    duration: 10,
+    scene: checkerboardScene,
+    cameraPosition: [3, 2, 4.5],
+    cameraTarget: [0, 0.8, 0],
+    cameraFov: 45,
   },
 };

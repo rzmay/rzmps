@@ -272,6 +272,20 @@ Defaults to Smoothstep, which uses threshold/range.
 
 ***
 
+<a id="densitynoisecacheresolution"></a>
+
+### densityNoiseCacheResolution
+
+```ts
+densityNoiseCacheResolution: number;
+```
+
+Optional base-noise tile resolution. Zero (default) evaluates procedural noise; 64 uses about 2 MiB.
+Reuses a seamless tile, retaining per-sample animation, flow stretching and appearance modifiers.
+The tile is periodic and approximates the unbounded procedural field. WebGPU only.
+
+***
+
 <a id="densitynoisecontrast"></a>
 
 ### densityNoiseContrast

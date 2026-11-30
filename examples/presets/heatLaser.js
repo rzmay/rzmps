@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { Curve } from 'curves';
 import { Easing } from 'eaz';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { batchColor, float, If, mix, texture, uint, vec3 } from 'three/tsl';
+import { batchColor, color, float, If, mix, texture, uint, vec3 } from 'three/tsl';
 import {
   Collision,
   ColorOverLifetime,
@@ -10,6 +11,7 @@ import {
   DecalRenderer,
   Emitter,
   EmissionShape,
+  EmissionSource,
   ForceOverLifetime,
   GasModule,
   GasSimulation,
@@ -44,14 +46,17 @@ export default async function createHeatLaser() {
     enabled: true,
     power: 1,
     beamWidth: 0.2,
-    sparkRate: 1,
-    debrisRate: 1,
-    burnSize: 0.8,
-    minDistance: 0.035,
-    maxStretch: 4,
+    sparkRate: 2,
+    debrisRate: 8,
+    burnSize: 1.6,
+    reheatRadius: 0.1,
+    rateOverDistance: 2,
+    overlap: 0,
+    stretch: 4,
+    maxStretch: 8,
     beamLengthPadding: 0.3,
     baseLifetime: 8,
-    maxDecals: 2 ** 11,
+    maxDecals: 2 ** 8,
     smokeAmount: 1,
     temperature: 1.2,
   };
@@ -67,7 +72,7 @@ export default async function createHeatLaser() {
   const pointer = new THREE.Vector2(),
     raycaster = new THREE.Raycaster();
   const sweep = createHeatLaserSweep();
-  const { from: sweepStart, to: previous } = sweep;
+  const { to: previous } = sweep;
   const direction = new THREE.Vector3();
   let elapsed = 0,
     activeScene,
@@ -77,6 +82,9 @@ export default async function createHeatLaser() {
     reheatCount = 0;
 
   // #region docs:renderers:beam
+  // Keep the beam evenly bright along its body, fading the radial texture only at its ends.
+  const textureStretch = TrailRenderer.TextureStretch.CapLength(0.4);
+
   // A white-hot core sells concentrated energy; a wider orange halo makes it glow.
   const glowMaterial = new THREE.MeshBasicMaterial({
     color: '#ff3104',
@@ -100,6 +108,7 @@ export default async function createHeatLaser() {
     mode: TrailMode.Ribbon,
     ribbonCount,
     texture: haloTexture,
+    textureStretch,
     width: controls.beamWidth * 4,
     material: glowMaterial,
     inheritParticleColor: false,
@@ -108,6 +117,7 @@ export default async function createHeatLaser() {
   const core = new TrailRenderer({
     mode: TrailMode.Ribbon,
     ribbonCount,
+    textureStretch,
     width: controls.beamWidth / ribbonCount,
     material: coreMaterial,
     inheritParticleColor: false,
@@ -127,9 +137,10 @@ export default async function createHeatLaser() {
     // #region docs:emitters:anchors
     emitters: new Emitter({
       tags: ['laser-beam'],
-      source: EmissionShape.Sphere(0.001, 8, 6),
+      // Keep collision rays on one line; render-time noise supplies the visible beam width and jaggedness.
+      source: EmissionShape.Sphere({ source: EmissionSource.Vertices }, 0, 3, 2),
       rate: () => (controls.enabled ? beamRate : 0),
-      radialSpeed: 0.08,
+      radialSpeed: 0,
       initialValues: {
         position: origin,
         velocity: () => direction.clone().multiplyScalar(beamSpeed),
@@ -152,6 +163,8 @@ export default async function createHeatLaser() {
   scorchMap.colorSpace = THREE.SRGBColorSpace;
   const burn = texture(burnMap);
   const burnMaterial = new MeshStandardNodeMaterial({
+    // Reject transparent texture padding before lighting, while retaining the soft visible edges.
+    alphaTest: 1e-8,
     roughness: 0.98,
     transparent: true,
     depthWrite: false,
@@ -160,10 +173,26 @@ export default async function createHeatLaser() {
     polygonOffsetUnits: -2,
   });
 
+  // Join each scheduled placement to the last actual mark, including samples inserted along a long sweep.
+  const brokenStrokes = new WeakSet();
+  const warpStroke = (renderer, particle, ray, hit) => {
+    const last = brokenStrokes.delete(renderer) ? undefined : renderer.decals.at(-1);
+    const from = last?.receiver === hit.object ? hit.object.localToWorld(last.position.clone()) : hit.point;
+    return DecalRenderer.Warp.FromPoints(
+      from,
+      hit.point,
+      controls.maxStretch,
+      controls.stretch,
+      controls.overlap,
+    )(particle, ray, hit);
+  };
+
   // Glowing burn marks show active heat; a separate dark scorch layer leaves a visible damage trail.
   burnMaterial.colorNode = vec3(0.08, 0.025, 0.01);
   burnMaterial.opacityNode = burn.a;
-  burnMaterial.emissiveNode = vec3(3, 0.3, 0.01).mul(burn.a).mul(batchColor.r.pow(2));
+  const burnHeat = batchColor.r.clamp(0, 1);
+  const burnGlow = mix(color('#ff5108'), color('#fff4b0'), burnHeat);
+  burnMaterial.emissiveNode = burnGlow.mul(8).mul(burn.a).mul(burnHeat.pow(2));
   const burns = new DecalRenderer(burnMaterial, {
     tags: ['laser-beam'],
     onSpawn: false,
@@ -173,11 +202,10 @@ export default async function createHeatLaser() {
       parameters.lifetime = controls.baseLifetime;
       return parameters;
     },
-    // Overlap neighboring marks into a continuous hot stroke while keeping texture variation.
-    warp: (particle, ray, hit) =>
-      DecalRenderer.Warp.FromPoints(sweepStart, previous, controls.maxStretch, 4)(particle, ray, hit),
+    // Join the fading edges of neighboring burns without stretching tiny beam-noise segments.
+    warp: (particle, ray, hit) => warpStroke(burns, particle, ray, hit),
     rotation: () => Math.random() * Math.PI * 2,
-    minDistance: controls.minDistance,
+    rateOverDistance: controls.rateOverDistance,
     maxDecals: controls.maxDecals,
     depth: 0.2,
     offset: 0.008,
@@ -186,11 +214,12 @@ export default async function createHeatLaser() {
     inheritAlpha: 0,
     inheritMaterial: false,
     emissionTags: ['laser-burn'],
-    opacity: age => 1 - THREE.MathUtils.smoothstep(age, 0.6, 1),
+    opacity: new Curve({ 0: 1, 0.6: 1, 1: 0 }),
   });
-  // Keep the damage wider, dimmer and less stretched than the molten-looking burn layer.
+  // Keep damage wider and dimmer; only appreciable gaps extend its footprint.
   const scorchMaterial = new THREE.MeshStandardMaterial({
     map: scorchMap,
+    alphaTest: 1e-8,
     roughness: 0.98,
     transparent: true,
     depthWrite: false,
@@ -207,8 +236,8 @@ export default async function createHeatLaser() {
     rotation: () => Math.random() * Math.PI * 2,
     size: 1.15,
     lifetime: () => controls.baseLifetime,
-    warp: DecalRenderer.Warp.FromPoints(sweepStart, previous, 1.15, 1.1),
-    minDistance: controls.minDistance,
+    warp: (particle, ray, hit) => warpStroke(scorches, particle, ray, hit),
+    rateOverDistance: controls.rateOverDistance,
     maxDecals: controls.maxDecals,
     depth: 0.3,
     offset: 0.004,
@@ -222,27 +251,41 @@ export default async function createHeatLaser() {
 
   // #region docs:events
   const lifetimeHeat = source => Easing.cubic.in(Math.max(0, 1 - source.age / source.lifetime));
+  const collidedBeams = new Set();
   const unsubscribe = system.onEvent('collision', event => {
     const hit = event.data;
     if (!controls.enabled || !hit?.object || !hit.normal || !event.source?.tags?.includes('laser-beam')) return;
+    collidedBeams.add(event.source.id);
     collisionCount++;
-    // Keep a stationary hit hot instead of piling new marks on the same spot.
-    const renderer = event.origin.renderers.find(view => view instanceof DecalRenderer);
+    // Refresh the contacted glow and damage while distance-based placement continues independently.
     const local = hit.object.worldToLocal(hit.point.clone());
-    const overlapping = renderer
-      ?.queryDecals(hit.object, hit.point, controls.burnSize * controls.maxStretch, hit.normal)
-      .find(decal => {
-        if (!decal.geometry.boundingBox) decal.geometry.computeBoundingBox();
-        return decal.geometry.boundingBox.distanceToPoint(local) < 0.035;
-      });
-    if (overlapping) {
-      // Restart cooling and add a short, hotter burst at the contacted mark.
+    const coversHit = decal => {
+      if (!decal.geometry.boundingBox) decal.geometry.computeBoundingBox();
+      return decal.geometry.boundingBox.distanceToPoint(local) < 0.035;
+    };
+
+    const radius = controls.burnSize * controls.reheatRadius;
+    for (const renderer of [burns, scorches]) {
+      const overlapping = renderer.queryDecals(hit.object, hit.point, radius, hit.normal).find(coversHit);
+      if (!overlapping) continue;
+
       overlapping.age = 0;
       overlapping.lifetime = controls.baseLifetime;
-      overlapping.source?.emitEvent('reheat');
-      reheatCount++;
+      if (renderer === burns) {
+        overlapping.source?.emitEvent('reheat');
+        reheatCount++;
+      }
     }
-    sweep.contact(hit, burns.decals, overlapping);
+    sweep.contact(hit);
+  });
+  // A beam that expires in open space ends the current surface stroke, including its warp history.
+  const unsubscribeDeath = system.onEvent('death', event => {
+    if (!event.source?.tags?.includes('laser-beam')) return;
+    if (collidedBeams.delete(event.source.id)) return;
+    for (const renderer of [burns, scorches]) {
+      renderer.resetDistanceEmission();
+      brokenStrokes.add(renderer);
+    }
   });
   // Listen for reheating before attaching the renderers that place new marks.
   system.addRenderer(burns);
@@ -282,7 +325,7 @@ export default async function createHeatLaser() {
     return new THREE.Vector3(0.2 + Math.sin(phase) * 1.1, 0, 2.4);
   };
   system.addModule(
-    new Module(() => {}, {
+    new Module(() => { }, {
       prepare: context => {
         const dt = context.deltaTime;
         elapsed += dt;
@@ -328,7 +371,7 @@ export default async function createHeatLaser() {
         direction.copy(smoothedTarget).sub(origin).normalize();
         halo.width = controls.beamWidth * 4;
         core.width = controls.beamWidth / ribbonCount;
-        burns.minDistance = scorches.minDistance = controls.minDistance;
+        burns.rateOverDistance = scorches.rateOverDistance = controls.rateOverDistance;
         burns.maxDecals = scorches.maxDecals = controls.maxDecals;
       },
     }),
@@ -348,6 +391,7 @@ export default async function createHeatLaser() {
         scrollSpeed: 3,
         offset: new THREE.Vector3(ribbon * 31.416, 0, 0),
         condition: core.RibbonCondition(ribbon),
+        conditionGPU: core.RibbonConditionGPU(ribbon),
       }),
     );
   }
@@ -366,7 +410,7 @@ export default async function createHeatLaser() {
         sweep.receiver &&
         sweep.age <= 0.1 &&
         particle.position.distanceToSquared(origin) >
-          (previous.distanceTo(origin) + Math.max(0, controls.beamLengthPadding)) ** 2,
+        (previous.distanceTo(origin) + Math.max(0, controls.beamLengthPadding)) ** 2,
     }),
   );
   // #endregion docs:modules:beamCollision
@@ -376,6 +420,7 @@ export default async function createHeatLaser() {
   // #region docs:emitters:sparks
   // Short, bright sparks make contact feel energetic without becoming another flame source.
   const sparks = new ParticleSystem({
+    // Keep these short contact trails aligned with the CPU beam even when gas work backs up the GPU queue.
     gpuProcessing: false,
     simulationSpace: SimulationSpace.World,
     maxParticles: 16384,
@@ -384,27 +429,31 @@ export default async function createHeatLaser() {
     gravityModifier: 1,
     emitters: new Emitter({
       source: EmissionShape.Sphere(0.025),
-      radialSpeed: [1, 6],
+      radialSpeed: [0.1, 3],
       bursts: { time: 0, count: () => Math.round((3 + Math.random() * 5) * controls.sparkRate) },
       initialValues: {
         lifetime: [0.2, 0.8],
         speed: [0.7, 1.6],
         mass: 0.01,
-        scale: new THREE.Vector3(0.025, 0.1, 0.025),
+        scale: [0.02, 0.1],
         velocity: new THREE.Vector3(0, 4, 0),
         color: '#fff1bc',
       },
     }),
     modules: [
       new Collision({ bounce: 0.35, dampen: 0.25, lifetimeLoss: 0.2 }),
-      new ColorOverLifetime({ color: ['#fff4c4', '#ff2b03'], alpha: time => (1 - time) ** 1.5 }),
+      new ColorOverLifetime({ color: ['#fff4c4', '#ff2b03'] }),
+      new ScaleOverLifetime({ scale: Easing.cubic.out }),
     ],
     renderers: [
       new TrailRenderer({
-        lifetime: 0.06,
-        width: 0.012,
-        material: new THREE.MeshBasicMaterial({
+        lifetime: 0.1,
+        width: 1,
+        sizeAffectsWidth: true,
+        texture: Textures.Simple,
+        material: new THREE.MeshStandardMaterial({
           color: '#ffad32',
+          emissive: '#ffad32',
           blending: THREE.AdditiveBlending,
           transparent: true,
           depthWrite: false,
@@ -450,7 +499,6 @@ export default async function createHeatLaser() {
     .sort((a, b) => a - b);
   const collisionDiameter = thicknesses[Math.floor(thicknesses.length / 2)] ?? 0.03;
   const debris = new ParticleSystem({
-    gpuProcessing: false,
     simulationSpace: SimulationSpace.World,
     maxParticles: 8192,
     duration: 0.08,
@@ -480,7 +528,7 @@ export default async function createHeatLaser() {
         speedRange: [0.25, 1],
         angularVelocity: [0, new THREE.Vector3(20, 40, 10)],
       }),
-      new ColorOverLifetime({ alpha: time => 1 - THREE.MathUtils.smoothstep(time, 0.8, 1) }),
+      new ColorOverLifetime({ alpha: new Curve({ 0: 1, 0.8: 1, 1: 0 }) }),
     ],
     renderers: new MeshRenderer({ mesh: fragments, maxParticles: 8192, textureCopyQuality: 1 }),
   });
@@ -512,9 +560,9 @@ export default async function createHeatLaser() {
       maxVolumeQuality: 8,
     },
     pressureIterations: 12,
-    sourceStrength: 0.3,
+    sourceStrength: 0.8,
     velocitySourceStrength: 0.018,
-    externalForce: new THREE.Vector3(-0.12, 0.1, 0),
+    externalForce: new THREE.Vector3(-0.5, 0, 0),
     densityDissipation: 1.6,
     temperatureDissipation: 4,
     colorDissipation: 1.6,
@@ -537,24 +585,7 @@ export default async function createHeatLaser() {
   // #region docs:modules:cooling
   // New emissions start hot at fresh burns, then become cooler and thinner as those marks age.
   const coolingBurnGas = new GasModule({
-    initialize(particles, emission) {
-      if (particles.length === 0) return;
-      let heat = 0,
-        temperature = 0,
-        count = 0;
-      for (const particle of particles) {
-        const source = particle.source;
-        if (!source) continue;
-        const cooling = lifetimeHeat(source);
-        heat += cooling;
-        temperature += cooling * (particle.tags?.includes('laser-reheat') ? 2 : 1);
-        count++;
-      }
-      // Orphaned particles stop depositing gas when their burn source has expired or been removed.
-      const cooling = count > 0 ? heat / count : 0;
-      emission.temperature *= count > 0 ? temperature / count : 0;
-      emission.density *= cooling;
-    },
+    initialize: Module.CPU_UNSUPPORTED,
     initializeGPU(particles, emission) {
       const heat = float(0).toVar(),
         temperature = float(0).toVar(),
@@ -578,8 +609,9 @@ export default async function createHeatLaser() {
 
   // #region docs:modules:spread
   // Fresh, hot burns spread gas outward; cool marks release a gentler plume.
-  const gasSpread = new Module(() => {}, {
-    modifyGPU: () => {},
+  const gasSpread = new Module(Module.CPU_UNSUPPORTED, {
+    modifyGPU: () => { },
+    // Registered decal sources stage births on the CPU before uploading them to the GPU simulation.
     initializeParticle(particle, { source }) {
       const heat = source ? (lifetimeHeat(source) * controls.temperature) / 1.2 : 0;
       const radial = THREE.MathUtils.lerp(0.25, 1.5, THREE.MathUtils.clamp(heat, 0, 1));
@@ -592,11 +624,11 @@ export default async function createHeatLaser() {
       const source = context.source;
       const heat = source
         ? float(1)
-            .sub(source.realtime.div(1000).div(source.lifetime))
-            .clamp(0, 1)
-            .pow(3)
-            .mul(controls.temperature / 1.2)
-            .clamp(0, 1)
+          .sub(source.realtime.div(1000).div(source.lifetime))
+          .clamp(0, 1)
+          .pow(3)
+          .mul(controls.temperature / 1.2)
+          .clamp(0, 1)
         : float(0);
       particle.velocity.assign(
         particle.velocity
@@ -616,40 +648,40 @@ export default async function createHeatLaser() {
     opacity: 0.75,
     threshold: 0.025,
     range: 0.02,
-    steps: 160,
+    steps: 128,
     samplesPerVoxel: 2,
     temperatureRange: [0, 1],
-    opacityByTemperature: heat => THREE.MathUtils.lerp(0.45, 2, THREE.MathUtils.smoothstep(heat, 0.1, 0.8)),
+    opacityByTemperature: new Curve({ 0.1: 0.45, 0.8: 2 }),
     emissive: 1,
-    emissiveByTemperature: heat => THREE.MathUtils.smoothstep(heat, 0.08, 0.45),
-    emissiveByDensity: density => Math.min(1, density * 8),
-    colorByTemperature: heat => {
-      const smoke = new THREE.Color('#686b70'),
-        flame = new THREE.Color('#ff5108');
-      return heat < 0.35
-        ? smoke.lerp(flame, THREE.MathUtils.smoothstep(heat, 0.08, 0.35))
-        : flame.lerp(new THREE.Color('#fff4b0'), THREE.MathUtils.smoothstep(heat, 0.35, 1));
-    },
+    emissiveByTemperature: new Curve({ 0.08: 0, 0.45: 1 }),
+    emissiveByDensity: new Curve({ 0: [0, Easing.linear], 0.125: [1, Easing.linear] }),
+    colorByTemperature: new Curve({
+      0: new THREE.Color('#686b70'),
+      0.08: new THREE.Color('#686b70'),
+      0.2: new THREE.Color('#ff5108'),
+      1: new THREE.Color('#fff4b0'),
+    }).cast(color => new THREE.Color().setRGB(color.r, color.g, color.b)),
     densityNoiseStrength: 1,
     densityNoiseContrast: 2,
-    densityNoiseFrequency: 1,
-    densityNoiseSpeed: 4,
+    densityNoiseFrequency: 2,
+    densityNoiseSpeed: 6,
     densityNoiseOctaves: 1,
-    densityNoiseStrengthByTemperature: [0.25, 1.5],
-    densityNoiseContrastByTemperature: [0.5, 1.25],
-    densityNoiseFrequencyByTemperature: [1.25, 2],
-    densityNoiseStretch: 0.25,
+    densityNoiseStrengthByTemperature: [0.25, 2],
+    densityNoiseContrastByTemperature: [0.5, 5],
+    densityNoiseFrequencyByTemperature: [1.25, 4],
+    densityNoiseStretch: 1.25,
     densityNoiseStretchByTemperature: [1, 0.1],
     densityNoiseStretchBySpeed: [0, 1],
+    dynamicResolution: false,
   });
   // #endregion docs:renderers:gas
 
   // #region docs:renderers:lights
-  // Light nearby surfaces with two warm lights; the volume supplies its own visible flame color.
+  // Light nearby surfaces with warm lights; the volume supplies its own visible flame color.
   const flameLights = new LightRenderer({
-    count: 2,
-    brightness: 4,
-    distance: 6,
+    count: 8,
+    brightness: 8,
+    distance: 12,
     decay: 1,
     rangeMultiplier: 4,
     alphaAffectsIntensity: true,
@@ -667,7 +699,6 @@ export default async function createHeatLaser() {
   // #region docs:emitters:gas
   // Give every accepted burn its own ongoing plume, with extra hot emission while the beam reheats it.
   const fumes = new ParticleSystem({
-    gpuProcessing: true,
     simulationSpace: SimulationSpace.World,
     maxParticles: 65536,
     initialCapacity: 4096,
@@ -680,7 +711,7 @@ export default async function createHeatLaser() {
         sourceTags: ['laser-burn'],
         source: EmissionShape.Sphere(0.12),
         rate: 5,
-        radialSpeed: 0.7,
+        radialSpeed: 1,
         initialValues: {
           position: new THREE.Vector3(0, 0.25, 0),
           lifetime: 0.7,
@@ -717,7 +748,7 @@ export default async function createHeatLaser() {
       new ForceOverLifetime({ force: new THREE.Vector3(0, 0.35, 0) }),
       new TransformByNoise({ strength: new THREE.Vector3(0.35, 0.12, 0.35), frequency: 1.8 }),
       new ScaleOverLifetime({ scale: time => 1 - 0.8 * time }),
-      new ColorOverLifetime({ alpha: time => 1 - THREE.MathUtils.smoothstep(time, 0.65, 1) }),
+      new ColorOverLifetime({ alpha: new Curve({ 0: 1, 0.65: 1, 1: 0 }) }),
     ],
     renderers: [volume, flameLights],
   });
@@ -753,8 +784,10 @@ export default async function createHeatLaser() {
       };
     },
   };
+  system.userData.controls = controls;
   system.addEventListener('destroyed', () => {
     unsubscribe();
+    unsubscribeDeath();
     canvas?.removeEventListener('pointermove', movePointer);
     burnMaterial.dispose();
     scorchMaterial.dispose();
@@ -771,37 +804,21 @@ export default async function createHeatLaser() {
 }
 
 // #region docs:helpers:sweep
-// Bridge accepted burn marks; reheating makes the contacted mark the next anchor.
+// Keep a recent contact point so old beam segments stop at a newly encountered surface.
 export function createHeatLaserSweep() {
   return {
-    from: new THREE.Vector3(),
     to: new THREE.Vector3(),
     receiver: undefined,
     age: Infinity,
-    anchor: undefined,
-    latest: undefined,
     reset() {
       this.receiver = undefined;
       this.age = Infinity;
-      this.anchor = this.latest = undefined;
-      this.from.copy(this.to);
     },
     advance(deltaTime, enabled = true) {
       this.age += deltaTime;
       if (!enabled) this.reset();
     },
-    contact(hit, decals = [], reheated) {
-      // Never connect different receivers or bridge an interruption in contact.
-      const latest = decals.at(-1);
-      if (this.receiver !== hit.object || this.age > 0.1) this.anchor = undefined;
-      else if (latest !== this.latest) this.anchor = latest;
-      this.latest = latest;
-      if (reheated) this.anchor = reheated;
-      this.from.copy(hit.point);
-      if (this.anchor?.receiver === hit.object && decals.includes(this.anchor) && this.anchor.emissionTransform) {
-        this.anchor.receiver.updateWorldMatrix(true, false);
-        this.from.setFromMatrixPosition(this.anchor.emissionTransform).applyMatrix4(this.anchor.receiver.matrixWorld);
-      }
+    contact(hit) {
       this.to.copy(hit.point);
       this.receiver = hit.object;
       this.age = 0;

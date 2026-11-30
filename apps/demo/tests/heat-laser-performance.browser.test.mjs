@@ -58,7 +58,7 @@ test('heat laser floor/wall emissions, occupancy and focused stage timings', { t
         currentCase = name;
         demo.aimAt(target);
         const before = born, beforeCollisions = collisions, beforePipelines = window.laser.pipelineBuilds();
-        let belowFloor = 0, peak = 0;
+        let belowFloor = 0, peak = 0, debrisParticles = [];
         for (let frame = 0; frame < 240; frame++) {
           await new Promise(requestAnimationFrame);
           recording = frame >= 180;
@@ -75,9 +75,13 @@ test('heat laser floor/wall emissions, occupancy and focused stage timings', { t
           }
           if (recording) rawFrames.push(performance.now() - started);
           if (timed) cases.push({ scene: name, gpu: await timer.finish() });
-          peak = Math.max(peak, debris.particles.filter(p => p.alive).length);
-          belowFloor += debris.particles.filter(p => p.alive && p.position.y < -0.1).length;
-          system.benchmarks.frame();
+          peak = Math.max(peak, debris.liveParticleCount);
+          // Sample GPU state outside the timed submission; the CPU particle array is not authoritative.
+          if (frame % 30 === 0 || frame === 239) {
+            const samples = await debris.selectiveReadback(Infinity, ['position', 'velocity']);
+            debrisParticles = samples.filter(sample => sample.valid).map(sample => sample.particle);
+            belowFloor += debrisParticles.filter(particle => particle.position.y < -0.1).length;
+          }
         }
         const counters = await gasSystem.gpuSimulation._gpuAllocationBuffer.readback(renderer);
         const buffers = gasSystem.gpuParticleBuffers;
@@ -88,7 +92,7 @@ test('heat laser floor/wall emissions, occupancy and focused stage timings', { t
           pipelineBuilds: window.laser.pipelineBuilds() - beforePipelines,
           residentBricks: demo.gas.brickDiagnostics.resident, cellWidth: demo.gas.cellSize,
           born: born - before, collisions: collisions - beforeCollisions,
-          peak, belowFloor, particles: debris.particles.slice(0, 4).map(p => ({
+          peak, belowFloor, particles: debrisParticles.slice(0, 4).map(p => ({
             position: p.position.toArray(), velocity: p.velocity.toArray() })),
           collisionRadius: debris.modules.find(module => 'radiusScale' in module)?.radiusScale,
           occupancy: gasSystem.gpuBufferStats,

@@ -1034,7 +1034,7 @@ generateNoise(particle): ParticleNoiseValues;
 
 #### Returns
 
-[`ParticleNoiseValues`](../Supporting-Types/interfaces/ParticleNoiseValues-1.md)
+[`ParticleNoiseValues`](../interfaces/ParticleNoiseValues.md)
 
 #### Inherited from
 
@@ -1062,7 +1062,7 @@ generateNoiseGPU(particle, time?): GPUParticleNoiseValues;
 
 #### Returns
 
-[`GPUParticleNoiseValues`](../Supporting-Types/interfaces/GPUParticleNoiseValues.md)
+[`GPUParticleNoiseValues`](../interfaces/GPUParticleNoiseValues.md)
 
 #### Inherited from
 

@@ -7,12 +7,17 @@
 
 <div class="example-tags" aria-label="Example tags"><span class="example-tag">fluid</span> <span class="example-tag">liquid</span> <span class="example-tag">flip</span> <span class="example-tag">surface</span> <span class="example-tag">spray</span> <span class="example-tag">foam</span> <span class="example-tag">webgpu</span></div>
 
-A pouring liquid with a reconstructed water surface, ballistic spray and surface-attached foam.
+We want a vessel that visibly fills with blue water and pours when tipped. The liquid should read as
+one continuous surface, with fine droplets where it breaks apart and pale bubbles on agitated,
+upward-facing areas. Those cues use three systems: bulk FLIP markers, ballistic spray, and attached foam.
 
 ![Example preview](https://rzmps.rzmay.com/docs/previews/flipFluid.png)
 
 ## Particle System Configuration
 
+### Let the vessel fill before trying to pour
+
+Long-lived markers let water accumulate; a short-lived fountain would disappear before the teapot fills.
 This GPU-only preset needs an initialized native WebGPU renderer. The parent system owns the FLIP
 solver, surface renderer and secondary systems; update the parent once per frame. Its 32,000-particle
 limit and thirty-second marker lifetimes allow liquid to accumulate while the emitter keeps running.
@@ -25,7 +30,7 @@ can be disabled in Scene Settings. Switching particle presets in an already sele
 that scene, so the solver also works with other scenes' automatically collected geometry.
 
 
-[Source: system:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L86)
+[Source: system:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L93)
 
 ```js
   const system = new ParticleSystem({
@@ -50,17 +55,15 @@ that scene, so the solver also works with other scenes' automatically collected 
         },
       }),
     ],
-    modules: [
-      flip,
-    ],
-    renderers: [
-      liquidSurface,
-    ],
+    modules: [flip],
+    renderers: [liquidSurface],
   });
 ```
 
 
 ## Emitters
+
+### Keep the inlet narrow and gentle
 
 A small sphere emits 450 markers per second with 0.085-unit scale, blue color and a gentle downward
 initial velocity. Low radial speed keeps the inlet narrow. Marker scale participates in the solver's
@@ -68,7 +71,7 @@ rest-spacing model as well as surface support; changing it affects packing, not 
 The teapot scene positions the source above the opening while the container tips beneath it.
 
 
-[Source: emitters:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L93)
+[Source: emitters:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L100)
 
 ```js
     emitters: [
@@ -92,7 +95,10 @@ The teapot scene positions the source above the opening while the container tips
 
 ## Modules
 
-`FLIPSimulation` collects scene colliders through `collisionOptions`, using the same membership
+### Keep one solver responsible for the bulk water
+
+The bulk liquid must interact with the vessel without separate collision modules pulling markers in
+competing directions. `FLIPSimulation` collects scene colliders through `collisionOptions`, using the same membership
 settings as the Three.js collision backends. The occupancy bake is 96 texels wide to preserve the
 teapot's narrow spout. Bulk markers use the fluid solver's collision path; there is no separate
 `Collision` module competing with it on the parent system.
@@ -108,9 +114,10 @@ killing markers at ordinary intermediate growth edges. Renderer reconstruction h
 quality controls below; raising one does not automatically raise the other.
 
 
-[Source: modules:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L25)
+[Source: modules:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L27)
 
 ```js
+  // Preserve a flowing body of water while correcting compressed markers and respecting the vessel.
   const flip = new FLIPSimulation({
     // Use the same membership settings accepted by Three's collision backends.
     collisionOptions: {
@@ -141,7 +148,9 @@ quality controls below; raising one does not automatically raise the other.
 
 ## Renderers
 
-`SurfaceRenderer` reconstructs a mesh from the markers instead of drawing individual liquid sprites.
+### Turn markers into a continuous, responsive water surface
+
+Individual marker sprites would expose the simulation's spacing. `SurfaceRenderer` reconstructs a mesh from the markers instead of drawing individual liquid sprites.
 Its 0.0625-unit voxel size, anisotropic support and light field/mesh smoothing balance small streams
 against a stable surface. The GUI's **Extraction** control switches between the built-in Surface Nets
 and Marching Cubes methods. Reconstruction quality changes geometric detail, not pressure quality.
@@ -154,9 +163,10 @@ does not create foam-like shading. `flow.noiseSpeed` controls normal-noise anima
 under **Material → Flow**. Material settings can change without rebuilding the liquid solver.
 
 
-[Source: renderers:surface](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L53)
+[Source: renderers:surface](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L56)
 
 ```js
+  // Reconstruct a continuous water surface instead of exposing the individual liquid markers.
   const liquidSurface = new SurfaceRenderer({
     bounds: new THREE.Box3(new THREE.Vector3(-8, -8, -8), new THREE.Vector3(8, 8, 8)),
     voxelSize: 0.0625,
@@ -182,8 +192,11 @@ under **Material → Flow**. Material settings can change without rebuilding the
         deformationRange: [0.5, 6],
         vorticityRange: [4, 20],
       },
-      transmission: 0.9, thickness: 0.3, ior: 1.333,
-      attenuationColor: new THREE.Color('#b7e4ee'), attenuationDistance: 3,
+      transmission: 0.9,
+      thickness: 0.3,
+      ior: 1.333,
+      attenuationColor: new THREE.Color('#b7e4ee'),
+      attenuationDistance: 3,
     }),
   });
 
@@ -192,49 +205,58 @@ under **Material → Flow**. Material settings can change without rebuilding the
 
 ## Spray
 
+We want droplets where fast water separates, not a spray burst from every resting marker.
 `FLIPSimulation.SprayCondition` supplies the subsystem's `shouldEmitGPU` predicate. It selects moving,
 partly isolated parent markers using age, speed and neighborhood support. This is an emission selector,
 not a second liquid solver. The child inherits initial velocity but supplies its own scale, lifetime,
 color and alpha. It shrinks, fades in/out and dies on collision. Additive soft sprites use the existing
-spray alpha-map texture so droplets blend with the water and opaque geometry.
+spray alpha-map texture so droplets blend with the water and opaque geometry. A callable `Curve`
+with explicit `Easing.linear` gives the brief fade-in; multiplying by `1 - time` supplies the lifetime
+tail. Explicit linear easing preserves the intended ramp instead of accepting the curve's default easing.
 
 
-[Source: spray](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L124)
+[Source: spray](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L127)
 
 ```js
+  // A quick linear fade-in hides individual births; the lifetime tail removes spent droplets.
+  const sprayFadeIn = new Curve({ 0: [0, Easing.linear], 0.15: [1, Easing.linear] });
   const spray = new ParticleSystem({
     maxParticles: 4000,
     duration: 0,
     looping: true,
     gravity: new THREE.Vector3(0, -5.2, 0),
     gravityModifier: 1,
-    emitters: [new Emitter({
-      source: EmissionShape.Sphere(0.015, 8, 4),
-      rate: 50,
-      radialSpeed: [0.1, 0.4],
-      initialValues: {
-        lifetime: [0.5, 1],
-        scale: [0.15, 0.75],
-        color: new THREE.Color('white'),
-        alpha: [0.08, 0.15],
-        rotation: [new THREE.Vector3(), new THREE.Vector3(0, 0, Math.PI * 2)],
-        angularVelocity: [new THREE.Vector3(0, 0, -0.5), new THREE.Vector3(0, 0, 0.5)],
-      },
-    })],
+    emitters: [
+      new Emitter({
+        source: EmissionShape.Sphere(0.015, 8, 4),
+        rate: 50,
+        radialSpeed: [0.1, 0.4],
+        initialValues: {
+          lifetime: [0.5, 1],
+          scale: [0.15, 0.75],
+          color: new THREE.Color('white'),
+          alpha: [0.08, 0.15],
+          rotation: [new THREE.Vector3(), new THREE.Vector3(0, 0, Math.PI * 2)],
+          angularVelocity: [new THREE.Vector3(0, 0, -0.5), new THREE.Vector3(0, 0, 0.5)],
+        },
+      }),
+    ],
     modules: [
       new ScaleOverLifetime({ scale: time => 1 - 0.7 * time }),
-      new ColorOverLifetime({ alpha: time => Math.min(1, time / 0.15) * (1 - time) }),
+      new ColorOverLifetime({ alpha: time => sprayFadeIn(time) * (1 - time) }),
       // The soft sprite is larger than the droplet's collision footprint.
       new Collision({ lifetimeLoss: 1, radiusScale: 0.1 }),
     ],
-    renderers: [new SpriteRenderer(Textures.Default, {
-      alphaMap: sprayAlpha,
-      softParticleDistance: 0.2,
-      materialOptions: {
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-      },
-    })],
+    renderers: [
+      new SpriteRenderer(Textures.Default, {
+        alphaMap: sprayAlpha,
+        softParticleDistance: 0.2,
+        materialOptions: {
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        },
+      }),
+    ],
   });
   spray.name = 'Liquid Spray';
 
@@ -253,8 +275,8 @@ spray alpha-map texture so droplets blend with the water and opaque geometry.
       maximumNeighbors: 50,
       neighborRadius: 1.5,
       spatialGridOptions: {
-        ...flip.spatialGridOptions
-      }
+        ...flip.spatialGridOptions,
+      },
     }),
   });
 
@@ -263,67 +285,84 @@ spray alpha-map texture so droplets blend with the water and opaque geometry.
 
 ## Attached foam
 
-`FLIPSimulation.FoamCondition` uses `minimumDeformity: 0.5` and the surface renderer's GPU sampler to
+Foam should stay on churning water instead of behaving like falling spray. It also needs to read as
+small clusters rather than large isolated bubbles. `FLIPSimulation.FoamCondition` uses `minimumDeformity: 0.5` and the surface renderer's GPU sampler to
 select active free-surface sources. An additional world-space normal test excludes downward-facing
 surfaces. `SurfaceAttachment` keeps foam near the same reconstructed liquid surface and inherits its
 motion; detached particles die. These particles use bubble-style lit sprites with existing transmission
 and distortion textures. Distortion scales with particle size, and renderer children fill out clusters
-without increasing simulation counts. Texture resources are disposed with the foam subsystem.
+without increasing simulation counts. The same brief linear fade-in and lifetime tail soften births and deaths. These callbacks receive
+normalized particle age, whereas the foam's lifetime range randomly chooses a duration at birth.
+Texture resources are disposed with the foam subsystem.
 
 The liquid, spray and foam remain separate named systems in the profiler. For custom secondary effects,
 reuse the ordinary subsystem eligibility and attachment APIs rather than adding another effect system.
 See [surface attachment](https://rzmps.rzmay.com/docs/guides/surface-attachment.html) and [subsystems](https://rzmps.rzmay.com/docs/guides/subsystems.html).
 
 
-[Source: foam](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L191)
+[Source: foam](https://github.com/rzmay/rzmps/blob/develop/examples/presets/flipFluid.js#L200)
 
 ```js
   // Borrow bubble shading while retaining the liquid's surface attachment and emission rules.
   const foamTransmission = new THREE.TextureLoader().load(Textures.Simple);
   const foamDistortion = new THREE.TextureLoader().load(bubbleNormal);
+  const foamFadeIn = new Curve({ 0: [0, Easing.linear], 0.15: [1, Easing.linear] });
   const foam = new ParticleSystem({
-    maxParticles: 6000, duration: 0, looping: true,
+    maxParticles: 6000,
+    duration: 0,
+    looping: true,
     gravityModifier: 0,
-    emitters: [new Emitter({
-      source: EmissionShape.Sphere(0.015, 8, 4), rate: 20,
-      initialValues: {
-        lifetime: [2.5, 5],
-        scale: [0.02, 0.08],
-        color: new THREE.Color('#ffffff'),
-      },
-    })],
+    emitters: [
+      new Emitter({
+        source: EmissionShape.Sphere(0.015, 8, 4),
+        rate: 20,
+        initialValues: {
+          lifetime: [2.5, 5],
+          scale: [0.02, 0.08],
+          color: new THREE.Color('#ffffff'),
+        },
+      }),
+    ],
     modules: [
       new SurfaceAttachment({
-        surface: liquidSurface, samplerGPU: liquidSurface.sampleSurfaceGPU,
-        offset: 0.018, adhesion: 90, tangentialDrag: 2.5, inheritSurfaceVelocity: 1,
-        detachDistance: 0.18, killOnDetach: true
+        surface: liquidSurface,
+        samplerGPU: liquidSurface.sampleSurfaceGPU,
+        offset: 0.018,
+        adhesion: 90,
+        tangentialDrag: 2.5,
+        inheritSurfaceVelocity: 1,
+        detachDistance: 0.18,
+        killOnDetach: true,
       }),
-      new ColorOverLifetime({ alpha: t => Math.min(1, t / 0.15) * (1 - t) }),
+      new ColorOverLifetime({ alpha: time => foamFadeIn(time) * (1 - time) }),
       new ScaleOverLifetime({ scale: t => 1 + 0.25 * t }),
       new DistortionBySize({ sizeRange: [0, 1], distortionStrength: [0, 1] }),
     ],
-    renderers: [new SpriteRenderer(Textures.Circle, {
-      material: SpriteMaterialType.Lit,
-      softParticles: true, softParticleDistance: 0.02,
-      children: {
-        count: [0, 5],
-        radius: 0.04,
-        scale: [0.85, 0.55],
-        alpha: [0.8, 0.55]
-      },
-      materialOptions: {
-        depthWrite: false,
-        blending: THREE.NormalBlending,
-        roughness: 0.1,
-        metalness: 0.5,
-        sphericalNormals: 1,
-        normalLighting: 1,
-        transmissionMap: foamTransmission,
-        transmission: 0.5,
-        distortionMap: foamDistortion,
-        distortionStrength: -0.1,
-      },
-    })],
+    renderers: [
+      new SpriteRenderer(Textures.Circle, {
+        material: SpriteMaterialType.Lit,
+        softParticles: true,
+        softParticleDistance: 0.02,
+        children: {
+          count: [0, 5],
+          radius: 0.04,
+          scale: [0.85, 0.55],
+          alpha: [0.8, 0.55],
+        },
+        materialOptions: {
+          depthWrite: false,
+          blending: THREE.NormalBlending,
+          roughness: 0.1,
+          metalness: 0.5,
+          sphericalNormals: 1,
+          normalLighting: 1,
+          transmissionMap: foamTransmission,
+          transmission: 0.5,
+          distortionMap: foamDistortion,
+          distortionStrength: -0.1,
+        },
+      }),
+    ],
   });
   foam.name = 'Liquid Foam';
   foam.addEventListener('destroyed', () => {
@@ -335,7 +374,7 @@ See [surface attachment](https://rzmps.rzmay.com/docs/guides/surface-attachment.
     samplerGPU: liquidSurface.sampleSurfaceGPU,
     minimumNeighbors: 3,
     maximumNeighbors: 24,
-    neighborRadius: 2
+    neighborRadius: 2,
   });
   // The parent simulates in local space; surface queries return world-space outward normals.
   const foamToWorld = uniform(system.matrixWorld);
@@ -359,8 +398,13 @@ See [surface attachment](https://rzmps.rzmay.com/docs/guides/surface-attachment.
     inheritLifetime: 0,
     inheritAlpha: 0,
     inheritColor: 0,
-    shouldEmitGPU: upwardFoamCondition
+    shouldEmitGPU: upwardFoamCondition,
   });
 
 ```
 
+
+For a different liquid look, adjust marker scale and solver quality for packing and motion, surface
+voxel size for geometry, then material activity settings for shading. These are independent controls;
+a smoother-looking surface does not imply a more accurate pressure solve. See
+[dynamic values](https://rzmps.rzmay.com/docs/guides/dynamic-values.html) for curve, range and parameter semantics.

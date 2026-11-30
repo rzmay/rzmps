@@ -214,6 +214,8 @@ optional collisionOptions?: FluidCollisionOptions;
 colorDissipation: number;
 ```
 
+Specific color relaxation toward white, revealing VolumeRenderer.color. Zero preserves particle color.
+
 ***
 
 <a id="colordissipationbydensity"></a>

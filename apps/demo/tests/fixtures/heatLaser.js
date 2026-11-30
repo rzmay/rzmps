@@ -1,7 +1,11 @@
 import * as THREE from 'three';
-import { createGPUParticleBufferState, DecalRenderer, ParticleSystem, LightRenderer, TrailRenderer } from '@rzmps/rzmps';
-import { WebGPURenderer, StorageBufferAttribute } from 'three/webgpu';
-import { Fn, If, float, bool, uint, vec4, storage, instanceIndex } from 'three/tsl';
+import {
+  createGPUParticleBufferState, DecalRenderer, ParticleSystem, LightRenderer, TrailRenderer,
+} from '@rzmps/rzmps';
+import { WebGPURenderer, StorageBufferAttribute, MeshBasicNodeMaterial, MeshLambertNodeMaterial } from 'three/webgpu';
+import { Break, Fn, If, Loop, float, bool, uint, vec3, vec4, ivec3, int,
+  storage, instanceIndex, texture3D, storageTexture, textureStore,
+  mx_fractal_noise_float, mx_noise_float } from 'three/tsl';
 import createHeatLaser from '../../../../examples/presets/heatLaser.js';
 import createScene from '../../../../examples/scenes/wallAndSphere.js';
 import { getSceneParticleRoot } from '../../../../examples/utils/particleRoot.js';
@@ -37,6 +41,10 @@ renderer.setRenderTarget(capture);
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 4 / 3, 0.1, 100);
 camera.position.set(-7, 4, 9); camera.lookAt(0, 1.7, 0);
 const lifecycle = createScene(scene), system = await createHeatLaser();
+// The normal preset chooses CPU sparks; retain coverage of the supported GPU/readback path as well.
+if (new URLSearchParams(location.search).has('gpuSparks')) {
+  [...system.subSystems.keys()].find(child => child.name === 'Laser Sparks').gpuProcessing = true;
+}
 getSceneParticleRoot(scene).add(system);
 const errors = [];
 renderer.backend.device.addEventListener('uncapturederror', event => errors.push(event.error.message));
@@ -49,8 +57,12 @@ window.laser = {
   renderPipelineBuilds: () => renderPipelineBuilds, pipelineBuilds: () => computePipelineBuilds,
   pipelineLabels: () => computePipelineLabels,
   system, renderer, scene, camera, lifecycle,
-  THREE, errors, StorageBufferAttribute, preparationMs, DecalRenderer, ParticleSystem, createGPUParticleBufferState,
-  tsl: { Fn, If, float, bool, uint, vec4, storage, instanceIndex } };
+  THREE, errors, StorageBufferAttribute, MeshBasicNodeMaterial, MeshLambertNodeMaterial,
+  preparationMs, DecalRenderer, TrailRenderer,
+  ParticleSystem, createGPUParticleBufferState,
+  tsl: { Break, Fn, If, Loop, float, bool, uint, vec3, vec4, ivec3, int,
+    storage, instanceIndex, texture3D, storageTexture, textureStore,
+  mx_fractal_noise_float, mx_noise_float } };
 window.runLaser = async count => {
   const started = performance.now();
   for (let i = 0; i < count; i++) {
@@ -68,6 +80,10 @@ window.runLaser = async count => {
     })),
     children: [...system.subSystems.keys()].map(child => ({ name: child.name,
       particles: child.liveParticleCount, gpu: child.isGPUProcessingActive,
+      renderers: child.renderers.map(view => ({ type: view.constructor.name,
+        vertices: view.geometry?.getAttribute('position')?.count ?? 0,
+        visible: view.mesh?.visible ?? null, particles: view.particles?.length ?? 0,
+        trails: view.trails?.size ?? 0 })),
       bufferVersion: child.gpuParticleBuffers?.version ?? 0,
       lights: child.renderers.filter(view => view instanceof LightRenderer)
         .flatMap(view => view.lights.map(light => light.intensity)) })),

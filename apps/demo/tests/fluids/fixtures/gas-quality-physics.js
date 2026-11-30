@@ -45,7 +45,7 @@ async function fixture(cells, source, operation, settings = {}) {
   }
 }
 
-async function seed(gas, velocity = 0) {
+async function seed(gas, velocity = 0, color = [1, 1, 1]) {
   const grid = gas.volumeGrid;
   renderer.compute(Fn(() => {
     grid.pages.element(instanceIndex).assign(instanceIndex.add(1));
@@ -56,7 +56,9 @@ async function seed(gas, velocity = 0) {
     const p = gas.cellCenter(gas.cellCoordinate(index));
     const density = p.lengthSq().div(-2 * 0.35 ** 2).exp();
     gas.densityCurrent.element(index).assign(vec4(density, 0, 0, 0));
-    gas.colorCurrent.element(index).assign(vec4(density, density, density, 0));
+    gas.colorCurrent.element(index).assign(vec4(
+      density.mul(color[0]), density.mul(color[1]), density.mul(color[2]), 0,
+    ));
     gas.velocityCurrent.element(index).assign(vec4(velocity, 0, 0, 0));
     gas.velocityNext.element(index).assign(vec4(velocity, 0, 0, 0));
     gas.pressureCurrent.element(index).assign(float(0));
@@ -65,6 +67,39 @@ async function seed(gas, velocity = 0) {
     gas.solidVelocity.element(index).assign(vec4(0));
   }));
 }
+
+// Isolate color relaxation from emission, lighting and motion; include the split diffusion path.
+window.measureColorDissipation = async () => {
+  const rows = [];
+  for (const [color, rate, diffusion] of [
+    [[1, 1, 1], 1.2, 0],
+    [[1, 0, 0], 1.2, 0],
+    [[1, 0, 0], 0, 0],
+    [[0.2, 0.4, 0.8], 1.2, 0.005],
+  ]) {
+    rows.push(await fixture(2, false, async (gas, _system, step) => {
+      await seed(gas, 0, color);
+      gas.densityDissipation = 0.35;
+      gas.colorDissipation = rate;
+      gas.scalarDiffusion = diffusion;
+      const before = await gasMoments(gas);
+      for (let frame = 0; frame < 60; frame++) await step();
+      const density = new Float32Array(await renderer.getArrayBufferAsync(gas.densityCurrent.value));
+      const pigment = new Float32Array(await renderer.getArrayBufferAsync(gas.colorCurrent.value));
+      const expected = color.map(channel => 1 + (channel - 1) * Math.exp(-rate));
+      let maximumError = 0, cells = 0;
+      for (let i = 0; i < density.length; i += 4) {
+        if (density[i] < 1e-4) continue;
+        cells++;
+        for (let channel = 0; channel < 3; channel++) {
+          maximumError = Math.max(maximumError, Math.abs(pigment[i + channel] / density[i] - expected[channel]));
+        }
+      }
+      return { color, rate, diffusion, expected, maximumError, cells, before, after: await gasMoments(gas) };
+    }));
+  }
+  return rows;
+};
 
 window.measureQualityPhysics = async () => {
   const injection = [], diffusion = [];

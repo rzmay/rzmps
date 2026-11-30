@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { Curve } from 'curves';
+import { Easing } from 'eaz';
 import { If, uniform, vec4 } from 'three/tsl';
 import {
   ColorOverLifetime,
@@ -22,6 +24,7 @@ import bubbleNormal from '../assets/images/simple_norm.png?url';
 
 export default async function createFlipFluid() {
   // #region docs:modules:1
+  // Preserve a flowing body of water while correcting compressed markers and respecting the vessel.
   const flip = new FLIPSimulation({
     // Use the same membership settings accepted by Three's collision backends.
     collisionOptions: {
@@ -50,6 +53,7 @@ export default async function createFlipFluid() {
   // #endregion docs:modules:1
 
   // #region docs:renderers:surface
+  // Reconstruct a continuous water surface instead of exposing the individual liquid markers.
   const liquidSurface = new SurfaceRenderer({
     bounds: new THREE.Box3(new THREE.Vector3(-8, -8, -8), new THREE.Vector3(8, 8, 8)),
     voxelSize: 0.0625,
@@ -75,8 +79,11 @@ export default async function createFlipFluid() {
         deformationRange: [0.5, 6],
         vorticityRange: [4, 20],
       },
-      transmission: 0.9, thickness: 0.3, ior: 1.333,
-      attenuationColor: new THREE.Color('#b7e4ee'), attenuationDistance: 3,
+      transmission: 0.9,
+      thickness: 0.3,
+      ior: 1.333,
+      attenuationColor: new THREE.Color('#b7e4ee'),
+      attenuationDistance: 3,
     }),
   });
 
@@ -108,20 +115,18 @@ export default async function createFlipFluid() {
     ],
     // #endregion docs:emitters:1
     // #region docs:modules:2
-    modules: [
-      flip,
-    ],
+    modules: [flip],
     // #endregion docs:modules:2
     // #region docs:renderers:1
-    renderers: [
-      liquidSurface,
-    ],
+    renderers: [liquidSurface],
     // #endregion docs:renderers:1
   });
   // #endregion docs:system:1
 
   // #region docs:spray
   // #region docs:system:2
+  // A quick linear fade-in hides individual births; the lifetime tail removes spent droplets.
+  const sprayFadeIn = new Curve({ 0: [0, Easing.linear], 0.15: [1, Easing.linear] });
   const spray = new ParticleSystem({
     maxParticles: 4000,
     duration: 0,
@@ -129,37 +134,41 @@ export default async function createFlipFluid() {
     gravity: new THREE.Vector3(0, -5.2, 0),
     gravityModifier: 1,
     // #region docs:emitters:2
-    emitters: [new Emitter({
-      source: EmissionShape.Sphere(0.015, 8, 4),
-      rate: 50,
-      radialSpeed: [0.1, 0.4],
-      initialValues: {
-        lifetime: [0.5, 1],
-        scale: [0.15, 0.75],
-        color: new THREE.Color('white'),
-        alpha: [0.08, 0.15],
-        rotation: [new THREE.Vector3(), new THREE.Vector3(0, 0, Math.PI * 2)],
-        angularVelocity: [new THREE.Vector3(0, 0, -0.5), new THREE.Vector3(0, 0, 0.5)],
-      },
-    })],
+    emitters: [
+      new Emitter({
+        source: EmissionShape.Sphere(0.015, 8, 4),
+        rate: 50,
+        radialSpeed: [0.1, 0.4],
+        initialValues: {
+          lifetime: [0.5, 1],
+          scale: [0.15, 0.75],
+          color: new THREE.Color('white'),
+          alpha: [0.08, 0.15],
+          rotation: [new THREE.Vector3(), new THREE.Vector3(0, 0, Math.PI * 2)],
+          angularVelocity: [new THREE.Vector3(0, 0, -0.5), new THREE.Vector3(0, 0, 0.5)],
+        },
+      }),
+    ],
     // #endregion docs:emitters:2
     // #region docs:modules:3
     modules: [
       new ScaleOverLifetime({ scale: time => 1 - 0.7 * time }),
-      new ColorOverLifetime({ alpha: time => Math.min(1, time / 0.15) * (1 - time) }),
+      new ColorOverLifetime({ alpha: time => sprayFadeIn(time) * (1 - time) }),
       // The soft sprite is larger than the droplet's collision footprint.
       new Collision({ lifetimeLoss: 1, radiusScale: 0.1 }),
     ],
     // #endregion docs:modules:3
     // #region docs:renderers:2
-    renderers: [new SpriteRenderer(Textures.Default, {
-      alphaMap: sprayAlpha,
-      softParticleDistance: 0.2,
-      materialOptions: {
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-      },
-    })],
+    renderers: [
+      new SpriteRenderer(Textures.Default, {
+        alphaMap: sprayAlpha,
+        softParticleDistance: 0.2,
+        materialOptions: {
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        },
+      }),
+    ],
     // #endregion docs:renderers:2
   });
   // #endregion docs:system:2
@@ -180,8 +189,8 @@ export default async function createFlipFluid() {
       maximumNeighbors: 50,
       neighborRadius: 1.5,
       spatialGridOptions: {
-        ...flip.spatialGridOptions
-      }
+        ...flip.spatialGridOptions,
+      },
     }),
   });
 
@@ -191,49 +200,63 @@ export default async function createFlipFluid() {
   // Borrow bubble shading while retaining the liquid's surface attachment and emission rules.
   const foamTransmission = new THREE.TextureLoader().load(Textures.Simple);
   const foamDistortion = new THREE.TextureLoader().load(bubbleNormal);
+  const foamFadeIn = new Curve({ 0: [0, Easing.linear], 0.15: [1, Easing.linear] });
   const foam = new ParticleSystem({
-    maxParticles: 6000, duration: 0, looping: true,
+    maxParticles: 6000,
+    duration: 0,
+    looping: true,
     gravityModifier: 0,
-    emitters: [new Emitter({
-      source: EmissionShape.Sphere(0.015, 8, 4), rate: 20,
-      initialValues: {
-        lifetime: [2.5, 5],
-        scale: [0.02, 0.08],
-        color: new THREE.Color('#ffffff'),
-      },
-    })],
+    emitters: [
+      new Emitter({
+        source: EmissionShape.Sphere(0.015, 8, 4),
+        rate: 20,
+        initialValues: {
+          lifetime: [2.5, 5],
+          scale: [0.02, 0.08],
+          color: new THREE.Color('#ffffff'),
+        },
+      }),
+    ],
     modules: [
       new SurfaceAttachment({
-        surface: liquidSurface, samplerGPU: liquidSurface.sampleSurfaceGPU,
-        offset: 0.018, adhesion: 90, tangentialDrag: 2.5, inheritSurfaceVelocity: 1,
-        detachDistance: 0.18, killOnDetach: true
+        surface: liquidSurface,
+        samplerGPU: liquidSurface.sampleSurfaceGPU,
+        offset: 0.018,
+        adhesion: 90,
+        tangentialDrag: 2.5,
+        inheritSurfaceVelocity: 1,
+        detachDistance: 0.18,
+        killOnDetach: true,
       }),
-      new ColorOverLifetime({ alpha: t => Math.min(1, t / 0.15) * (1 - t) }),
+      new ColorOverLifetime({ alpha: time => foamFadeIn(time) * (1 - time) }),
       new ScaleOverLifetime({ scale: t => 1 + 0.25 * t }),
       new DistortionBySize({ sizeRange: [0, 1], distortionStrength: [0, 1] }),
     ],
-    renderers: [new SpriteRenderer(Textures.Circle, {
-      material: SpriteMaterialType.Lit,
-      softParticles: true, softParticleDistance: 0.02,
-      children: {
-        count: [0, 5],
-        radius: 0.04,
-        scale: [0.85, 0.55],
-        alpha: [0.8, 0.55]
-      },
-      materialOptions: {
-        depthWrite: false,
-        blending: THREE.NormalBlending,
-        roughness: 0.1,
-        metalness: 0.5,
-        sphericalNormals: 1,
-        normalLighting: 1,
-        transmissionMap: foamTransmission,
-        transmission: 0.5,
-        distortionMap: foamDistortion,
-        distortionStrength: -0.1,
-      },
-    })],
+    renderers: [
+      new SpriteRenderer(Textures.Circle, {
+        material: SpriteMaterialType.Lit,
+        softParticles: true,
+        softParticleDistance: 0.02,
+        children: {
+          count: [0, 5],
+          radius: 0.04,
+          scale: [0.85, 0.55],
+          alpha: [0.8, 0.55],
+        },
+        materialOptions: {
+          depthWrite: false,
+          blending: THREE.NormalBlending,
+          roughness: 0.1,
+          metalness: 0.5,
+          sphericalNormals: 1,
+          normalLighting: 1,
+          transmissionMap: foamTransmission,
+          transmission: 0.5,
+          distortionMap: foamDistortion,
+          distortionStrength: -0.1,
+        },
+      }),
+    ],
   });
   foam.name = 'Liquid Foam';
   foam.addEventListener('destroyed', () => {
@@ -245,7 +268,7 @@ export default async function createFlipFluid() {
     samplerGPU: liquidSurface.sampleSurfaceGPU,
     minimumNeighbors: 3,
     maximumNeighbors: 24,
-    neighborRadius: 2
+    neighborRadius: 2,
   });
   // The parent simulates in local space; surface queries return world-space outward normals.
   const foamToWorld = uniform(system.matrixWorld);
@@ -269,7 +292,7 @@ export default async function createFlipFluid() {
     inheritLifetime: 0,
     inheritAlpha: 0,
     inheritColor: 0,
-    shouldEmitGPU: upwardFoamCondition
+    shouldEmitGPU: upwardFoamCondition,
   });
 
   // #endregion docs:foam

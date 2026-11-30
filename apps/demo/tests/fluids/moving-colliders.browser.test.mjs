@@ -14,7 +14,9 @@ for (const example of ['volumetricSmoke', 'volumetricFire']) {
       await site.demo.watcher.close();
       let browser;
       try {
-        browser = await puppeteer.launch(browserLaunchOptions('test', { headless: true, args: [...browserLaunchOptions('test').args, '--enable-unsafe-webgpu'] }));
+        browser = await puppeteer.launch(browserLaunchOptions('test', {
+          headless: true, args: [...browserLaunchOptions('test').args, '--enable-unsafe-webgpu'],
+        }));
         const page = await browser.newPage(), errors = [];
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -53,12 +55,15 @@ for (const example of ['volumetricSmoke', 'volumetricFire']) {
             mesh.matrixWorld.equals(entry.collider.matrix));
           const velocities = new Float32Array(await renderer.getArrayBufferAsync(gas.velocityCurrent.value));
           const finite = velocities.every(Number.isFinite);
-          const exported = new ParticleSystemSerializer({ system }).serializeParticleSystem();
+          const serializer = new ParticleSystemSerializer({ system });
+          const exported = serializer.serializeParticleSystem();
+          const light = system.renderers.find(view => view.constructor.name === 'LightRenderer');
           renderer.backend.device.createComputePipeline = create;
           ordinary.dispose?.();
           return { discovered: selected.map(mesh => mesh.name), changed: changed.length,
             mirrored, currentMatrices, finite, pipelines,
-            dynamicBrightnessExported: exported.includes('4 * (1 - time) ** 2') };
+            dynamicBrightnessExported: typeof light?.brightness === 'function'
+              && exported.includes(serializer.serializeFunction(light.brightness)) };
         }, path.resolve('.'));
         await fs.writeFile(`/tmp/moving-colliders-${example}.json`, JSON.stringify({ result, errors }, null, 2));
         await page.screenshot({ path: `/tmp/moving-colliders-${example}.png` });

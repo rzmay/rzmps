@@ -568,6 +568,16 @@ size: DynamicValue<Vector3Input> = 1;
 
 ***
 
+<a id="surfacelosspolicy"></a>
+
+### surfaceLossPolicy
+
+```ts
+surfaceLossPolicy: SurfaceLossPolicy = SurfaceLossPolicy.Destroy;
+```
+
+***
+
 <a id="tags"></a>
 
 ### tags?
@@ -893,13 +903,15 @@ FromPoints(
    from,
    to,
    maxStretch?,
-   overlap?
+   overlap?,
+   stretchThreshold?
 ): DecalWarpSampler;
 ```
 
 Fit the tangent footprint between two world-space points, centered halfway between them.
 Preserve its crosswise width and do not shrink below its original length along the connection.
-Overlap extends the fitted length equally beyond both ends; the stretch cap can limit coverage.
+Stretch starts beyond stretchThreshold times the original footprint length. Overlap scales the
+extra length beyond that coverage, extending both ends equally; the stretch cap can limit coverage.
 Point vectors are read at placement time, so callers can update them between collision events.
 Base texture rotation is applied before this deformation, as with the other warp factories.
 
@@ -927,7 +939,14 @@ Maximum length multiplier; defaults to 4 and is clamped to at least 1.
 
 `number` = `1`
 
-Multiplier of the fitted length; 1 fits, 1.2 adds 20% overlap. Default/minimum 1.
+Multiplier of required extra length; 1 fits, 1.2 adds 20% to that extension. Default/minimum 1.
+
+###### stretchThreshold?
+
+`number` = `1`
+
+Nonnegative cutoff in footprint widths; default 1. Zero disables the cutoff.
+Use 0.5 to start stretching beyond half a width. Negative/nonfinite values fall back to 1.
 
 ##### Returns
 
@@ -1318,6 +1337,40 @@ get parameterEvents(): ParameterEventSubscriptions<DecalParameters>;
 ##### Returns
 
 [`ParameterEventSubscriptions`](../type-aliases/ParameterEventSubscriptions.md)\<[`DecalParameters`](../interfaces/DecalParameters.md)\>
+
+***
+
+<a id="rateoverdistance"></a>
+
+### rateOverDistance
+
+#### Get Signature
+
+```ts
+get rateOverDistance(): number;
+```
+
+Decals per world unit along the shared receiver path; zero disables distance-based placement.
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set rateOverDistance(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
 
 ***
 
@@ -1796,6 +1849,22 @@ Restores transient backend state while retaining reusable rendering resources.
 #### Overrides
 
 [`Renderer`](Renderer.md).[`reset`](Renderer.md#reset)
+
+***
+
+<a id="resetdistanceemission"></a>
+
+### resetDistanceEmission()
+
+```ts
+resetDistanceEmission(): void;
+```
+
+Break a distance-emission stroke. The next valid candidate starts a new path without bridging the gap.
+
+#### Returns
+
+`void`
 
 ***
 

@@ -7,6 +7,11 @@ and target geometry remain caller-owned. Standard Three.js materials work with W
 Each decal copies the hit mesh's `receiveShadow` setting at creation, so lit decal materials receive the same
 scene shadows as their surface.
 
+Warped marks are clipped to their exact texture-square footprint, avoiding transparent projector corners
+without changing the material or trimming partially transparent texture detail. Receiver transforms are
+shared during each update; unchanged instances avoid redundant matrix and color uploads. Moving surfaces
+and lifetime fades still update normally.
+
 ```ts
 import * as THREE from 'three';
 import { DecalRenderer } from '@rzmps/rzmps';
@@ -347,10 +352,19 @@ Stationary and perpendicular impacts remain unstretched. For example, `FromVeloc
 threefold stretch, adding 0.3 to the length multiplier per world unit/second of motion along the surface.
 This keeps exact collision placement independent of the placement ray. Neither source velocity nor speed is modified.
 
-`FromPoints(from, to, maxStretch = 4, overlap = 1)` fits the decal between the two world-space points,
+`FromPoints(from, to, maxStretch = 4, overlap = 1, stretchThreshold = 1)` fits the decal between the two world-space points,
 projected onto the receiver's tangent plane. It centers the footprint halfway between the points and
 preserves crosswise width. The fitted length is at least the original footprint's length in that direction.
-`overlap: 1.2` makes the fitted length 20% longer, extending equally beyond both ends; its minimum is one.
+`stretchThreshold` is a nonnegative cutoff in decal widths. Its default of one leaves points within a
+full decal width unstretched. Use 0.5 to begin stretching beyond half a width, or zero to disable the
+cutoff so every nonzero tangent segment can stretch. Negative and nonfinite values fall back to one.
+The cutoff controls when stretching starts; `overlap` independently controls growth beyond it.
+The original footprint never shrinks.
+
+With the default threshold, points already covered cause no stretch, even with a large overlap multiplier.
+`overlap: 1.2` adds 20% to the extra length needed beyond the original footprint, extending equally beyond
+both ends; its minimum is one. For example, a one-unit footprint spanning a two-unit gap becomes 2.2
+units long; a half-unit gap leaves it one unit long.
 `maxStretch` caps the final length multiplier relative to the original footprint, so a restrictive cap can
 prevent covering a very large gap. Coincident points or motion only along the surface normal leave the
 footprint unchanged. Both vectors are read at placement time and remain unmodified:
@@ -420,6 +434,55 @@ As with other Three.js geometry updates, in-place array edits must set the attri
 First use still builds the CPU acceleration structure, so this reduces repeated dense-mesh projection cost
 rather than making initial setup free. Projection retains Three.js's full-geometry behavior independently
 of material groups or `drawRange`; raycasts continue respecting those settings.
+
+## Surface loss
+
+`surfaceLossPolicy` controls what happens when a receiver leaves the particle system's scene. Checks
+run during decal updates; hiding or reparenting a receiver within that scene does not count as loss.
+
+- `SurfaceLossPolicy.Destroy` (default) removes the mark, its spatial-query entry and its emission source.
+- `SurfaceLossPolicy.Reproject` casts from the last applied placement pose behind the old surface,
+  using `maxDistance`. A successful hit rebuilds the clipped footprint on that receiver while retaining
+  the decal's age, lifetime, appearance, warp and registered source identity. Placement callbacks are
+  not fired again. Source transforms and surface metadata follow the new receiver. A miss destroys it.
+- `SurfaceLossPolicy.None` preserves the detached receiver's decal until ordinary lifetime expiry,
+  including any registered emission source; this can leave floating marks.
+
+```js
+new DecalRenderer(material, { surfaceLossPolicy: SurfaceLossPolicy.Reproject, maxDistance: 4 });
+```
+
+## Distance-based decal paths
+
+Set `rateOverDistance` to the desired number of decals per world unit; zero (the default) keeps ordinary
+per-candidate placement. The first eligible hit starts the path and places a mark. Subsequent candidates
+accumulate traveled distance, including turns, and long segments insert intermediate placements at the
+requested spacing. Intermediate points are projected back onto the receiver for correct surface normals,
+UVs and material groups. Missing surface is skipped rather than registering marks in empty space.
+
+One path is shared by the renderer's particles. Changing receiver, changing the rate, or calling `clear()`
+starts a fresh path. Receiver-local candidate storage avoids emitting just because a receiver moves.
+Call `renderer.resetDistanceEmission()` when contact is interrupted, such as a beam expiring without a
+collision. It clears distance credit/history while retaining existing decals and their emission sources.
+The next valid hit starts a new stroke instead of interpolating across the gap. Custom warp history
+should be broken at the same time if it also connects successive marks.
+Travel includes all eligible candidate movement, including contact jitter from noisy particles.
+Use separate renderer instances for independent paths. `maxHits` still limits selected input hits;
+interpolation may generate several placements from one selected hit.
+
+`minDistance` remains an optional independent rejection rule against existing decals. Cancellation,
+duplicate rejection and `minDistance` do not refund a scheduled sample's distance credit. Placement
+callbacks run for each generated mark; their parameters contain that placement's position and normal,
+while collision-event data still describes the original collision. Intermediate material-copy samples
+use the actual projected receiver hit. Work scales with the requested number of placements.
+
+`decals` retains insertion order. Each instance's `position` is its original receiver-local placement
+point before offset or warp; transform it through `decal.receiver.matrixWorld` to anchor a custom warp
+to the previous actual mark, including marks inserted during a long segment.
+
+```js
+new DecalRenderer(material, { rateOverDistance: 8, onSpawn: false, onCollision: true });
+```
 
 ## Persistent spacing and overlap queries
 

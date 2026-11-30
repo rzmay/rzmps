@@ -3267,10 +3267,13 @@ export default class GPUSimulation {
 
     const max = Math.min(this._gpuBuffers.count, Math.max(0, Math.floor(limit)));
     const requests: GPUSelectiveReadbackRequest[] = [];
+    // Staged CPU births are claimed into GPU-owned slots just like native emitter births.
+    // Their slot generations are authoritative on GPU, not in the optional CPU identity mirror.
+    const gpuOwned = this.execution.nativeEmission() || this.system.emissionRuntime._stagingBirths;
 
     for (let slot = 0; slot < max; slot += 1) {
       const generation = this._gpuParticleSlotGenerations[slot] ?? 0;
-      const gpuNativeSlot = this.execution.nativeEmission() && generation <= 0;
+      const gpuNativeSlot = gpuOwned && generation <= 0;
       if (generation <= 0 && !gpuNativeSlot) continue;
 
       requests.push({

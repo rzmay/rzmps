@@ -1120,22 +1120,6 @@ Renderer-specific translation retains the destination shader and rendering setti
 
 ***
 
-<a id="decalwarp"></a>
-
-### decalWarp()
-
-```ts
-decalWarp(): DecalWarpSampler;
-```
-
-Projects the already reconstructed anisotropic kernel into the receiver plane; no new covariance work.
-
-#### Returns
-
-[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
-
-***
-
 <a id="destroy"></a>
 
 ### destroy()

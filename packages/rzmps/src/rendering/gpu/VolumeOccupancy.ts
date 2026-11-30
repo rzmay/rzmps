@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { Storage3DTexture, type ComputeNode, type Node } from 'three/webgpu';
 import {
-  Break, Fn, If, Loop, float, instanceIndex, int, ivec3, storageTexture, texture3D, textureStore,
-  uint, uniform, vec3, vec4,
+  Fn, If, Loop, float, int, ivec3, localId, max, storageTexture, texture3D, textureStore,
+  uint, uniform, vec3, vec4, workgroupArray, workgroupBarrier, workgroupId,
 } from 'three/tsl';
 import type { ParticleSpatialGridRenderer } from '../../spatial/structures/ParticleSpatialGrid';
 
-/** Binary conservative occupancy of the export backing, independent of its current logical rectangle. @internal */
+type SharedValues = { element(index: Node | number): Node<'float'> };
+
+/** Conservative 8³ render tiles, built cooperatively without changing ray traversal. @internal */
 export default class VolumeOccupancy {
   texture: Storage3DTexture;
   readonly resolution: THREE.Vector3;
@@ -26,24 +28,38 @@ export default class VolumeOccupancy {
     this.sampleNode = texture3D(this.texture);
     this.dimensionsNode = uniform(this.resolution);
     this.sourceDimensionsNode = uniform(sourceResolution);
+    const shared = workgroupArray('float', 64) as unknown as SharedValues;
     this.node = Fn(() => {
-      const size = this.dimensionsNode;
-      const c = ivec3(int(instanceIndex.mod(uint(size.x))), int(instanceIndex.div(uint(size.x)).mod(uint(size.y))),
-        int(instanceIndex.div(uint(size.x.mul(size.y)))));
+      const c = ivec3(workgroupId);
       const occupied = float(0).toVar();
-      Loop(12 ** 3, ({ i }) => {
-        const offset = ivec3(i.mod(12), i.div(12).mod(12), i.div(144)).sub(ivec3(2));
+
+      // Each lane examines part of the tile plus the existing two-texel reconstruction halo.
+      Loop(27, ({ i }) => {
+        const lane = localId.x.add(uint(i).mul(64));
+        const offset = ivec3(int(lane.mod(12)), int(lane.div(12).mod(12)), int(lane.div(144))).sub(2);
         const sample = c.mul(8).add(offset);
-        If(vec3(sample).greaterThanEqual(0).all()
+        If(occupied.equal(0).and(vec3(sample).greaterThanEqual(0).all())
           .and(vec3(sample).lessThan(this.sourceDimensionsNode).all()), () => {
-          const density = this.sourceNode
-            .sample(vec3(sample).add(0.5).div(this.sourceDimensionsNode)).level(float(0)).r;
-          If(density.greaterThan(0), () => { occupied.assign(1); Break(); });
+          const density = this.sourceNode.sample(vec3(sample).add(0.5).div(this.sourceDimensionsNode))
+            .level(float(0)).r;
+          If(density.greaterThan(0), () => occupied.assign(1));
         });
       });
-      textureStore(this.outputNode, vec3(c), vec4(occupied, 0, 0, 1)).toWriteOnly();
-    })().compute(this.resolution.x * this.resolution.y * this.resolution.z)
-      .setName('rzmps.volume.rendererOccupancy');
+
+      // Every lane reaches every barrier, including tiles outside the physical support.
+      shared.element(localId.x).assign(occupied);
+      workgroupBarrier();
+      for (let stride = 32; stride >= 1; stride /= 2) {
+        If(localId.x.lessThan(stride), () => {
+          shared.element(localId.x).assign(max(shared.element(localId.x), shared.element(localId.x.add(stride))));
+        });
+        workgroupBarrier();
+      }
+      If(localId.x.equal(0), () => {
+        textureStore(this.outputNode, c, vec4(shared.element(uint(0)), 0, 0, 1)).toWriteOnly();
+      });
+    })().computeKernel([64]).setName('rzmps.volume.rendererOccupancy');
+    this.node.dispatchSize = this.resolution.toArray();
   }
 
   private createTexture(): Storage3DTexture {
@@ -54,6 +70,7 @@ export default class VolumeOccupancy {
   }
 
   updateSource(renderer: ParticleSpatialGridRenderer, source: THREE.Texture, dimensions: THREE.Vector3): void {
+    if (this.sourceNode.value !== source) this.version = -1;
     this.sourceNode.value = source;
     if (this.sourceResolution.equals(dimensions)) return;
     this.sourceResolution.copy(dimensions);
@@ -61,7 +78,7 @@ export default class VolumeOccupancy {
     const previous = this.texture;
     this.texture = this.createTexture();
     this.outputNode.value = this.sampleNode.value = this.texture;
-    this.node.count = this.resolution.x * this.resolution.y * this.resolution.z;
+    this.node.dispatchSize = this.resolution.toArray();
     this.version = -1;
     const device = (renderer.backend as { device: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device;
     void device.queue.onSubmittedWorkDone().then(() => previous.dispose(), () => previous.dispose());
@@ -70,7 +87,7 @@ export default class VolumeOccupancy {
   getResolutionNode(): Node<'vec3'> { return this.dimensionsNode; }
   sample(uv: Node<'vec3'>): Node<'vec4'> { return this.sampleNode.sample(uv).level(float(0)); }
 
-  /** Compile the existing reduction without changing occupancy or dispatching any work. */
+  /** Compile without changing occupancy or dispatching work. */
   async prepare(renderer: ParticleSpatialGridRenderer): Promise<void> {
     const compiler = renderer as ParticleSpatialGridRenderer & {
       compileComputeAsync?: (nodes: ComputeNode[]) => Promise<void>;

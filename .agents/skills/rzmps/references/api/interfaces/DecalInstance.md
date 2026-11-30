@@ -116,6 +116,18 @@ opacity: DynamicValue<number>;
 
 ***
 
+<a id="position"></a>
+
+### position
+
+```ts
+position: Vector3;
+```
+
+Original placement point in receiver-local space, before offset or footprint deformation.
+
+***
+
 <a id="receiver"></a>
 
 ### receiver

@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+<head><link rel="icon" href="data:,"></head>
+<body>
+<script type="module">
+  import * as THREE from 'three';
+  import { ParticleSystem } from '@rzmps/rzmps';
+  import { ParticleSystemGUI } from '../../src/gui/ParticleSystemGUI.js';
+  import movingColliders from 'examples/scenes/movingColliders.js';
+
+  window.settingsTest = { THREE, ParticleSystem, ParticleSystemGUI, movingColliders };
+  window.ready = true;
+</script>
+</body>
+</html>

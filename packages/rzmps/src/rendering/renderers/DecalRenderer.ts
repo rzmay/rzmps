@@ -2,6 +2,7 @@ import DecalSpatialIndex from '../decals/DecalSpatialIndex';
 import raycastDecalTargets from '../decals/raycastDecalTargets';
 import { retainDecalCoverage, applyDecalCoverage } from '../decals/decalCoverage.utils';
 import { applySurfaceMaterial } from '../compositing/applySurfaceMaterial';
+import trimDecalGeometry from '../decals/trimDecalGeometry';
 import DecalBatch, { type DecalBatchSlot } from '../decals/DecalBatch';
 import {
   decalWarps,
@@ -12,6 +13,7 @@ import {
 } from '../decals/decalWarp.utils';
 export type { DecalWarp, DecalWarpSampler, DecalWarpInput } from '../decals/decalWarp.utils';
 import { BenchmarkMetricType } from '../../enums/BenchmarkMetricType';
+import { SurfaceLossPolicy } from '../../enums/SurfaceLossPolicy';
 import type { ColorRepresentation } from 'three';
 import type EmissionSource from '../../emission/EmissionSource';
 import type { SubSystemSource } from '../../emission/EmissionSource';
@@ -27,6 +29,7 @@ import rendererEventParticle from '../rendererEventParticle';
 import type { Tag } from '../../types/tag.types';
 import * as THREE from 'three';
 import createDecalGeometry from '../decals/createDecalGeometry';
+import DecalPathSampler from '../decals/DecalPathSampler';
 import Renderer, { type RendererOptions } from '../../core/Renderer';
 import Particle from '../../core/Particle';
 import type ParticleSystem from '../../core/ParticleSystem';
@@ -78,6 +81,15 @@ export interface DecalRendererOptions extends Partial<RendererOptions> {
   /** Minimum world-space distance between compatible live decals on one receiver.
    * Defaults to -1 (disabled); zero is also unrestricted. Exact threshold distance is accepted. */
   minDistance?: number;
+  /** Decals per world unit along successive candidates on one receiver. Default 0 (disabled).
+   * Emits the first candidate, accumulates travel and interpolates long segments onto the receiver.
+   * The path is shared across particles; changing receiver, rate or clearing resets its distance credit.
+   * minDistance and duplicate rejection still apply to each scheduled placement. */
+  rateOverDistance?: number;
+  /** Action when the receiver leaves the owning scene. Default Destroy.
+   * Reproject casts behind the old surface up to maxDistance and destroys the decal on a miss.
+   * Hiding an attached receiver is not surface loss. */
+  surfaceLossPolicy?: SurfaceLossPolicy;
   /** Optional surface-local near-duplicate rejection distance; zero disables it. */
   duplicateDistance?: number;
   /** Recent-contact window for duplicateDistance, in seconds. Defaults to 0.1. */
@@ -150,6 +162,8 @@ export interface DecalInstance {
   slot: DecalBatchSlot;
   geometry: THREE.BufferGeometry;
   receiver: THREE.Object3D;
+  /** Original placement point in receiver-local space, before offset or footprint deformation. */
+  position: THREE.Vector3;
   color: THREE.Color;
   renderedOpacity: number;
   age: number;
@@ -169,6 +183,12 @@ export interface DecalParameters {
   opacity: number;
   lifetime: number;
   depth: number;
+  offset: number;
+}
+
+interface DecalProjection {
+  transform: THREE.Matrix4;
+  warp: THREE.Matrix3;
   offset: number;
 }
 
@@ -196,6 +216,8 @@ export default class DecalRenderer extends Renderer {
   };
   static readonly Warp = decalWarps;
   warp?: DecalWarpInput;
+  surfaceLossPolicy = SurfaceLossPolicy.Destroy;
+  private readonly projections = new WeakMap<DecalInstance, DecalProjection>();
   inheritMaterial = true;
   unionCoverage = false;
   private releaseCoverage?: () => void;
@@ -206,6 +228,21 @@ export default class DecalRenderer extends Renderer {
   set minDistance(value: number) {
     if (!Number.isFinite(value) || value < -1) throw new RangeError('Decal minDistance must be finite and >= -1.');
     this._minDistance = value;
+  }
+
+  private readonly pathSampler = new DecalPathSampler();
+  private _rateOverDistance = 0;
+  /** Decals per world unit along the shared receiver path; zero disables distance-based placement. */
+  get rateOverDistance(): number { return this._rateOverDistance; }
+  set rateOverDistance(value: number) {
+    if (!Number.isFinite(value) || value < 0) throw new RangeError('Decal rateOverDistance must be finite and >= 0.');
+    if (value !== this._rateOverDistance) this.pathSampler.reset();
+    this._rateOverDistance = value;
+  }
+
+  /** Break a distance-emission stroke. The next valid candidate starts a new path without bridging the gap. */
+  resetDistanceEmission(): void {
+    this.pathSampler.reset();
   }
 
   /** Nearby persistent decals, nearest first. Inputs use world space; normals filter incompatible surfaces.
@@ -354,9 +391,11 @@ export default class DecalRenderer extends Renderer {
     });
     this.materialIndex = options.materialIndex;
     this.warp = options.warp;
+    this.surfaceLossPolicy = options.surfaceLossPolicy ?? SurfaceLossPolicy.Destroy;
     this.inheritMaterial = options.inheritMaterial ?? true;
     this.unionCoverage = options.unionCoverage ?? false;
     this.minDistance = options.minDistance ?? -1;
+    this.rateOverDistance = options.rateOverDistance ?? 0;
     this.duplicateDistance = Math.max(0, options.duplicateDistance ?? 0);
     this.duplicateInterval = Math.max(0, options.duplicateInterval ?? 0.1);
     this._parameterEventHandlers = options.onEvent ?? [];
@@ -670,16 +709,49 @@ export default class DecalRenderer extends Renderer {
   private ageDecals(deltaTime: number): void {
     const step = Number.isFinite(deltaTime) ? Math.max(0, deltaTime) : 0;
     this.time += step;
+    const scene = this.system?.scene;
+    const attached = new Map<THREE.Object3D, boolean>();
 
+    const batches = [...this.batches.values()];
+    batches.forEach(batch => batch.beginUpdate());
+
+    try {
+      this.ageInstances(step, scene, attached);
+    } finally {
+      batches.forEach(batch => batch.endUpdate());
+    }
+  }
+
+  private ageInstances(
+    step: number,
+    scene: THREE.Scene | undefined,
+    attached: Map<THREE.Object3D, boolean>,
+  ): void {
     for (let i = this.instances.length - 1; i >= 0; i -= 1) {
       const decal = this.instances[i];
       decal.age += step;
 
-      if (decal.age >= decal.lifetime) this.remove(i);
-      else {
-        this.fade(decal);
-        this.updateEmissionSource(decal);
+      if (decal.age >= decal.lifetime) { this.remove(i); continue; }
+
+      if (scene && this.surfaceLossPolicy !== SurfaceLossPolicy.None) {
+        let present = attached.get(decal.receiver);
+        if (present === undefined) {
+          let parent: THREE.Object3D | null = decal.receiver;
+          while (parent && parent !== scene) parent = parent.parent;
+          present = parent === scene;
+          attached.set(decal.receiver, present);
+        }
+        if (!present) {
+          this.pathSampler.reset(decal.receiver);
+          if (this.surfaceLossPolicy === SurfaceLossPolicy.Destroy || !this.reproject(decal, scene)) {
+            this.remove(i);
+            continue;
+          }
+        }
       }
+
+      this.fade(decal);
+      this.updateEmissionSource(decal);
     }
   }
 
@@ -834,7 +906,33 @@ export default class DecalRenderer extends Renderer {
     const limit = this.maxHits === undefined || this.maxHits < 0 ? undefined : this.maxHits;
     const valid = selected.filter(candidate => this.validHit(candidate)).slice(0, limit);
 
-    for (const hit of valid) this.create(particle, hit, surface, trigger);
+    for (const hit of valid) {
+      if (this.rateOverDistance <= 0) {
+        this.create(particle, hit, surface, trigger);
+        continue;
+      }
+
+      for (const sample of this.pathSampler.sample(hit, this.rateOverDistance)) {
+        if (sample.endpoint) {
+          this.create(particle, hit, surface, trigger);
+          continue;
+        }
+
+        // Reproject interpolated candidates to retain real surface normals, UVs and material groups.
+        const reach = sample.span + this.depth;
+        this.raycaster.near = 0;
+        this.raycaster.far = reach * 2;
+        this.raycaster.set(sample.point.clone().addScaledVector(sample.normal, reach), sample.normal.clone().negate());
+        const projected = raycastDecalTargets(this.raycaster, [hit.object as THREE.Mesh])[0];
+        if (!projected) continue;
+        const origin = this.worldPosition(particle);
+        projected.distance = origin.distanceTo(projected.point);
+        const ray = this.hitRays.get(hit)
+          ?? new THREE.Ray(origin, projected.point.clone().sub(origin).normalize());
+        this.hitRays.set(projected, ray.clone());
+        this.create(particle, projected, undefined, trigger);
+      }
+    }
   }
 
   private isDuplicate(hit: THREE.Intersection, parameters: DecalParameters, commit = false): boolean {
@@ -1160,6 +1258,7 @@ export default class DecalRenderer extends Renderer {
       slot,
       geometry,
       receiver: hit.object,
+      position: hit.object.worldToLocal(parameters.position.clone()),
       color: tint,
       renderedOpacity: alpha,
       materialTemplate: template,
@@ -1172,6 +1271,7 @@ export default class DecalRenderer extends Renderer {
       appearanceParticle,
     };
     this.instances.push(decal);
+    this.projections.set(decal, this.captureProjection(hit.object, parameters, warp));
     this.spatialIndex.add(decal, hit.object, parameters.position, parameters.normal);
     this.isDuplicate(hit, parameters, true);
     this.fade(decal);
@@ -1226,6 +1326,98 @@ export default class DecalRenderer extends Renderer {
     }
   }
 
+  private captureProjection(
+    receiver: THREE.Object3D,
+    parameters: DecalParameters,
+    warp: THREE.Matrix3,
+  ): DecalProjection {
+    const axis = new THREE.Vector3(0, 0, 1);
+    const orientation = new THREE.Quaternion().setFromUnitVectors(axis, parameters.normal.clone().normalize());
+    orientation.multiply(new THREE.Quaternion().setFromAxisAngle(axis, parameters.rotation));
+    return {
+      transform: receiver.matrixWorld.clone().invert().multiply(new THREE.Matrix4().compose(
+        parameters.position, orientation, new THREE.Vector3(parameters.size.x, parameters.size.y, parameters.depth),
+      )),
+      warp: warp.clone(),
+      offset: parameters.offset / parameters.depth,
+    };
+  }
+
+  private reproject(decal: DecalInstance, scene: THREE.Scene): boolean {
+    const projection = this.projections.get(decal);
+    if (!projection) return false;
+
+    // Recover the current world projector, including rigid receiver motion and scale.
+    const receiverFrame = new THREE.Matrix4();
+    decal.mesh.getMatrixAt(decal.slot.instance, receiverFrame);
+    receiverFrame.premultiply(decal.mesh.matrixWorld);
+    const position = new THREE.Vector3(), orientation = new THREE.Quaternion(), size = new THREE.Vector3();
+    receiverFrame.multiply(projection.transform).decompose(position, orientation, size);
+    const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(orientation).normalize();
+    const base = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    const roll = new THREE.Euler().setFromQuaternion(base.invert().multiply(orientation)).z;
+    this.raycaster.near = 0;
+    this.raycaster.far = this.maxDistance;
+    this.raycaster.set(position, normal.clone().negate());
+    scene.updateWorldMatrix(true, true);
+    const targets: THREE.Mesh[] = [];
+    scene.traverseVisible(object => { if (this.supported(object)) targets.push(object); });
+    const hit = this.benchmarks.span('hitProjection', () =>
+      raycastDecalTargets(this.raycaster, targets).find(candidate => this.validHit(candidate)));
+    if (!hit) return false;
+
+    const parameters: DecalParameters = {
+      position: hit.point.clone(), normal: decalHitNormal(hit), size,
+      rotation: roll, color: decal.color.clone(), opacity: decal.alpha, lifetime: decal.lifetime,
+      depth: size.z, offset: projection.offset * size.z,
+    };
+    const geometry = this.benchmarks.span('geometryGeneration', () =>
+      this.createGeometry(hit, parameters, projection.warp));
+    if (!geometry) return false;
+
+    // Transfer the existing instance; do not rerun placement callbacks or create a new source clock.
+    const material = this.createMaterial(decal.appearanceParticle ?? new Particle(), decal.materialTemplate);
+    if (decal.appearanceParticle && decal.appearanceFrame && this.appearance) {
+      this.appearance.attach(
+        material, geometry, decal.appearanceParticle, decal.appearanceFrame, hit.object.matrixWorld);
+    }
+    const batch = this.getBatch(decal.materialTemplate, material, hit.object.receiveShadow);
+    const slot = batch.add(geometry, hit.object, decal.color, decal.renderedOpacity);
+    const previous = decal.batch;
+    previous.remove(decal.slot);
+    decal.geometry.dispose();
+    this.spatialIndex.remove(decal);
+    decal.receiver = hit.object;
+    decal.position.copy(hit.object.worldToLocal(hit.point.clone()));
+    decal.geometry = geometry; decal.batch = batch; decal.mesh = batch.mesh; decal.slot = slot;
+    this.releaseDetachedBatch(previous);
+    this.spatialIndex.add(decal, hit.object, parameters.position, parameters.normal);
+    this.projections.set(decal, this.captureProjection(hit.object, parameters, projection.warp));
+
+    if (decal.source) {
+      const emissionRotation = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), parameters.normal);
+      emissionRotation.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), roll));
+      decal.emissionTransform = hit.object.matrixWorld.clone().invert().multiply(new THREE.Matrix4().compose(
+        hit.point.clone().addScaledVector(parameters.normal, parameters.offset), emissionRotation,
+        new THREE.Vector3(size.x, 1, size.y),
+      ));
+      const surface = intersectionSurface(hit);
+      const metadata = decal.source.metadata;
+      decal.source.update({ metadata: { ...(metadata && typeof metadata === 'object' ? metadata : {}),
+        material: surface.material, surface: surface.surface,
+        point: hit.point.clone().applyMatrix4(this.system!.getSimulationToWorldMatrix().invert()),
+      } });
+    }
+    return true;
+  }
+
+  private releaseDetachedBatch(batch: DecalBatch): void {
+    if (batch.mesh.parent === (this.system?.scene ?? this.system)
+      || this.instances.some(instance => instance.batch === batch)) return;
+    for (const [key, value] of this.batches) if (value === batch) this.batches.delete(key);
+    batch.dispose();
+  }
+
   private createGeometry(
     hit: THREE.Intersection,
     parameters: DecalParameters,
@@ -1259,10 +1451,12 @@ export default class DecalRenderer extends Renderer {
       dimensions,
     ));
     // Preserve impact-anchored inverse-warp coordinates without another per-vertex shader attribute.
-    const coordinates = geometry.getAttribute('uv');
+    let coordinates = geometry.getAttribute('uv');
     for (let i = 0; i < coordinates.count; i++) {
       coordinates.setXY(i, coordinates.getX(i) + center.x / extents.x, coordinates.getY(i) + center.y / extents.y);
     }
+    this.trimGeometry(geometry, warp, extents);
+    coordinates = geometry.getAttribute('uv');
     const positions = geometry.getAttribute('position');
     const normals = geometry.getAttribute('normal');
 
@@ -1316,6 +1510,15 @@ export default class DecalRenderer extends Renderer {
     return geometry;
   }
 
+  /** Remove only coverage already rejected by the inverse-warp shader mask. */
+  private trimGeometry(geometry: THREE.BufferGeometry, warp: THREE.Matrix3, extents: THREE.Vector2): void {
+    const polygon = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => {
+      const point = new THREE.Vector3(x - 0.5, y - 0.5, 1).applyMatrix3(warp);
+      return new THREE.Vector2(0.5 + point.x / point.z / extents.x, 0.5 + point.y / point.z / extents.y);
+    });
+    trimDecalGeometry(geometry, polygon);
+  }
+
   private createMaterial(particle: Particle, template: THREE.Material): DecalMaterial {
     const material = template.clone() as DecalMaterial;
     material.transparent = true;
@@ -1358,21 +1561,17 @@ export default class DecalRenderer extends Renderer {
   private remove(index: number): void {
     const [decal] = this.instances.splice(index, 1);
     this.spatialIndex.remove(decal);
+    this.projections.delete(decal);
     decal.source?.dispose();
     decal.batch.remove(decal.slot);
     decal.geometry.dispose();
-    if (
-      decal.batch.mesh.parent !== (this.system?.scene ?? this.system) &&
-      !this.instances.some(instance => instance.batch === decal.batch)
-    ) {
-      for (const [key, batch] of this.batches) if (batch === decal.batch) this.batches.delete(key);
-      decal.batch.dispose();
-    }
+    this.releaseDetachedBatch(decal.batch);
   }
 
   clear(): void {
     this.cancelGPUSelectiveReadback();
     this.continuousTicks.clear();
+    this.pathSampler.reset();
     this.projectionSequence = 0;
     this.time = 0;
     this.simulationAgeToken = undefined;

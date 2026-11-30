@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid';
+import { copyParticleGPUIdentity } from './particleIdentity.utils';
 import * as THREE from 'three';
 import { transformParticleFrame } from '../simulation/simulationFrame.utils';
 import type { Tag } from '../types/tag.types';
@@ -303,6 +304,7 @@ class Particle {
     particle.realtime = this.realtime;
     particle.alive = this.alive;
     particle.id = this.id;
+    copyParticleGPUIdentity(this, particle);
     particle.lodPriority = this.lodPriority;
     if (this._materialCopy) particle.materialCopy = this._materialCopy.clone();
     if (this._materialCopyU) particle.materialCopyU = this._materialCopyU.clone();

@@ -6,6 +6,41 @@ An emitter chooses where particles are born, their initial values, tags, and bir
 
 Each update restores cached permanent values, prepares modules once, sorts modifiers into priority phases, integrates particles, then sends the resulting particle list to renderers. [Module priority](module-priority.md) explains which changes persist. Renderers can share one simulated population: a sprite, trail, light, and sound can all represent the same particle. [Tags](tags.md) select subsets without duplicating simulation.
 
+## Trail texture stretching
+
+`TrailRenderer.textureMode` supplies longitudinal U coordinates. `textureStretch(x, worldX, trailLength)`
+can remap those coordinates before they reach the material: `x` is the selected mode's U, `worldX` is
+arc distance from the trail's beginning in world units, and `trailLength` is its total world-space length.
+`Stretch` and `DistributePerSegment` supply normalized `x`; tiled modes can supply values beyond one.
+The callback changes texture placement, leaving the trail's path, width and transverse V unchanged.
+
+```ts
+import { TrailRenderer } from '@rzmps/rzmps';
+import { Easing } from 'eaz';
+
+new TrailRenderer({ textureStretch: TrailRenderer.TextureStretch.Linear }); // Default: x => x.
+new TrailRenderer({ textureStretch: TrailRenderer.TextureStretch.CapLength(0.4) });
+new TrailRenderer({ textureStretch: Easing.polynomial(0.2).inOut });
+```
+
+`CapLength` maps the texture's first and second halves onto the two end caps, holding its central
+cross-section over the body. A radial soft texture can therefore make a uniformly bright beam with
+rounded, fading ends. Cap length is in world units, limited to half the current trail length; short
+trails use the entire texture. Zero cap length samples the central slice throughout.
+
+Ordinary one-argument easing functions work directly. Fractional polynomial degrees hold coordinates
+near the texture center for longer; degrees above one narrow that central region. These callbacks,
+like `widthOverTrail`, are evaluated at existing trail vertices and interpolated across each segment.
+Sparse vertices may need a smaller `minimumVertexDistance` to capture a sharp nonlinear transition;
+the callback does not add geometry. The same mapping works with CPU particles or GPU readback and
+with either rendering backend.
+
+`minimumVertexDistance` defaults to 0.1. Particle mode uses it to sample motion history; Ribbon mode
+uses it to filter interior points within each strand. Both preserve the live endpoint, which can be
+closer than this minimum. Raising it creates longer, fewer segments and can spread out join artifacts;
+overlap between separate ribbons or triangles at a sharp bend can still remain. `lifetime` defaults to
+one and multiplies the particle lifetime for Particle-mode history; it does not control ribbon spacing.
+
 ## Finding Modules
 
 `system.getModules(SomeModuleClass)` returns matching modules, including subclasses
@@ -77,9 +112,12 @@ Density already drives opacity; `colorByDensity` uses the same min/max remapping
 On `WebGPURenderer`, `downsample: 2` renders at half width and height and reconstructs
 using scene/volume depth to preserve silhouettes. Set `dynamicResolution: false` for
 fixed downsampling. Otherwise measured GPU time can lower resolution further relative
-to that fixed baseline. Neither setting changes along-ray integration quality. Automatic feedback uses rendering time;
-compute-heavy simulation alone does not reduce volume image resolution. Ray-step and
-samples-per-voxel edits update uniforms without rebuilding the raymarch material.
+to that fixed baseline. Neither setting changes along-ray integration quality. Automatic feedback uses
+rendering time; compute-heavy simulation alone does not reduce volume image resolution.
+`dynamicResolution.targetFrameTime` is a render budget, so allow room for simulation when choosing it
+for an overall frame-rate target. Reconstruction stores premultiplied radiance and two depth channels;
+it uses hardware bilinear filtering where depth samples agree, with depth-weighted taps at silhouettes.
+Ray-step and samples-per-voxel edits update uniforms without rebuilding the raymarch material.
 The renderer keeps at most two reduced-resolution targets (the current scale and one recent scale).
 Disabling adaptation at full resolution releases those unused targets.
 
@@ -107,6 +145,12 @@ Decay remains `exp(-effectiveRate * deltaTime)`. Forces are applied before press
 projection. Only independent local continuous coefficients support these modifiers:
 solver iterations, timestep/grid/allocation policies and algorithm selection do not.
 Variable diffusion/viscosity requires separate conservative shared-face treatment.
+
+Density dissipation removes gas concentration. Color dissipation instead relaxes specific particle color
+toward neutral white, so the renderer's `color` becomes the remaining tint. White stays white; with
+`colorDissipation: 0`, particle color is preserved even while density fades. Positive rates blend toward
+white exponentially, rather than toward black. This does not change how quickly neighboring colors
+mix: spatial mixing is controlled by transport and `scalarDiffusion`.
 
 `start()` starts playback and resets the emission cycle, including when restarting a paused system. `pause()` freezes simulation. `stop(clearParticles)` stops emission and resets system time; surviving particles can continue moving on subsequent updates when they are retained. `destroy()` permanently releases owned resources. Removing a system from its scene performs temporary cleanup so it can be attached elsewhere. Call `destroy()` when you will no longer use it.
 
@@ -144,6 +188,28 @@ VolumeRenderer's nullable `densityNoiseStrengthByTemperature`, `densityNoiseCont
 `densityNoiseFrequencyByTemperature` multiply their corresponding density-mask settings using the
 renderer temperature range. They reuse the temperature already sampled for appearance,
 change rendering only, and require WebGPURenderer like the procedural density mask itself.
+
+## Moving gas boundaries
+
+Gas boundaries retain previous and current fractional fluid-accessible cell volume. The normalized
+volume rate is `(fluidFractionNew - fluidFractionOld) / deltaTime`; multiplying by cell volume gives
+the world-space volume change per second. Entering geometry creates evacuation demand; departing
+geometry creates inflow demand. Particle containment and face blocking remain conservative.
+
+Projection already includes moving-wall flux. The measured volume rate replaces that solid-flux
+estimate in its divergence RHS, keeping wall momentum coupling without counting boundary displacement
+twice. Pressure is solved normally, including temporary negative wake pressure; vacated cells do not
+receive a persistent pressure override. Stationary cached boundaries contribute no volume-change source.
+
+Before gas transport, shrinking accessible cells hand mass, heat and transported color to adjacent
+accessible cells. Newly uncovered cells discard old solid storage and extrapolate velocity from valid
+neighbors. Their density/heat/color moments start empty unless they receive conserved displaced gas;
+normal projected advection fills them. No gas is invented by seeding neighbor density into extra volume.
+Fresh sparse slots and reindexed/quality-changed grids establish a new history baseline.
+
+This is the Eulerian gas volume constraint. FLIP retains its marker-volume/free-surface projection
+and moving-wall particle treatment; imposing a gas-cell expansion demand there would add artificial
+forces to a container moving with its liquid.
 
 ## Volume self-lighting and scattering
 
@@ -188,11 +254,90 @@ multiplied by nullable `densityNoiseStretchByTemperature`, `densityNoiseStretchB
 parameters use the same normalized ranges as appearance controls. Providers without velocity remain
 unstretched. Like the procedural density mask itself, stretching requires WebGPU.
 
-This is render-only flow alignment: it changes neither simulated density nor velocity. The existing
-4D noise animation still controls temporal evolution; no separate transported noise field is created.
+This is render-only flow alignment: it changes neither simulated density nor velocity.
+Procedural noise uses deterministic 3D simplex for static fields and genuine 4D simplex for animated
+fields on CPU and GPU. Time is an independent coordinate, unaffected by spatial frequency and octave
+scaling, with no intentionally imposed temporal loop. Static noise and animated noise at time zero
+are distinct fields. Noise values are normalized to `[0, 1]`; changing the noise implementation
+changes the field pattern and distribution, so existing artistic settings can produce different detail.
+CPU/GPU results closely match within float32 precision; exact equality at large coordinates is not guaranteed.
+No separate transported noise field is created.
 Fire uses little stretching at high temperatures to preserve flame flicker, with stronger flow-aligned
 detail in the cool smoke.
 
+`densityNoiseCacheResolution` optionally samples a reusable **base-noise tile** instead of evaluating
+procedural simplex noise at every ray sample. Zero (the default) uses the procedural field;
+64 uses about 2 MiB, while 128 uses about 16 MiB. The tile is prepared once, not rebuilt as gas moves,
+animates, changes temperature, or changes domain size. Cached animation blends two temporal slices;
+this approximation differs from procedural 4D evolution.
+Frequency, octave weights, velocity stretching, contrast and strength remain per-sample operations,
+including edits while paused and changes made by render-stage `GasModule` hooks.
+
+The tile repeats every 16 base-noise units and approximates the unbounded procedural field. It changes
+some fine flame detail; increasing resolution improves tile reconstruction but can increase bandwidth
+cost. It never changes simulated density. Disabled masks allocate no cache.
+
+The same optional cache is available to custom GPU noise callbacks through `NoiseSettings.cache`:
+
+```ts
+import { GPUNoiseCache, generateGPUParticleNoise4D } from '@rzmps/rzmps';
+
+const cache = new GPUNoiseCache({ resolution: 64, period: 16 });
+await cache.prepare(renderer);
+
+// Inside a TSL callback, share the prepared cache with any number of noise evaluations.
+const noise = generateGPUParticleNoise4D(position, {
+  frequency: 2, octaves: 2, lacunarity: 2, persistence: 0.5,
+  offset: new THREE.Vector3(), time: 0, cache,
+}, animationTime);
+```
+
+Caches belong to their creating GPU renderer/device. Prepare before use, reuse across compatible
+callbacks, and dispose after dependent GPU work completes. `cache.update(renderer)` can submit lazy
+initialization when asynchronous preparation is not available. CPU sampling always uses procedural simplex.
+`VolumeRenderer` owns this lifecycle automatically when its cache resolution is enabled.
+
+### Vector noise, derivatives and curl
+
+The shared noise utilities accept the same `NoiseSettings` as scalar sampling. CPU and GPU functions
+have matching `generateParticle…` and `generateGPUParticle…` forms:
+
+| Suffix | Result | Purpose |
+| --- | --- | --- |
+| `NoiseVector` | Three channels in `[0, 1]` | Share one simplex lattice, attenuation and hash across decorrelated channels. |
+| `NoiseDerivative` | `{ value, gradient }` | Scalar value and analytical spatial gradient, including octave frequency. |
+| `CurlNoise` | Signed vector | Curl of the underlying unclamped three-channel potential. |
+| `BitangentNoise` | Signed vector | Weighted sum of per-octave crosses of two analytical gradient fields. |
+
+For these functions, omitted time uses `settings.time`; pass `null` for static 3D sampling or an
+explicit number/TSL float node for evolving 4D sampling. Time remains independent of spatial frequency.
+CPU functions accept an optional reusable target after time. Scalar-only calls retain their separate
+fast path and do not calculate derivatives. Existing scalar function names remain available.
+
+```ts
+import { generateGPUParticleNoiseVector, generateGPUParticleNoiseDerivative,
+  generateGPUParticleCurlNoise } from '@rzmps/rzmps';
+
+// Inside a TSL callback, using the same settings object and an animation-time node.
+const variation = generateGPUParticleNoiseVector(position, settings, animationTime);
+const { value, gradient } = generateGPUParticleNoiseDerivative(position, settings, animationTime);
+const flow = generateGPUParticleCurlNoise(position, settings, animationTime);
+```
+
+Gradients differentiate the normalized scalar field with respect to position while holding time and
+settings constant. They include the frequency factor and become zero where scalar normalization clamps.
+For a custom position warp, apply its Jacobian separately. These vector/differential functions are
+procedural; the optional scalar texture cache is not used for their analytical fields.
+
+Curl and bitangent outputs are not clamped or unit-normalized. Their divergence-free property assumes
+spatially constant time and settings. Spatially varying masks, frequency/strength, or normalizing the
+resulting vector can introduce divergence. Curl includes one world-frequency factor per octave;
+bitangent includes two. Bitangent and curl produce different flow patterns and magnitudes, even with
+the same settings. Choose strength for the intended motion rather than assuming equal amplitudes.
+
+`TransformByNoise` and gas turbulence use shared vector channels. Their secondary channel patterns
+are decorrelated by gradient selection rather than three spatially offset scalar samples. Gas turbulence
+retains its existing force model; it does not automatically switch to curl/bitangent forcing.
 
 ### Liquid surface activity
 

@@ -127,6 +127,7 @@ export type {
 } from './rendering/renderers/DecalRenderer';
 export { SpriteMaterialType } from './enums/SpriteMaterialType';
 export { default as TrailRenderer } from './rendering/renderers/TrailRenderer';
+export type { TrailRendererOptions, TrailTextureStretch } from './rendering/renderers/TrailRenderer';
 export { TrailMode } from './enums/TrailMode';
 export { TrailTextureMode } from './enums/TrailTextureMode';
 export { default as LiveCubemap } from './rendering/renderers/LiveCubemap';
@@ -375,3 +376,15 @@ export { EventOrigin } from './enums/EventOrigin';
 export { SpatialBackend } from './enums/SpatialBackend';
 export { GPUEmissionSupportLevel } from './enums/GPUEmissionSupportLevel';
 export { GeometryUpdatePolicy } from './enums/GeometryUpdatePolicy';
+export { SurfaceLossPolicy } from './enums/SurfaceLossPolicy';
+
+export { default as GPUNoiseCache } from './utils/gpu/GPUNoiseCache';
+export type { GPUNoiseCacheOptions } from './utils/gpu/GPUNoiseCache';
+export { generateParticleNoise, generateParticleNoise4D, generateGPUParticleNoise, generateGPUParticleNoise4D } from './utils/noise.utils';
+export type { NoiseSettings, ParticleNoiseValues, GPUParticleNoiseValues } from './utils/noise.utils';
+
+export { generateParticleNoiseVector, generateGPUParticleNoiseVector,
+  generateParticleNoiseDerivative, generateGPUParticleNoiseDerivative,
+  generateParticleCurlNoise, generateGPUParticleCurlNoise,
+  generateParticleBitangentNoise, generateGPUParticleBitangentNoise } from './utils/noise.utils';
+export type { NoiseDerivative, GPUNoiseDerivative } from './utils/noise.utils';

@@ -1,3 +1,4 @@
+import { clampFinite, normalizeRange } from '../../utils/numericOptions.utils';
 import { GasModuleStage } from '../../enums/GasModuleStage';
 import type { ColorRepresentation } from 'three';
 import stretchAlongVelocity from '../shaders/stretchAlongVelocity';
@@ -6,6 +7,7 @@ import GasModule, { type GPUGasCell, type GasRenderModuleContext } from '../../m
 import * as THREE from 'three';
 import VolumeRenderTarget, { type VolumeResolutionOptions } from '../gpu/VolumeRenderTarget';
 import VolumeOccupancy from '../gpu/VolumeOccupancy';
+import GPUNoiseCache from '../../utils/gpu/GPUNoiseCache';
 import OpaqueSceneDepth from '../gpu/OpaqueSceneDepth';
 import { MeshBasicNodeMaterial, WebGPURenderer, type Node, type UniformNode } from 'three/webgpu';
 import {
@@ -214,6 +216,10 @@ export interface VolumeRendererOptions extends RendererOptions {
   densityNoiseSpeed: number;
   /** Fractal detail layers per ray sample. Defaults to one. */
   densityNoiseOctaves: number;
+  /** Optional base-noise tile resolution. Zero (default) evaluates procedural noise; 64 uses about 2 MiB.
+   * Reuses a seamless tile, retaining per-sample animation, flow stretching and appearance modifiers.
+   * The tile is periodic and approximates the unbounded procedural field. WebGPU only. */
+  densityNoiseCacheResolution: number;
   /** Grow steps behind accumulated fog. Defaults to false to preserve fine visual detail. */
   adaptiveStepping: boolean;
   /** Accumulated opacity at which step growth begins. Defaults to 0.5. */
@@ -252,7 +258,11 @@ class VolumeRenderer extends Renderer {
   emissiveBySpeed: ValueByParameter<number> | null = null;
   private readonly emissiveData = new Uint16Array(256 * 4 * 4);
   private readonly emissiveTexture = new THREE.DataTexture(
-    this.emissiveData, 256, 4, THREE.RGBAFormat, THREE.HalfFloatType,
+    this.emissiveData,
+    256,
+    4,
+    THREE.RGBAFormat,
+    THREE.HalfFloatType,
   );
   colorByTemperature: ValueByParameter<ColorRepresentation> | null = null;
   opacityByTemperature: ValueByParameter<number> | null = null;
@@ -329,6 +339,10 @@ class VolumeRenderer extends Renderer {
   densityNoiseFrequency: number;
   densityNoiseSpeed: number;
   densityNoiseOctaves: number;
+  densityNoiseCacheResolution: number;
+  private noiseCache?: GPUNoiseCache;
+  private noiseCacheKey = '';
+
   adaptiveStepping: boolean;
   adaptiveStepThreshold: number;
   adaptiveStepFactor: number;
@@ -410,21 +424,28 @@ class VolumeRenderer extends Renderer {
 
   constructor(options: Partial<VolumeRendererOptions> = {}) {
     super(options);
+
+    // Incoming lighting and self-lit appearance.
     this.lightingGridOptions = options.lightingGridOptions;
     this.syncLightingGrid();
     this.emissive = options.emissive ?? 0;
     this.densityNoiseStretch = options.densityNoiseStretch ?? 0;
-    for (const parameter of ['Temperature', 'Density', 'Speed'] as const)
-      this[`densityNoiseStretchBy${parameter}`] = options[`densityNoiseStretchBy${parameter}`] ?? null;
-    for (const key of ['Temperature', 'Density', 'Speed'] as const)
-      this[`emissiveBy${key}`] = options[`emissiveBy${key}`] ?? null;
+    this.densityNoiseStretchByTemperature = options.densityNoiseStretchByTemperature ?? null;
+    this.densityNoiseStretchByDensity = options.densityNoiseStretchByDensity ?? null;
+    this.densityNoiseStretchBySpeed = options.densityNoiseStretchBySpeed ?? null;
+    this.emissiveByTemperature = options.emissiveByTemperature ?? null;
+    this.emissiveByDensity = options.emissiveByDensity ?? null;
+    this.emissiveBySpeed = options.emissiveBySpeed ?? null;
     this.emissiveTexture.minFilter = this.emissiveTexture.magFilter = THREE.LinearFilter;
     this.emissiveTexture.generateMipmaps = false;
 
-    for (const key of ['Temperature', 'Density', 'Speed', 'Vorticity'] as const) {
-      this[`colorBy${key}`] = options[`colorBy${key}`] ?? null;
-      if (key !== 'Density') this[`opacityBy${key}`] = options[`opacityBy${key}`] ?? null;
-    }
+    this.colorByTemperature = options.colorByTemperature ?? null;
+    this.opacityByTemperature = options.opacityByTemperature ?? null;
+    this.colorByDensity = options.colorByDensity ?? null;
+    this.colorBySpeed = options.colorBySpeed ?? null;
+    this.opacityBySpeed = options.opacityBySpeed ?? null;
+    this.colorByVorticity = options.colorByVorticity ?? null;
+    this.opacityByVorticity = options.opacityByVorticity ?? null;
     this.temperatureRange = [...(options.temperatureRange ?? [0, 1])];
     this.speedRange = [...(options.speedRange ?? [0, 1])];
     this.vorticityRange = [...(options.vorticityRange ?? [0, 1])];
@@ -432,12 +453,16 @@ class VolumeRenderer extends Renderer {
     this.appearanceTexture.magFilter = THREE.LinearFilter;
     this.appearanceTexture.generateMipmaps = false;
     this.updateAppearanceCurves(true);
+
+    // Field selection and baseline color/opacity.
     this.field = options.field;
     this.colorField = options.colorField;
     this.color = new THREE.Color(options.color ?? this.color);
     this.opacity = options.opacity ?? 0.25;
     this.threshold = options.threshold ?? 0.25;
     this.range = options.range ?? 0.1;
+
+    // Ray sampling, depth and render resolution.
     this.steps = options.steps ?? 100;
     this.renderOrder = options.renderOrder ?? 100;
     this.depthTest = options.depthTest ?? true;
@@ -451,19 +476,24 @@ class VolumeRenderer extends Renderer {
     this.shadowQuality = options.shadowQuality ?? 0;
     this.light = options.light;
     this.interpolation = options.interpolation ?? VolumeInterpolation.Linear;
+
+    // Density remapping and flow-aligned procedural detail.
     this.densityGain = options.densityGain ?? 1;
     this.densityMapping = options.densityMapping ?? VolumeDensityMapping.Smoothstep;
     this.minDensity = options.minDensity ?? 0;
     this.maxDensity = options.maxDensity ?? 1;
     this.densityCurve = options.densityCurve ?? ((t: number) => t);
-    for (const name of ['densityNoiseStrength', 'densityNoiseContrast', 'densityNoiseFrequency'] as const) {
-      this[`${name}ByTemperature`] = options[`${name}ByTemperature`] ?? null;
-    }
+    this.densityNoiseStrengthByTemperature = options.densityNoiseStrengthByTemperature ?? null;
+    this.densityNoiseContrastByTemperature = options.densityNoiseContrastByTemperature ?? null;
+    this.densityNoiseFrequencyByTemperature = options.densityNoiseFrequencyByTemperature ?? null;
     this.densityNoiseStrength = options.densityNoiseStrength ?? 0;
     this.densityNoiseContrast = options.densityNoiseContrast ?? 1;
     this.densityNoiseFrequency = options.densityNoiseFrequency ?? 3;
     this.densityNoiseSpeed = options.densityNoiseSpeed ?? 0.2;
     this.densityNoiseOctaves = options.densityNoiseOctaves ?? 1;
+    this.densityNoiseCacheResolution = options.densityNoiseCacheResolution ?? 0;
+
+    // Optional ray termination and adaptive stepping.
     this.adaptiveStepping = options.adaptiveStepping ?? false;
     this.adaptiveStepThreshold = options.adaptiveStepThreshold ?? 0.5;
     this.adaptiveStepFactor = options.adaptiveStepFactor ?? 4;
@@ -504,7 +534,10 @@ class VolumeRenderer extends Renderer {
     this.mesh.onBeforeRender = (renderer, _scene, camera) => {
       if (this.preparingResources || _scene.overrideMaterial) return;
       this.syncLightingGrid();
-      if (renderer instanceof WebGPURenderer) this.updateLighting(renderer, _scene);
+      if (renderer instanceof WebGPURenderer) {
+        this.benchmarks.span('densityNoiseCache', () => this.noiseCache?.update(renderer));
+        this.updateLighting(renderer, _scene);
+      }
       this.setActiveMaterial(renderer);
       this.updateMaterialSide(camera);
       if (!this.lightingGrid || !(renderer instanceof WebGPURenderer)) this.resolveLight(_scene);
@@ -532,14 +565,17 @@ class VolumeRenderer extends Renderer {
 
   /** Compile the visible volume path during preparation, overlapping simulation pipeline creation. */
   public override async prepareResources(system: ParticleSystem, renderer: WebGPURenderer): Promise<void> {
-    const camera = system.sceneCamera, scene = system.scene;
+    const camera = system.sceneCamera,
+      scene = system.scene;
     if (!camera || !scene) return;
     this.preparingResources = true;
     try {
       this._update([], system, 0);
       if (!this.mesh.visible) return;
-      await Promise.all([...new Set(this.layers.map(layer => layer.density.occupancy))]
-        .map(occupancy => occupancy?.prepare(renderer)));
+      await Promise.all(
+        [...new Set(this.layers.map(layer => layer.density.occupancy))].map(occupancy => occupancy?.prepare(renderer)),
+      );
+      await this.noiseCache?.prepare(renderer);
       if (this.lightingGrid) {
         this.mesh.updateWorldMatrix(true, false);
         this.updateLighting(renderer, scene);
@@ -603,8 +639,12 @@ class VolumeRenderer extends Renderer {
           const parent = copies[i];
           const children = volumeChildren({ count: [additional, additional + 1], radius: cell }, `volume:lod:${i}`);
           for (const child of children) {
-            copies.push({ offset: child.offset.add(parent.offset), rotation: parent.rotation.clone(),
-              scale: parent.scale, alpha: parent.alpha });
+            copies.push({
+              offset: child.offset.add(parent.offset),
+              rotation: parent.rotation.clone(),
+              scale: parent.scale,
+              alpha: parent.alpha,
+            });
           }
         }
       }
@@ -629,9 +669,9 @@ class VolumeRenderer extends Renderer {
         };
         child.offset.value.copy(copy.offset);
         child.rotated = copy.rotation.lengthSq() > 0;
-        child.rotation.value.setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(
-          new THREE.Euler().setFromVector3(copy.rotation),
-        ));
+        child.rotation.value.setFromMatrix4(
+          new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler().setFromVector3(copy.rotation)),
+        );
         child.inverseRotation.value.copy(child.rotation.value).transpose();
         child.scale.value =
           copy.scale * (this.compensation === CompensationMode.Size ? 1 / Math.sqrt(system.quality) : 1);
@@ -646,11 +686,19 @@ class VolumeRenderer extends Renderer {
     const nativeGPU = (activeRenderer?.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend;
     if (this.emptySpaceSkipping && activeRenderer && nativeGPU) {
       for (const binding of new Set(next.map(layer => layer.density))) {
-        binding.occupancy ??= new VolumeOccupancy(binding.texture,
-          (binding.field.textureResolution ?? binding.resolution).clone());
-        binding.occupancy.updateSource(activeRenderer, binding.texture,
-          binding.field.textureResolution ?? binding.resolution);
-        if (!this.preparingResources) binding.occupancy.update(activeRenderer, binding.field.version);
+        binding.occupancy ??= new VolumeOccupancy(
+          binding.texture,
+          (binding.field.textureResolution ?? binding.resolution).clone(),
+        );
+        binding.occupancy.updateSource(
+          activeRenderer,
+          binding.texture,
+          binding.field.textureResolution ?? binding.resolution,
+        );
+        if (!this.preparingResources)
+          this.benchmarks.span('occupancyBuild', () =>
+            binding.occupancy!.update(activeRenderer, binding.field.version),
+          );
       }
     }
     for (const [field, binding] of this.bindings) {
@@ -673,29 +721,55 @@ class VolumeRenderer extends Renderer {
       this.densityMapping,
       this.densityNoiseStrength > 0,
       this.densityNoiseOctaves,
+      this.densityNoiseCacheResolution,
       this.shadowQuality > 0,
       this.emptySpaceSkipping,
       this.layers.every(layer => !!layer.density.occupancy),
-      ...this.appearanceEnabled(), this.emissive !== 0, this.densityNoiseStretch > 0,
-      ...(['Temperature', 'Density', 'Speed'] as const).map(parameter =>
-        this[`densityNoiseStretchBy${parameter}`] != null),
-      ...['Temperature', 'Density', 'Speed'].map(parameter =>
-        this[`emissiveBy${parameter as 'Temperature' | 'Density' | 'Speed'}`] != null),
-      ...(['densityNoiseStrength', 'densityNoiseContrast', 'densityNoiseFrequency'] as const).map(name =>
-        this[`${name}ByTemperature`] != null),
+      ...this.appearanceEnabled(),
+      this.emissive !== 0,
+      this.densityNoiseStretch > 0,
+      this.densityNoiseStretchByTemperature != null,
+      this.densityNoiseStretchByDensity != null,
+      this.densityNoiseStretchBySpeed != null,
+      this.emissiveByTemperature != null,
+      this.emissiveByDensity != null,
+      this.emissiveBySpeed != null,
+      this.densityNoiseStrengthByTemperature != null,
+      this.densityNoiseContrastByTemperature != null,
+      this.densityNoiseFrequencyByTemperature != null,
       this.evaluateDynamicGPU.version,
       ...this.layers.flatMap(layer => layer.children.map(child => child.rotated)),
       ...this.gasModules.map(module => module.graphKey(GasModuleStage.Render)),
       ...this.layers.map(layer =>
-        JSON.stringify([layer.density.field.parameterChannels, layer.density.field.parametersPremultiplied,
-          this.densityNoiseStretch > 0 && !!layer.density.field.sampleVelocityGPU]),
+        JSON.stringify([
+          layer.density.field.parameterChannels,
+          layer.density.field.parametersPremultiplied,
+          this.densityNoiseStretch > 0 && !!layer.density.field.sampleVelocityGPU,
+        ]),
       ),
     ].join(':');
-    if (
-      changed ||
-      this.depthTest !== this.gpuMaterialDepthTest ||
-      this.materialSamplingKey !== samplingKey
-    ) {
+    // Base noise has no field/appearance dependencies; compatible edits reuse the same prepared tile.
+    const cacheKey =
+      nativeGPU && this.densityNoiseStrength > 0 && this.densityNoiseCacheResolution > 0
+        ? `${this.densityNoiseCacheResolution}`
+        : '';
+    if (cacheKey !== this.noiseCacheKey) {
+      const previous = this.noiseCache;
+      this.noiseCache = undefined;
+      this.noiseCacheKey = cacheKey;
+      if (cacheKey) this.noiseCache = new GPUNoiseCache({ resolution: this.densityNoiseCacheResolution });
+      if (previous && activeRenderer && nativeGPU) {
+        const backend = activeRenderer.backend as unknown as {
+          device: { queue: { onSubmittedWorkDone(): Promise<void> } };
+        };
+        const device = backend.device;
+        void device.queue.onSubmittedWorkDone().then(
+          () => previous.dispose(),
+          () => previous.dispose(),
+        );
+      } else previous?.dispose();
+    }
+    if (changed || this.depthTest !== this.gpuMaterialDepthTest || this.materialSamplingKey !== samplingKey) {
       this.materialSamplingKey = samplingKey;
       this.updateMaterialTexture();
     }
@@ -714,24 +788,22 @@ class VolumeRenderer extends Renderer {
     this.webglMaterial.uniforms.stepSizeMultiplier.value = this.stepSizeMultiplier;
     this.webglMaterial.uniforms.densityGain.value = this.densityGain;
     this.webglMaterial.uniforms.densityRange.value.set(this.minDensity, this.maxDensity);
-    for (const key of [
-      'adaptiveStepping',
-      'adaptiveStepThreshold',
-      'adaptiveStepFactor',
-      'transmittanceThreshold',
-    ] as const)
-      this.webglMaterial.uniforms[key].value = this[key];
+    this.webglMaterial.uniforms.adaptiveStepping.value = this.adaptiveStepping;
+    this.webglMaterial.uniforms.adaptiveStepThreshold.value = this.adaptiveStepThreshold;
+    this.webglMaterial.uniforms.adaptiveStepFactor.value = this.adaptiveStepFactor;
+    this.webglMaterial.uniforms.transmittanceThreshold.value = this.transmittanceThreshold;
     this.updateDensityCurve();
     if (system.sceneRenderer && !(system.sceneRenderer instanceof WebGPURenderer)) {
       this.updateAppearanceCurves();
     }
-    for (const [index, key] of (['temperature', 'density', 'speed', 'vorticity'] as const).entries()) {
-      const range: [number, number] = key === 'density' ? [this.minDensity, this.maxDensity] : this[`${key}Range`];
-      if (!range.every(Number.isFinite) || range[1] <= range[0]) {
-        throw new RangeError(`Volume ${key}Range must be finite and increasing.`);
-      }
-      this.gpuAppearanceRanges[index].value.set(...range);
-      this.webglMaterial.uniforms[`appearanceRange${index}`].value.set(...range);
+    for (const [index, range] of [
+      this.temperatureRange,
+      [this.minDensity, this.maxDensity],
+      this.speedRange,
+      this.vorticityRange,
+    ].entries()) {
+      this.gpuAppearanceRanges[index].value.set(range[0], range[1]);
+      this.webglMaterial.uniforms[`appearanceRange${index}`].value.set(range[0], range[1]);
     }
     this.syncGPUUniforms();
     this.mesh.renderOrder = this.renderOrder;
@@ -796,18 +868,42 @@ class VolumeRenderer extends Renderer {
     }
     if (grid && this.layers.length) {
       this.lightingWorldToVolume.value.copy(this.mesh.matrixWorld).invert();
-      this.lightingBounds.set(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5))
+      this.lightingBounds
+        .set(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5))
         .applyMatrix4(this.mesh.matrixWorld);
-      const layers = this.layers.map(layer => [this.layersSourceId(layer.density.field),
-        layer.color ? this.layersSourceId(layer.color.field) : -1, layer.children.length].join(','));
-      const version = [this.opacity, this.threshold, this.range, this.minDensity, this.maxDensity, this.densityGain,
-        this.evaluateDynamicGPU.uploadCount, ...this.mesh.matrixWorld.elements,
-        ...this.layers.flatMap(layer => [layer.density.field.version, layer.color?.field.version,
-          ...layer.children.flatMap(child => [...child.offset.value.toArray(), ...child.rotation.value.elements,
-            child.scale.value, child.alpha.value])]),
+      const layers = this.layers.map(layer =>
+        [
+          this.layersSourceId(layer.density.field),
+          layer.color ? this.layersSourceId(layer.color.field) : -1,
+          layer.children.length,
+        ].join(','),
+      );
+      const version = [
+        this.opacity,
+        this.threshold,
+        this.range,
+        this.minDensity,
+        this.maxDensity,
+        this.densityGain,
+        this.evaluateDynamicGPU.uploadCount,
+        ...this.mesh.matrixWorld.elements,
+        ...this.layers.flatMap(layer => [
+          layer.density.field.version,
+          layer.color?.field.version,
+          ...layer.children.flatMap(child => [
+            ...child.offset.value.toArray(),
+            ...child.rotation.value.elements,
+            child.scale.value,
+            child.alpha.value,
+          ]),
+        ]),
       ].join(':');
-      grid.update(renderer, scene, this.lightingBounds, { owner: this, extinctionGPU: this.lightingExtinction,
-        shaderKey: `${this.materialSamplingKey}|${layers.join(';')}`, version });
+      grid.update(renderer, scene, this.lightingBounds, {
+        owner: this,
+        extinctionGPU: this.lightingExtinction,
+        shaderKey: `${this.materialSamplingKey}|${layers.join(';')}`,
+        version,
+      });
     } else grid?.release(this);
     if (grid !== this.sampledLightingGrid || (grid?.version ?? -1) !== this.sampledLightingVersion) {
       this.updateMaterialTexture();
@@ -837,88 +933,64 @@ class VolumeRenderer extends Renderer {
       this.gpuLightColor.value.setRGB(1, 1, 1);
     }
   }
-
+  /** Clamp public tuning values before they reach textures, uniforms or render allocation. */
   private validateOptions(): void {
-    if (!Number.isFinite(this.softParticleDistance) || this.softParticleDistance < 0) {
-      throw new RangeError('Volume softParticleDistance must be finite and nonnegative.');
-    }
+    this.softParticleDistance = clampFinite(this.softParticleDistance, 0, Infinity, 0);
+    this.downsample = clampFinite(this.downsample, 1, Infinity, 1);
+    this.jitterStrength = clampFinite(this.jitterStrength, 0, 1, 1);
+    this.jitterSeed = clampFinite(this.jitterSeed, -Infinity, Infinity, 0);
+    this.anisotropy = clampFinite(this.anisotropy, -0.9, 0.9, 0);
+    this.shadowQuality = clampFinite(this.shadowQuality, 0, Infinity, 0);
+    this.adaptiveStepThreshold = clampFinite(this.adaptiveStepThreshold, 0, 0.999999, 0.5);
+    this.adaptiveStepFactor = clampFinite(this.adaptiveStepFactor, 1, Infinity, 4);
+    this.transmittanceThreshold = clampFinite(this.transmittanceThreshold, 0, 0.999999, 0.01);
+    this.sceneDepthBias = clampFinite(this.sceneDepthBias, 0, Infinity, 0.001);
+    this.emissive = clampFinite(this.emissive, 0, 1, 0);
 
-    if (!Number.isFinite(this.downsample) || this.downsample < 1) {
-      throw new RangeError('Volume downsample must be finite and at least one.');
-    }
-    if (
-      ![this.jitterStrength, this.jitterSeed, this.anisotropy, this.shadowQuality].every(Number.isFinite) ||
-      this.shadowQuality < 0
-    )
-      throw new RangeError('Volume jitter, lighting and shadow controls must be finite.');
-    this.jitterStrength = THREE.MathUtils.clamp(this.jitterStrength, 0, 1);
-    this.anisotropy = THREE.MathUtils.clamp(this.anisotropy, -0.9, 0.9);
-    if (
-      !Number.isFinite(this.adaptiveStepThreshold) ||
-      this.adaptiveStepThreshold < 0 ||
-      this.adaptiveStepThreshold >= 1 ||
-      !Number.isFinite(this.adaptiveStepFactor) ||
-      this.adaptiveStepFactor < 1 ||
-      !Number.isFinite(this.transmittanceThreshold) ||
-      this.transmittanceThreshold < 0 ||
-      this.transmittanceThreshold >= 1 ||
-      !Number.isFinite(this.sceneDepthBias) ||
-      this.sceneDepthBias < 0
-    ) {
-      throw new RangeError('Volume adaptive thresholds must be in [0, 1), step factor >= 1, and depth bias >= 0.');
-    }
-    if (!Number.isFinite(this.emissive)) throw new RangeError('Volume emissive must be a finite scalar.');
-    if (!Number.isFinite(this.densityNoiseStretch) || this.densityNoiseStretch < 0)
-      throw new RangeError('Volume densityNoiseStretch must be finite and nonnegative.');
-    if (
-      !Number.isFinite(this.densityNoiseStrength) ||
-      this.densityNoiseStrength < 0 ||
-      !Number.isFinite(this.densityNoiseContrast) ||
-      this.densityNoiseContrast < 0 ||
-      !Number.isFinite(this.densityNoiseFrequency) ||
-      this.densityNoiseFrequency < 0 ||
-      !Number.isFinite(this.densityNoiseSpeed) ||
-      !Number.isInteger(this.densityNoiseOctaves) ||
-      this.densityNoiseOctaves < 1 ||
-      this.densityNoiseOctaves > 4
-    ) {
-      throw new RangeError('Volume noise requires nonnegative finite strength/contrast, frequency, and 1..4 octaves.');
-    }
+    this.densityNoiseCacheResolution = Math.floor(clampFinite(this.densityNoiseCacheResolution, 0, Infinity, 0));
+    if (this.densityNoiseCacheResolution === 1) this.densityNoiseCacheResolution = 0;
+    this.densityNoiseStretch = clampFinite(this.densityNoiseStretch, 0, Infinity, 0);
+    this.densityNoiseStrength = clampFinite(this.densityNoiseStrength, 0, Infinity, 0);
+    this.densityNoiseContrast = clampFinite(this.densityNoiseContrast, 0, Infinity, 1);
+    this.densityNoiseFrequency = clampFinite(this.densityNoiseFrequency, 0, Infinity, 3);
+    this.densityNoiseSpeed = clampFinite(this.densityNoiseSpeed, -Infinity, Infinity, 0.2);
+    this.densityNoiseOctaves = Math.round(clampFinite(this.densityNoiseOctaves, 1, 4, 1));
+
     if (!Object.values(VolumeInterpolation).includes(this.interpolation as VolumeInterpolation)) {
-      throw new RangeError('Unknown volume interpolation.');
+      this.interpolation = VolumeInterpolation.Linear;
     }
     if (!Object.values(VolumeDensityMapping).includes(this.densityMapping as VolumeDensityMapping)) {
-      throw new RangeError('Unknown volume densityMapping.');
+      this.densityMapping = VolumeDensityMapping.Smoothstep;
     }
-    if (!(this.stepSizeMultiplier > 0) || !Number.isFinite(this.stepSizeMultiplier)) {
-      throw new RangeError('Volume stepSizeMultiplier must be finite and positive.');
-    }
-    if (!Number.isFinite(this.densityGain) || this.densityGain < 0) {
-      throw new RangeError('Volume densityGain must be finite and nonnegative.');
-    }
-    if (![this.minDensity, this.maxDensity].every(Number.isFinite) || this.maxDensity <= this.minDensity) {
-      throw new RangeError('Volume minDensity/maxDensity must be finite and increasing.');
-    }
-    if (!Number.isFinite(this.steps) || this.steps < 1) throw new RangeError('Volume steps must be at least one.');
+    this.stepSizeMultiplier = clampFinite(this.stepSizeMultiplier, 0.0001, Infinity, 1);
+    this.densityGain = clampFinite(this.densityGain, 0, Infinity, 1);
+    [this.minDensity, this.maxDensity] = normalizeRange([this.minDensity, this.maxDensity]);
+    this.temperatureRange = normalizeRange(this.temperatureRange);
+    this.speedRange = normalizeRange(this.speedRange);
+    this.vorticityRange = normalizeRange(this.vorticityRange);
+    this.steps = Math.round(clampFinite(this.steps, 1, Infinity, 100));
   }
 
   /** Classic WebGL renderers use sampled ramps; WebGPU uses normal GPU parameter bindings. */
   private updateAppearanceCurves(neutral = false): void {
     let changed = false;
     const white = new THREE.Color(1, 1, 1);
-    for (const [row, parameter] of (['Temperature', 'Density', 'Speed', 'Vorticity'] as const).entries()) {
-      const color = neutral ? null : this[`colorBy${parameter}`];
-      const opacity = neutral || parameter === 'Density' ? null : this[`opacityBy${parameter}`];
+    const parameters = [
+      [this.colorByTemperature, this.opacityByTemperature],
+      [this.colorByDensity, null],
+      [this.colorBySpeed, this.opacityBySpeed],
+      [this.colorByVorticity, this.opacityByVorticity],
+    ] as const;
+    for (const [row, [colorValue, opacityValue]] of parameters.entries()) {
+      const color = neutral ? null : colorValue;
+      const opacity = neutral ? null : opacityValue;
       for (let i = 0; i < 256; i++) {
         // Null bypasses evaluation; other values follow the library ValueByParameter convention.
         const rgb = color == null ? white : evaluateByParameterColor(color, i / 255);
         const alpha = opacity == null ? 1 : evaluateByParameterNumber(opacity, i / 255);
         for (const [channel, value] of [rgb.r, rgb.g, rgb.b, alpha].entries()) {
-          if (!Number.isFinite(value) || value < 0 || value > 65504) {
-            throw new RangeError('Volume appearance multipliers must be finite, nonnegative half-float values.');
-          }
           const index = (row * 256 + i) * 4 + channel;
-          const half = THREE.DataUtils.toHalfFloat(value);
+          const half = THREE.DataUtils.toHalfFloat(clampFinite(value, 0, 65504, 1));
           changed ||= this.appearanceData[index] !== half;
           this.appearanceData[index] = half;
         }
@@ -930,14 +1002,17 @@ class VolumeRenderer extends Renderer {
 
   private updateEmissiveCurves(neutral: boolean): void {
     let changed = false;
-    for (const [row, name] of ['Temperature', 'Density', 'Speed'].entries()) {
-      const value = neutral ? null : this[`emissiveBy${name as 'Temperature' | 'Density' | 'Speed'}`];
+    for (const [row, modifier] of [
+      this.emissiveByTemperature,
+      this.emissiveByDensity,
+      this.emissiveBySpeed,
+    ].entries()) {
+      const value = neutral ? null : modifier;
       for (let i = 0; i < 256; i++) {
         const factor = value == null ? 1 : evaluateByParameterNumber(value, i / 255);
-        if (!Number.isFinite(factor) || Math.abs(factor) > 65504)
-          throw new RangeError('Volume emissive values must be finite half-float values.');
 
-        const index = (row * 256 + i) * 4, half = THREE.DataUtils.toHalfFloat(factor);
+        const index = (row * 256 + i) * 4,
+          half = THREE.DataUtils.toHalfFloat(clampFinite(factor, 0, 65504, 1));
         changed ||= this.emissiveData[index] !== half;
         this.emissiveData[index] = half;
       }
@@ -951,8 +1026,8 @@ class VolumeRenderer extends Renderer {
     const curve = volumeNumber(this.densityCurve) as ValueByParameter<number>;
     for (let i = 0; i < 256; i++) {
       const value = typeof curve === 'number' ? curve : evaluateByParameterNumber(curve, i / 255);
-      if (!Number.isFinite(value)) throw new RangeError('Volume densityCurve must return finite values.');
-      const half = THREE.DataUtils.toHalfFloat(THREE.MathUtils.clamp(value, 0, 1));
+
+      const half = THREE.DataUtils.toHalfFloat(clampFinite(value, 0, 1, 0));
       for (let channel = 0; channel < 4; channel++) {
         const index = i * 4 + channel;
         changed ||= this.curveData[index] !== half;
@@ -972,6 +1047,8 @@ class VolumeRenderer extends Renderer {
   }
 
   destroy(): void {
+    this.noiseCache?.dispose();
+    this.noiseCache = undefined;
     this.attachedLightingGrid?.release(this);
     this.attachedLightingGrid = undefined;
     this.lightingGrid?.dispose();
@@ -1020,8 +1097,8 @@ class VolumeRenderer extends Renderer {
       !binding ||
       (!field.texture && !binding.resolution.equals(field.resolution)) ||
       binding.owned === !!field.texture ||
-      (!!field.texture && (field.texture.type !== binding.texture.type
-        || field.texture.format !== binding.texture.format))
+      (!!field.texture &&
+        (field.texture.type !== binding.texture.type || field.texture.format !== binding.texture.format))
     ) {
       if (binding?.owned) binding.texture.dispose();
       binding?.occupancy?.dispose();
@@ -1040,8 +1117,9 @@ class VolumeRenderer extends Renderer {
       };
       this.bindings.set(field, binding);
     } else if (binding.owned && binding.version !== field.version) {
-      if (!field.data) throw new Error('VolumeField.data is required for CPU volume textures.');
-      (binding.texture as THREE.Data3DTexture).image.data = field.data;
+      const texture = binding.texture as THREE.Data3DTexture;
+      if (field.data) texture.image.data = field.data;
+      else texture.image.data?.fill(0);
       binding.texture.needsUpdate = true;
       binding.version = field.version;
     }
@@ -1055,11 +1133,13 @@ class VolumeRenderer extends Renderer {
   }
 
   private createTexture(field: VolumeField, channels: 1 | 3 | 4): THREE.Data3DTexture {
-    if (!field.data) throw new Error('VolumeField.data is required when no GPU texture is supplied.');
-    const texture = new THREE.Data3DTexture(field.data, field.resolution.x, field.resolution.y, field.resolution.z);
+    // A provider may expose its field before data arrives; render it as empty until the next version.
+    const data =
+      field.data ?? new Float32Array(field.resolution.x * field.resolution.y * field.resolution.z * channels);
+    const texture = new THREE.Data3DTexture(data, field.resolution.x, field.resolution.y, field.resolution.z);
 
     texture.format = channels === 4 ? THREE.RGBAFormat : channels === 3 ? THREE.RGBFormat : THREE.RedFormat;
-    texture.type = field.data instanceof Float32Array ? THREE.FloatType : THREE.UnsignedByteType;
+    texture.type = data instanceof Float32Array ? THREE.FloatType : THREE.UnsignedByteType;
     texture.minFilter = THREE.LinearFilter;
     texture.magFilter = THREE.LinearFilter;
     texture.unpackAlignment = 1;
@@ -1119,8 +1199,11 @@ class VolumeRenderer extends Renderer {
   private updateBounds(): void {
     this.bounds.makeEmpty();
     let cellSize = Infinity;
-    const center = new THREE.Vector3(), size = new THREE.Vector3();
-    const childCenter = new THREE.Vector3(), halfSize = new THREE.Vector3(), corner = new THREE.Vector3();
+    const center = new THREE.Vector3(),
+      size = new THREE.Vector3();
+    const childCenter = new THREE.Vector3(),
+      halfSize = new THREE.Vector3(),
+      corner = new THREE.Vector3();
 
     // Union transformed bounds directly, without allocating a box for every child.
     for (const layer of this.layers) {
@@ -1134,10 +1217,13 @@ class VolumeRenderer extends Renderer {
         childCenter.add(child.offset.value);
         halfSize.copy(size).multiplyScalar(child.scale.value * 0.5);
         if (child.rotated) {
-          const e = child.rotation.value.elements, { x, y, z } = halfSize;
-          halfSize.set(Math.abs(e[0]) * x + Math.abs(e[3]) * y + Math.abs(e[6]) * z,
+          const e = child.rotation.value.elements,
+            { x, y, z } = halfSize;
+          halfSize.set(
+            Math.abs(e[0]) * x + Math.abs(e[3]) * y + Math.abs(e[6]) * z,
             Math.abs(e[1]) * x + Math.abs(e[4]) * y + Math.abs(e[7]) * z,
-            Math.abs(e[2]) * x + Math.abs(e[5]) * y + Math.abs(e[8]) * z);
+            Math.abs(e[2]) * x + Math.abs(e[5]) * y + Math.abs(e[8]) * z,
+          );
         }
         this.bounds.expandByPoint(corner.copy(childCenter).sub(halfSize));
         this.bounds.expandByPoint(corner.copy(childCenter).add(halfSize));
@@ -1159,10 +1245,10 @@ class VolumeRenderer extends Renderer {
   private setActiveMaterial(renderer?: THREE.WebGLRenderer | WebGPURenderer): void {
     if (!this.dynamicResolution) this.dynamicTarget.releaseTiming();
     if (renderer && !(renderer instanceof WebGPURenderer) && this.downsample > 1) {
-      throw new Error('Volume downsampling requires WebGPURenderer.');
+      this.downsample = 1;
     }
     if (renderer && !(renderer instanceof WebGPURenderer) && this.densityNoiseStrength > 0) {
-      throw new Error('Procedural volume density masks require a WebGPU renderer.');
+      this.densityNoiseStrength = 0;
     }
     const gpuTexture = this.layers.some(
       layer => (layer.density.texture as THREE.Texture & { isStorageTexture?: boolean }).isStorageTexture,
@@ -1281,9 +1367,7 @@ class VolumeRenderer extends Renderer {
         );
         If(start.greaterThanEqual(far), () => Discard());
         const metric = direction.mul(this.gpuBoundsSize).length().toVar('volumeMetric');
-        const depth = reduced
-          ? this.dynamicTarget.sceneDepth.sample(screenUV).level(float(0)).r
-          : this.viewportDepth;
+        const depth = reduced ? this.dynamicTarget.sceneDepth.sample(screenUV).level(float(0)).r : this.viewportDepth;
         const rawDepth = this.depthTest ? depth.toVar('volumeSceneDepth') : float(1);
         const orthographic = cameraProjectionMatrix.mul(vec4(0, 0, 0, 1)).w.equal(1);
         const sceneZ = orthographic
@@ -1302,10 +1386,7 @@ class VolumeRenderer extends Renderer {
         If(start.greaterThanEqual(far), () => Discard());
         const worldLength = metric.mul(far.sub(start));
         // Do not redistribute every sample when a ray crosses an integer sample-count boundary.
-        const worldStep = max(
-          this.gpuCellSize.mul(this.gpuStepSize),
-          worldLength.div(float(this.gpuSteps)),
-        );
+        const worldStep = max(this.gpuCellSize.mul(this.gpuStepSize), worldLength.div(float(this.gpuSteps)));
         // Use the complete visible interval if the requested sampling exceeds the step budget.
         const baseStep = worldStep.div(metric).toVar('volumeBaseStep');
         const distance = start.toVar('volumeDistance');
@@ -1335,7 +1416,7 @@ class VolumeRenderer extends Renderer {
             this.gpuAdaptiveStepFactor,
             smoothstep(this.gpuAdaptiveStepThreshold, float(1), accumulated.a).mul(this.gpuAdaptiveStepping),
           );
-          if (this.emptySpaceSkipping && this.layers.every(layer => !!layer.density.occupancy)) {
+          if (this.canSkipEmptySpace()) {
             If(distance.greaterThanEqual(nextOccupancyBoundary), () => {
               const interval = this.emptyInterval(origin.add(direction.mul(distance)), direction).toVar();
               nextOccupancyBoundary.assign(distance.add(interval.y));
@@ -1359,7 +1440,8 @@ class VolumeRenderer extends Renderer {
           const sampleOffset = mix(float(0.5), sampleJitter(point, float(i)), this.gpuJitter);
           const position = origin.add(direction.mul(distance.add(segment.mul(sampleOffset))));
           // Materialize outside optional depth branches so metadata always receives the sample depth.
-          const viewZ = viewOrigin.z.add(viewDirection.z.mul(distance.add(segment.mul(sampleOffset))))
+          const viewZ = viewOrigin.z
+            .add(viewDirection.z.mul(distance.add(segment.mul(sampleOffset))))
             .toVar('volumeSampleViewZ');
           if (this.depthTest) {
             If(this.gpuSceneDepthClipping.lessThan(1), () => {
@@ -1371,7 +1453,11 @@ class VolumeRenderer extends Renderer {
             Continue();
           });
           const density = this.modulateDensity(
-            position, sample.density, sample.temperature, sample.noise, () => sample.velocity,
+            position,
+            sample.density,
+            sample.temperature,
+            sample.noise,
+            () => sample.velocity,
           );
           const opacity = this.renderOpacity(density).mul(sample.opacity).clamp(0, 1).toVar('volumeSampleOpacity');
 
@@ -1390,21 +1476,20 @@ class VolumeRenderer extends Renderer {
             Continue();
           });
 
-          const alpha = float(1).sub(
-            pow(float(1).sub(opacity), metric.mul(segment)),
-          );
+          const alpha = float(1).sub(pow(float(1).sub(opacity), metric.mul(segment)));
           const color = sample.color;
           const contribution = float(1).sub(accumulated.a).mul(alpha);
-          if (reduced) If(firstOpacityDepth.equal(0).and(contribution.greaterThan(0)), () => {
-            firstOpacityDepth.assign(viewZ);
-          });
+          if (reduced)
+            If(firstOpacityDepth.equal(0).and(contribution.greaterThan(0)), () => {
+              firstOpacityDepth.assign(viewZ);
+            });
           // Fully self-lit samples need neither LightingGrid fetches nor shadow marches.
           const emissive = sample.emissive.clamp(0, 1);
           const shaded = color.toVar('volumeShadedColor');
           If(emissive.lessThan(1), () => {
             const worldPosition = modelWorldMatrix.mul(vec4(position, 1)).xyz;
-            const transmission = !lightingGrid && this.shadowQuality > 0
-              ? this.lightTransmittance(position, lightDirection) : float(1);
+            const transmission =
+              !lightingGrid && this.shadowQuality > 0 ? this.lightTransmittance(position, lightDirection) : float(1);
             const incident = vec3(0).toVar();
             if (lightingGrid) {
               If(this.gpuAnisotropy.equal(0), () => {
@@ -1428,7 +1513,7 @@ class VolumeRenderer extends Renderer {
       if (reduced) {
         material.outputNode = rayResult.get('color');
         material.mrtNode = mrt({
-          output: rayResult.get('color'),
+          output: vec4(rayResult.get('color').rgb.mul(rayResult.get('color').a), rayResult.get('color').a),
           volumeMetadata: Fn(() => {
             const raw = this.dynamicTarget.sceneDepth.sample(screenUV).level(float(0)).r;
             const ortho = cameraProjectionMatrix.mul(vec4(0, 0, 0, 1)).w.equal(1);
@@ -1443,6 +1528,10 @@ class VolumeRenderer extends Renderer {
     }
 
     return material;
+  }
+
+  private canSkipEmptySpace(): boolean {
+    return this.emptySpaceSkipping && !this.gasModules.length && this.layers.every(layer => !!layer.density.occupancy);
   }
 
   /** Empty advance and distance to the next coarse boundary across every source/copy transform. */
@@ -1465,8 +1554,10 @@ class VolumeRenderer extends Renderer {
         const uv = source.sub(binding.minimum).div(binding.size);
         If(child.alpha.greaterThan(0), () => {
           If(uv.greaterThanEqual(0).all().and(uv.lessThanEqual(1).all()), () => {
-            const cell = floor(uv.mul(binding.resolutionNode).div(8))
-              .clamp(vec3(0), occupancy.getResolutionNode().sub(1));
+            const cell = floor(uv.mul(binding.resolutionNode).div(8)).clamp(
+              vec3(0),
+              occupancy.getResolutionNode().sub(1),
+            );
             const flag = occupancy.sample(cell.add(0.5).div(occupancy.getResolutionNode())).r;
             occupied.assign(occupied.or(flag.greaterThan(0)));
             const boundary = cell
@@ -1492,9 +1583,13 @@ class VolumeRenderer extends Renderer {
     return vec2(occupied.select(float(0), distance), distance);
   }
 
-  private modulateDensity(position: Node<'vec3'>, density: Node<'float'>,
-    temperature: Node<'float'>, noise?: ReturnType<VolumeRenderer['noiseCoefficients']>,
-    velocity?: () => Node<'vec3'>): Node<'float'> {
+  private modulateDensity(
+    position: Node<'vec3'>,
+    density: Node<'float'>,
+    temperature: Node<'float'>,
+    noise?: ReturnType<VolumeRenderer['noiseCoefficients']>,
+    velocity?: () => Node<'vec3'>,
+  ): Node<'float'> {
     if (this.densityNoiseStrength <= 0 && !noise) return density;
     const masked = density.toVar();
     If(density.greaterThan(0), () => {
@@ -1510,6 +1605,7 @@ class VolumeRenderer extends Renderer {
           point.mul(frequency),
           {
             frequency: 1,
+            cache: this.noiseCache,
             octaves: this.densityNoiseOctaves,
             lacunarity: 2,
             persistence: 0.5,
@@ -1527,31 +1623,93 @@ class VolumeRenderer extends Renderer {
     return masked;
   }
 
-  private noiseCoefficients(temperature: Node<'float'>, density: Node<'float'> = float(0),
-    speed: Node<'float'> = float(0)) {
+  private noiseCoefficients(
+    temperature: Node<'float'>,
+    density: Node<'float'> = float(0),
+    speed: Node<'float'> = float(0),
+  ) {
     const range = this.gpuAppearanceRanges[0];
-    const active = this.densityNoiseStrengthByTemperature != null || this.densityNoiseContrastByTemperature != null
-      || this.densityNoiseFrequencyByTemperature != null;
+    const active =
+      this.densityNoiseStrengthByTemperature != null ||
+      this.densityNoiseContrastByTemperature != null ||
+      this.densityNoiseFrequencyByTemperature != null;
     const t = active ? temperature.sub(range.x).div(range.y.sub(range.x)).clamp(0, 1).toVar() : float(0);
-    const coefficient = (
-      name: 'densityNoiseStrength' | 'densityNoiseContrast' | 'densityNoiseFrequency', base: Node<'float'>,
-    ) => {
-      const key = `${name}ByTemperature` as const;
-      return this[key] == null ? base : base.mul(this.evaluateDynamicGPU.parameterNumber(
-        key, () => this[key] ?? undefined, t, 1).max(0));
-    };
-    const strength = coefficient('densityNoiseStrength', this.gpuNoiseStrength);
-    const contrast = coefficient('densityNoiseContrast', this.gpuNoiseContrast);
-    const frequency = coefficient('densityNoiseFrequency', this.gpuNoiseFrequency);
+    const strength =
+      this.densityNoiseStrengthByTemperature == null
+        ? this.gpuNoiseStrength
+        : this.gpuNoiseStrength.mul(
+            this.evaluateDynamicGPU
+              .parameterNumber(
+                'densityNoiseStrengthByTemperature',
+                () => this.densityNoiseStrengthByTemperature ?? undefined,
+                t,
+                1,
+              )
+              .max(0),
+          );
+    const contrast =
+      this.densityNoiseContrastByTemperature == null
+        ? this.gpuNoiseContrast
+        : this.gpuNoiseContrast.mul(
+            this.evaluateDynamicGPU
+              .parameterNumber(
+                'densityNoiseContrastByTemperature',
+                () => this.densityNoiseContrastByTemperature ?? undefined,
+                t,
+                1,
+              )
+              .max(0),
+          );
+    const frequency =
+      this.densityNoiseFrequencyByTemperature == null
+        ? this.gpuNoiseFrequency
+        : this.gpuNoiseFrequency.mul(
+            this.evaluateDynamicGPU
+              .parameterNumber(
+                'densityNoiseFrequencyByTemperature',
+                () => this.densityNoiseFrequencyByTemperature ?? undefined,
+                t,
+                1,
+              )
+              .max(0),
+          );
     let stretch: Node<'float'> = this.gpuNoiseStretch;
     if (this.densityNoiseStretch > 0) {
-      for (const [index, name] of (['Temperature', 'Density', 'Speed'] as const).entries()) {
-        const value = [temperature, density.mul(this.gpuDensityGain), speed][index];
-        const limits = this.gpuAppearanceRanges[index];
-        const normalized = value.sub(limits.x).div(limits.y.sub(limits.x)).clamp(0, 1);
-        const key = `densityNoiseStretchBy${name}` as const;
-        if (this[key] != null) stretch = stretch.mul(this.evaluateDynamicGPU.parameterNumber(
-          key, () => this[key] ?? undefined, normalized, 1));
+      if (this.densityNoiseStretchByTemperature != null) {
+        const range = this.gpuAppearanceRanges[0];
+        const t = temperature.sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+        stretch = stretch.mul(
+          this.evaluateDynamicGPU.parameterNumber(
+            'densityNoiseStretchByTemperature',
+            () => this.densityNoiseStretchByTemperature ?? undefined,
+            t,
+            1,
+          ),
+        );
+      }
+      if (this.densityNoiseStretchByDensity != null) {
+        const range = this.gpuAppearanceRanges[1];
+        const t = density.mul(this.gpuDensityGain).sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+        stretch = stretch.mul(
+          this.evaluateDynamicGPU.parameterNumber(
+            'densityNoiseStretchByDensity',
+            () => this.densityNoiseStretchByDensity ?? undefined,
+            t,
+            1,
+          ),
+        );
+      }
+      if (this.densityNoiseStretchBySpeed != null) {
+        const range = this.gpuAppearanceRanges[2];
+        const t = speed.sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+        stretch = stretch.mul(
+          this.evaluateDynamicGPU.parameterNumber(
+            'densityNoiseStretchBySpeed',
+            () => this.densityNoiseStretchBySpeed ?? undefined,
+            t,
+            1,
+          ),
+        );
       }
     }
     return { strength, contrast, frequency, stretch };
@@ -1574,7 +1732,11 @@ class VolumeRenderer extends Renderer {
       const point = position.add(direction.mul(distance.add(segment.mul(0.5))));
       const sample = this.sampleVolume(point, false);
       const density = this.modulateDensity(
-        point, sample.density, sample.temperature, sample.noise, () => sample.velocity,
+        point,
+        sample.density,
+        sample.temperature,
+        sample.noise,
+        () => sample.velocity,
       );
       transmission.mulAssign(
         pow(float(1).sub(this.renderOpacity(density).mul(sample.opacity).clamp(0, 1)), segment.mul(metric)),
@@ -1597,8 +1759,13 @@ class VolumeRenderer extends Renderer {
   private createRayJitter(): (point: Node<'vec3'>, index: Node<'float'>) => Node<'float'> {
     // Fetch one stable screen-space phase per ray, independently of the simulation grid.
     const pixel = ivec2(screenCoordinate.xy.mod(32));
-    const rotation = texture(this.jitterTexture).load(pixel).r.mul(255).add(0.5).div(256)
-      .add(hash(floatBitsToUint(this.gpuJitterSeed))).toVar('volumeRayJitterRotation');
+    const rotation = texture(this.jitterTexture)
+      .load(pixel)
+      .r.mul(255)
+      .add(0.5)
+      .div(256)
+      .add(hash(floatBitsToUint(this.gpuJitterSeed)))
+      .toVar('volumeRayJitterRotation');
     return (_point, index) => volumeJitter(rotation, index);
   }
 
@@ -1617,6 +1784,15 @@ class VolumeRenderer extends Renderer {
     noise?: ReturnType<VolumeRenderer['noiseCoefficients']>;
   } {
     const point = position.add(0.5).mul(this.gpuBoundsSize).add(this.gpuBoundsMinimum);
+    // Keep the common single-field path cheap: opacity/masking can reject samples before color reads.
+    // Custom render modules still receive fully evaluated visual inputs in their original order.
+    const deferAppearance =
+      includeColor &&
+      !!onTransparent &&
+      !this.gasModules.length &&
+      this.layers.length === 1 &&
+      this.layers[0].children.length === 1;
+    const shadeNow = includeColor && !deferAppearance;
     const result = vec4(0).toVar('volumeSample');
     const parameters = vec3(0).toVar('volumeParameters');
     const base = vec3(this.gpuBaseR, this.gpuBaseG, this.gpuBaseB);
@@ -1634,10 +1810,12 @@ class VolumeRenderer extends Renderer {
           const weight = layer.density.field.parametersPremultiplied ? child.alpha : density;
           parameters.addAssign(vec3(parameter('temperature'), parameter('speed'), parameter('vorticity')).mul(weight));
           const color = vec3(base).toVar();
-          if (includeColor && layer.color) {
+          if (shadeNow && layer.color) {
             const colorUV = sourcePoint.sub(layer.color.minimum).div(layer.color.size);
-            const visibleColor = density.greaterThan(0)
-              .and(colorUV.greaterThanEqual(0).all()).and(colorUV.lessThanEqual(1).all());
+            const visibleColor = density
+              .greaterThan(0)
+              .and(colorUV.greaterThanEqual(0).all())
+              .and(colorUV.lessThanEqual(1).all());
             If(visibleColor, () => {
               const sample = this.readVolume(layer.color!, colorUV);
               color.assign(base.mul(mix(vec3(1), sample.rgb, sample.a)));
@@ -1655,67 +1833,286 @@ class VolumeRenderer extends Renderer {
     const physical = parameters.div(max(result.a, 1e-6));
     const values = [physical.x, result.a.mul(this.gpuDensityGain), physical.y, physical.z];
     const multiplier = vec4(1).toVar('volumeAppearance');
-    const names = ['Temperature', 'Density', 'Speed', 'Vorticity'] as const;
-    const emissive = (includeColor && this.emissive !== 0 ? this.gpuEmissive : float(0))
-      .toVar('volumeEmissive');
-    for (let row = 0; row < names.length; row++) {
-      const name = names[row],
-        range = this.gpuAppearanceRanges[row];
-      const t = values[row].sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
-      if (includeColor && name !== 'Vorticity' && this[`emissiveBy${name}`] != null)
-        emissive.mulAssign(this.evaluateDynamicGPU.parameterNumber(`emissiveBy${name}`,
-          () => this[`emissiveBy${name}`] ?? undefined, t, 1));
-      // Reuse the same GPU parameter bindings as other renderers/materials. Null is neutral.
-      if (includeColor && this[`colorBy${name}`] != null) {
+    const emissive = (includeColor && this.emissive !== 0 ? this.gpuEmissive : float(0)).toVar('volumeEmissive');
+
+    // Temperature modifiers share one normalized state input.
+    {
+      const range = this.gpuAppearanceRanges[0];
+      const t = values[0].sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+      if (shadeNow && this.emissiveByTemperature != null) {
+        emissive.mulAssign(
+          this.evaluateDynamicGPU.parameterNumber(
+            'emissiveByTemperature',
+            () => this.emissiveByTemperature ?? undefined,
+            t,
+            1,
+          ),
+        );
+      }
+      if (shadeNow && this.colorByTemperature != null) {
         multiplier.rgb.mulAssign(
           this.evaluateDynamicGPU.parameterColor(
-            `colorBy${name}`,
-            () => this[`colorBy${name}`] ?? undefined,
+            'colorByTemperature',
+            () => this.colorByTemperature ?? undefined,
             t,
             new THREE.Color('white'),
           ),
         );
       }
-      if (name !== 'Density' && this[`opacityBy${name}`] != null)
+      if (this.opacityByTemperature != null) {
         multiplier.a.mulAssign(
           this.evaluateDynamicGPU.parameterNumber(
-            `opacityBy${name}`,
-            () => this[`opacityBy${name}`] ?? undefined,
+            'opacityByTemperature',
+            () => this.opacityByTemperature ?? undefined,
             t,
             1,
           ),
         );
+      }
+    }
+
+    // Density modifiers share one normalized state input.
+    {
+      const range = this.gpuAppearanceRanges[1];
+      const t = values[1].sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+      if (shadeNow && this.emissiveByDensity != null) {
+        emissive.mulAssign(
+          this.evaluateDynamicGPU.parameterNumber('emissiveByDensity', () => this.emissiveByDensity ?? undefined, t, 1),
+        );
+      }
+      if (shadeNow && this.colorByDensity != null) {
+        multiplier.rgb.mulAssign(
+          this.evaluateDynamicGPU.parameterColor(
+            'colorByDensity',
+            () => this.colorByDensity ?? undefined,
+            t,
+            new THREE.Color('white'),
+          ),
+        );
+      }
+    }
+
+    // Speed modifiers share one normalized state input.
+    {
+      const range = this.gpuAppearanceRanges[2];
+      const t = values[2].sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+      if (shadeNow && this.emissiveBySpeed != null) {
+        emissive.mulAssign(
+          this.evaluateDynamicGPU.parameterNumber('emissiveBySpeed', () => this.emissiveBySpeed ?? undefined, t, 1),
+        );
+      }
+      if (shadeNow && this.colorBySpeed != null) {
+        multiplier.rgb.mulAssign(
+          this.evaluateDynamicGPU.parameterColor(
+            'colorBySpeed',
+            () => this.colorBySpeed ?? undefined,
+            t,
+            new THREE.Color('white'),
+          ),
+        );
+      }
+      if (this.opacityBySpeed != null) {
+        multiplier.a.mulAssign(
+          this.evaluateDynamicGPU.parameterNumber('opacityBySpeed', () => this.opacityBySpeed ?? undefined, t, 1),
+        );
+      }
+    }
+
+    // Vorticity modifiers share one normalized state input.
+    {
+      const range = this.gpuAppearanceRanges[3];
+      const t = values[3].sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+      if (shadeNow && this.colorByVorticity != null) {
+        multiplier.rgb.mulAssign(
+          this.evaluateDynamicGPU.parameterColor(
+            'colorByVorticity',
+            () => this.colorByVorticity ?? undefined,
+            t,
+            new THREE.Color('white'),
+          ),
+        );
+      }
+      if (this.opacityByVorticity != null) {
+        multiplier.a.mulAssign(
+          this.evaluateDynamicGPU.parameterNumber(
+            'opacityByVorticity',
+            () => this.opacityByVorticity ?? undefined,
+            t,
+            1,
+          ),
+        );
+      }
     }
     // Modules see the configured effective factor; final shading clamps again after custom edits.
-    emissive.assign(emissive.clamp(0, 1));
+    if (!deferAppearance) emissive.assign(emissive.clamp(0, 1));
     const color = result.rgb.div(max(result.a, 1e-6)).mul(multiplier.rgb);
     let velocity: Node<'vec3'> | undefined;
-    const sampleVelocity = () => velocity ??= this.sampleGasVelocity(point, result.a).toVar();
+    const sampleVelocity = () => (velocity ??= this.sampleGasVelocity(point, result.a).toVar());
     if (!this.gasModules.length) {
       const noise = this.densityNoiseStretch > 0 ? this.noiseCoefficients(physical.x, result.a, physical.y) : undefined;
-      return { color, density: result.a, opacity: multiplier.a, temperature: physical.x, emissive, noise,
-        get velocity() { return sampleVelocity(); } };
+      let deferredColor: Node<'vec3'> | undefined;
+      const evaluateColor = (): Node<'vec3'> => {
+        if (!deferAppearance) return color;
+        if (deferredColor) return deferredColor;
+
+        const layer = this.layers[0],
+          child = layer.children[0];
+        const source = this.childSourcePoint(point, layer.density.minimum.add(layer.density.size.mul(0.5)), child);
+        const value = vec3(base).toVar('volumeDeferredColor');
+        if (layer.color) {
+          const uv = source.sub(layer.color.minimum).div(layer.color.size);
+          If(result.a.greaterThan(0).and(uv.greaterThanEqual(0).all()).and(uv.lessThanEqual(1).all()), () => {
+            const sample = this.readVolume(layer.color!, uv);
+            value.assign(base.mul(mix(vec3(1), sample.rgb, sample.a)));
+          });
+        }
+        // Preserve density-weighted color normalization, including the existing near-vacuum epsilon.
+        value.assign(value.mul(result.a).div(max(result.a, 1e-6)));
+        {
+          const range = this.gpuAppearanceRanges[0];
+          const t = values[0].sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+          if (this.colorByTemperature != null) {
+            value.mulAssign(
+              this.evaluateDynamicGPU.parameterColor(
+                'colorByTemperature',
+                () => this.colorByTemperature ?? undefined,
+                t,
+                new THREE.Color('white'),
+              ),
+            );
+          }
+          if (this.emissiveByTemperature != null) {
+            emissive.mulAssign(
+              this.evaluateDynamicGPU.parameterNumber(
+                'emissiveByTemperature',
+                () => this.emissiveByTemperature ?? undefined,
+                t,
+                1,
+              ),
+            );
+          }
+        }
+        {
+          const range = this.gpuAppearanceRanges[1];
+          const t = values[1].sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+          if (this.colorByDensity != null) {
+            value.mulAssign(
+              this.evaluateDynamicGPU.parameterColor(
+                'colorByDensity',
+                () => this.colorByDensity ?? undefined,
+                t,
+                new THREE.Color('white'),
+              ),
+            );
+          }
+          if (this.emissiveByDensity != null) {
+            emissive.mulAssign(
+              this.evaluateDynamicGPU.parameterNumber(
+                'emissiveByDensity',
+                () => this.emissiveByDensity ?? undefined,
+                t,
+                1,
+              ),
+            );
+          }
+        }
+        {
+          const range = this.gpuAppearanceRanges[2];
+          const t = values[2].sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+          if (this.colorBySpeed != null) {
+            value.mulAssign(
+              this.evaluateDynamicGPU.parameterColor(
+                'colorBySpeed',
+                () => this.colorBySpeed ?? undefined,
+                t,
+                new THREE.Color('white'),
+              ),
+            );
+          }
+          if (this.emissiveBySpeed != null) {
+            emissive.mulAssign(
+              this.evaluateDynamicGPU.parameterNumber('emissiveBySpeed', () => this.emissiveBySpeed ?? undefined, t, 1),
+            );
+          }
+        }
+        {
+          const range = this.gpuAppearanceRanges[3];
+          const t = values[3].sub(range.x).div(range.y.sub(range.x)).clamp(0, 1);
+          if (this.colorByVorticity != null) {
+            value.mulAssign(
+              this.evaluateDynamicGPU.parameterColor(
+                'colorByVorticity',
+                () => this.colorByVorticity ?? undefined,
+                t,
+                new THREE.Color('white'),
+              ),
+            );
+          }
+        }
+        emissive.assign(emissive.clamp(0, 1));
+        deferredColor = value;
+        return value;
+      };
+      return {
+        density: result.a,
+        opacity: multiplier.a,
+        temperature: physical.x,
+        noise,
+        get color() {
+          return evaluateColor();
+        },
+        get emissive() {
+          if (deferAppearance) evaluateColor();
+          return emissive;
+        },
+        get velocity() {
+          return sampleVelocity();
+        },
+      };
     }
 
     // The same cell view references only local variables, never writable simulation storage.
     const cell: GPUGasCell = {
-      position: point, density: result.a.toVar(), temperature: physical.x.toVar(), color: color.toVar(),
+      position: point,
+      density: result.a.toVar(),
+      temperature: physical.x.toVar(),
+      color: color.toVar(),
       // Reading velocity is optional: fire's mask-only callback adds no sparse-storage bindings or reads.
-      get velocity() { return sampleVelocity(); },
+      get velocity() {
+        return sampleVelocity();
+      },
     };
     const noise = this.noiseCoefficients(cell.temperature, cell.density, physical.y);
     const context: GasRenderModuleContext = {
-      module: this.gasModules[0], elapsedTime: this.gasElapsedTime,
-      density: cell.density, color: cell.color, opacity: multiplier.a.toVar(), emission: vec3(0).toVar(), emissive,
-      densityNoiseStrength: noise.strength.toVar(), densityNoiseContrast: noise.contrast.toVar(),
+      module: this.gasModules[0],
+      elapsedTime: this.gasElapsedTime,
+      density: cell.density,
+      color: cell.color,
+      opacity: multiplier.a.toVar(),
+      emission: vec3(0).toVar(),
+      emissive,
+      densityNoiseStrength: noise.strength.toVar(),
+      densityNoiseContrast: noise.contrast.toVar(),
       densityNoiseFrequency: noise.frequency.toVar(),
     };
     for (const module of this.gasModules) module.modifyRenderGPU!(cell, { ...context, module });
-    return { color: cell.color, density: cell.density, temperature: cell.temperature,
-      opacity: context.opacity, emission: context.emission, emissive: context.emissive,
-      get velocity() { return cell.velocity; },
-      noise: { strength: context.densityNoiseStrength, contrast: context.densityNoiseContrast,
-        frequency: context.densityNoiseFrequency, stretch: noise.stretch } };
+    return {
+      color: cell.color,
+      density: cell.density,
+      temperature: cell.temperature,
+      opacity: context.opacity,
+      emission: context.emission,
+      emissive: context.emissive,
+      get velocity() {
+        return cell.velocity;
+      },
+      noise: {
+        strength: context.densityNoiseStrength,
+        contrast: context.densityNoiseContrast,
+        frequency: context.densityNoiseFrequency,
+        stretch: noise.stretch,
+      },
+    };
   }
 
   /** Inverse copy rotation maps query points and traversal directions back to source space. */
@@ -1737,7 +2134,8 @@ class VolumeRenderer extends Renderer {
   /** Lazily read existing producer velocity, without gathering density twice for a single source. */
   private sampleGasVelocity(point: Node<'vec3'>, density: Node<'float'>): Node<'vec3'> {
     if (this.layers.length === 1 && this.layers[0].children.length === 1) {
-      const layer = this.layers[0], child = layer.children[0];
+      const layer = this.layers[0],
+        child = layer.children[0];
       if (!layer.density.field.sampleVelocityGPU) return vec3(0);
       const center = layer.density.minimum.add(layer.density.size.mul(0.5));
       const source = this.childSourcePoint(point, center, child);
@@ -1770,10 +2168,12 @@ class VolumeRenderer extends Renderer {
   }
 
   private appearanceEnabled(): boolean[] {
-    return (['Temperature', 'Density', 'Speed', 'Vorticity'] as const).map(
-      parameter =>
-        this[`colorBy${parameter}`] != null || (parameter !== 'Density' && this[`opacityBy${parameter}`] != null),
-    );
+    return [
+      this.colorByTemperature != null || this.opacityByTemperature != null,
+      this.colorByDensity != null,
+      this.colorBySpeed != null || this.opacityBySpeed != null,
+      this.colorByVorticity != null || this.opacityByVorticity != null,
+    ];
   }
 
   private renderOpacity(rawDensity: Node<'float'>): Node<'float'> {
@@ -1803,10 +2203,12 @@ class VolumeRenderer extends Renderer {
     // Rays terminate/skip independently. Implicit texture derivatives are undefined
     // in divergent fragment control flow; volumes have no mip chain, so always read LOD zero.
     const resolution = binding.resolutionNode;
-    const sampleAt = (position: Node<'vec3'>) => binding.textureNode.sample(
-      position.clamp(vec3(0.5).div(resolution), vec3(1).sub(vec3(0.5).div(resolution)))
-        .mul(binding.textureScale),
-    ).level(float(0));
+    const sampleAt = (position: Node<'vec3'>) =>
+      binding.textureNode
+        .sample(
+          position.clamp(vec3(0.5).div(resolution), vec3(1).sub(vec3(0.5).div(resolution))).mul(binding.textureScale),
+        )
+        .level(float(0));
     if (this.interpolation === VolumeInterpolation.Nearest) {
       const texel = floor(uv.mul(resolution)).clamp(vec3(0), resolution.sub(1));
       return sampleAt(texel.add(0.5).div(resolution));
@@ -1823,8 +2225,7 @@ class VolumeRenderer extends Renderer {
     const g1 = w2.add(w3);
     const a = floor(p).sub(0.5).add(w1.div(g0)).div(resolution);
     const b = floor(p).add(1.5).add(w3.div(g1)).div(resolution);
-    const sample = (x: Node<'float'>, y: Node<'float'>, z: Node<'float'>) =>
-      sampleAt(vec3(x, y, z));
+    const sample = (x: Node<'float'>, y: Node<'float'>, z: Node<'float'>) => sampleAt(vec3(x, y, z));
     return mix(
       mix(
         mix(sample(a.x, a.y, a.z), sample(b.x, a.y, a.z), g1.x),

@@ -1,5 +1,6 @@
 import { BenchmarkMetricType } from '../../enums/BenchmarkMetricType';
 import Benchmarks from '../../core/Benchmarks';
+import { setParticleGPUIdentity } from '../../core/particleIdentity.utils';
 import type { GPUEventBatch } from '../../events/gpu/SharedGPUEventBatch';
 import type { GPUEventPayload } from '../../events/events.utils';
 import type { Tag } from '../../types/tag.types';
@@ -757,6 +758,7 @@ export class GPUParticleBufferState {
       particle.time = readScalar(this.floatData, index, ParticleFloatSlot.AngularVelocityTime);
       particle.realtime = readScalar(this.floatData, index, ParticleFloatSlot.ScalarVelocityRealtime);
       particle.alive = this.uintData[stateOffset(index)] !== 0;
+      setParticleGPUIdentity(particle, index, this.uintData[stateOffset(index) + 2]);
       particle.lodPriority = this.uintData[stateOffset(index) + 3] / 4294967296;
       particle.materialCopy.fromArray(this.floatData, packedOffset(index, ParticleFloatSlot.MaterialCopy));
       particle.materialCopyU.fromArray(this.floatData, packedOffset(index, ParticleFloatSlot.MaterialCopyU));
@@ -832,12 +834,15 @@ export class GPUParticleBufferState {
     sourceWords.set(source ? [source.slot, source.generation, 2, 2] : [0, 0, 0, 0]);
     particle.writeMaterialCopy(this.floatData, packedOffset(index, ParticleFloatSlot.MaterialCopy));
 
+    const generation = generationForParticle?.(particle, index) ?? 0;
+    setParticleGPUIdentity(particle, index, generation);
+
     writeState(
       this.uintData,
       index,
       particle.alive ? 1 : 0,
       tagMaskForParticle?.(particle) ?? 0,
-      generationForParticle?.(particle, index) ?? 0,
+      generation,
       particle.lodPriority,
     );
   }

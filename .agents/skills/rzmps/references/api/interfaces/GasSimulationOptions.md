@@ -139,7 +139,8 @@ Opt-in mesh collection; omitted world uses the owning scene. Explicit lists supp
 colorDissipation: number;
 ```
 
-Exponential accumulated-color decay rate in inverse seconds. Zero preserves color.
+Specific color relaxation toward neutral white, in inverse seconds. Zero preserves particle color.
+White reveals the VolumeRenderer's base color; density dissipation removes concentration separately.
 
 ***
 

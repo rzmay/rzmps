@@ -45,6 +45,7 @@ test('cached occupancy intervals preserve jittered rays through empty regions an
           await window.renderVolume(['red']);
           const cached = capture(), retained = volume.webgpuMaterial, interval = volume.emptyInterval;
           const sampleVolume = volume.sampleVolume;
+          volume.emptySpaceSkipping = false;
           volume.emptyInterval = function (...args) {
             const value = interval.apply(this, args);
             return gpu.vec4(value.x, 0, 0, 0).xy;
@@ -65,6 +66,7 @@ test('cached occupancy intervals preserve jittered rays through empty regions an
           scenarios.push({ children, inside, maximum, changed, visible });
           volume.webgpuMaterial.dispose(); volume.webgpuMaterial = retained; volume.emptyInterval = interval;
           volume.sampleVolume = sampleVolume;
+          volume.emptySpaceSkipping = true;
         }
         return scenarios;
       });

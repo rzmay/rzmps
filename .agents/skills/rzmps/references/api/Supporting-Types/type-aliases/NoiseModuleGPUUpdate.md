@@ -24,7 +24,7 @@ type NoiseModuleGPUUpdate = (particle, deltaTime, noise, context) => void;
 
 ### noise
 
-[`GPUParticleNoiseValues`](../interfaces/GPUParticleNoiseValues.md)
+[`GPUParticleNoiseValues`](../../interfaces/GPUParticleNoiseValues.md)
 
 ### context
 

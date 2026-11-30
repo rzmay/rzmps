@@ -573,6 +573,21 @@ Evaluated at normalized decal age, independently of source lifetime. Default 1.
 
 ***
 
+<a id="rateoverdistance"></a>
+
+### rateOverDistance?
+
+```ts
+optional rateOverDistance?: number;
+```
+
+Decals per world unit along successive candidates on one receiver. Default 0 (disabled).
+Emits the first candidate, accumulates travel and interpolates long segments onto the receiver.
+The path is shared across particles; changing receiver, rate or clearing resets its distance credit.
+minDistance and duplicate rejection still apply to each scheduled placement.
+
+***
+
 <a id="ratio"></a>
 
 ### ratio
@@ -610,6 +625,20 @@ size: DynamicValue<Vector3Input>;
 ```
 
 Width/height from X/Y before particle-scale inheritance; a number sets both. Default 1. Z is ignored.
+
+***
+
+<a id="surfacelosspolicy"></a>
+
+### surfaceLossPolicy?
+
+```ts
+optional surfaceLossPolicy?: SurfaceLossPolicy;
+```
+
+Action when the receiver leaves the owning scene. Default Destroy.
+Reproject casts behind the old surface up to maxDistance and destroys the decal on a miss.
+Hiding an attached receiver is not surface loss.
 
 ***
 

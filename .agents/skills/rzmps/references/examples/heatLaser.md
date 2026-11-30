@@ -42,11 +42,17 @@ particles remain small.
 
 Both renderers follow the same particles, so their silhouettes stay together. The halo uses
 `Textures.Simple` through the trail's `texture` option; a supplied Three.js material can also use `map`.
+To keep the beam bright along its body, `textureStretch` holds the radial texture's center slice over
+the middle and puts its fade into 0.4-unit end caps. The commented easing alternative lets you try a
+softer transition without changing the texture or material.
 
 
-[Source: renderers:beam](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L80)
+[Source: renderers:beam](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L85)
 
 ```js
+  // Keep the beam evenly bright along its body, fading the radial texture only at its ends.
+  const textureStretch = TrailRenderer.TextureStretch.CapLength(0.4);
+
   // A white-hot core sells concentrated energy; a wider orange halo makes it glow.
   const glowMaterial = new THREE.MeshBasicMaterial({
     color: '#ff3104',
@@ -70,6 +76,7 @@ Both renderers follow the same particles, so their silhouettes stay together. Th
     mode: TrailMode.Ribbon,
     ribbonCount,
     texture: haloTexture,
+    textureStretch,
     width: controls.beamWidth * 4,
     material: glowMaterial,
     inheritParticleColor: false,
@@ -78,6 +85,7 @@ Both renderers follow the same particles, so their silhouettes stay together. Th
   const core = new TrailRenderer({
     mode: TrailMode.Ribbon,
     ribbonCount,
+    textureStretch,
     width: controls.beamWidth / ribbonCount,
     material: coreMaterial,
     inheritParticleColor: false,
@@ -91,12 +99,12 @@ Joining them into ribbons hides the individual births and makes the stream look 
 is disabled because this energy should travel straight. World-space simulation leaves existing beam
 segments where they were emitted as the aim changes.
 
-The root runs on the CPU so its collision events can directly drive the contact effects. The gas
-subsystem added later uses GPU simulation; different parts of this preset deliberately use different
-processing modes.
+The root runs on the CPU so its collision events can directly drive the contact effects. The spark
+subsystem also uses CPU simulation so its short contact trails can follow the beam without waiting
+for GPU readback. Debris and the gas subsystem use GPU simulation.
 
 
-[Source: system](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L119)
+[Source: system](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L129)
 
 ```js
   const system = new ParticleSystem({
@@ -109,9 +117,10 @@ processing modes.
     // Closely spaced, fast particles read as one continuous beam when joined by ribbon trails.
     emitters: new Emitter({
       tags: ['laser-beam'],
-      source: EmissionShape.Sphere(0.001, 8, 6),
+      // Keep collision rays on one line; render-time noise supplies the visible beam width and jaggedness.
+      source: EmissionShape.Sphere({ source: EmissionSource.Vertices }, 0, 3, 2),
       rate: () => (controls.enabled ? beamRate : 0),
-      radialSpeed: 0.08,
+      radialSpeed: 0,
       initialValues: {
         position: origin,
         velocity: () => direction.clone().multiplyScalar(beamSpeed),
@@ -130,16 +139,20 @@ processing modes.
 ## 2. Make it jagged without losing the aim
 
 A perfectly straight ribbon looks too clean for the unstable beam we want. Each of its three strands
-gets a different noise offset, selected with `core.RibbonCondition(ribbon)`, so the strands do not all
+gets a different noise offset, selected with `core.RibbonCondition(ribbon)` and its
+`core.RibbonConditionGPU(ribbon)` counterpart, so the strands do not all
 follow the same wiggle. Scrolling the noise keeps the beam moving even when the aim is stationary.
 
 `TransformMode.Position` at transient priority adds visible offsets around the underlying trajectory.
 That gives us a jagged outline without accumulating sideways drift into the beam's simulated motion.
+The emitter samples a zero-radius shape in vertex mode so all collision rays start at the same point.
+Even a tiny random emission volume would make a held beam's hit points wander and accumulate distance
+for decal placement; the visible noise belongs on the rendered ribbons instead.
 The ribbon conditions assume the original particle population; they are not suitable for grouped
 particles or renderer children.
 
 
-[Source: modules:beamNoise](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L339)
+[Source: modules:beamNoise](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L382)
 
 ```js
   // Give the straight beam three independently jagged strands without bending its collision path.
@@ -154,6 +167,7 @@ particles or renderer children.
         scrollSpeed: 3,
         offset: new THREE.Vector3(ribbon * 31.416, 0, 0),
         condition: core.RibbonCondition(ribbon),
+        conditionGPU: core.RibbonConditionGPU(ribbon),
       }),
     );
   }
@@ -167,7 +181,7 @@ when the aim suddenly moves onto a nearby wall. The hit expires when contact sto
 extend into open space again.
 
 
-[Source: modules:beamCollision](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L357)
+[Source: modules:beamCollision](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L401)
 
 ```js
   // Stop the beam at surfaces and use those same hits for every impact effect.
@@ -182,9 +196,40 @@ extend into open space again.
         sweep.receiver &&
         sweep.age <= 0.1 &&
         particle.position.distanceToSquared(origin) >
-          (previous.distanceTo(origin) + Math.max(0, controls.beamLengthPadding)) ** 2,
+        (previous.distanceTo(origin) + Math.max(0, controls.beamLengthPadding)) ** 2,
     }),
   );
+```
+
+
+The contact tracker only remembers where the beam recently hit so old ribbon segments can be trimmed.
+Decal spacing and interpolation belong to `DecalRenderer`, independently of that beam lifetime rule.
+
+
+[Source: helpers:sweep](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L807)
+
+```js
+// Keep a recent contact point so old beam segments stop at a newly encountered surface.
+export function createHeatLaserSweep() {
+  return {
+    to: new THREE.Vector3(),
+    receiver: undefined,
+    age: Infinity,
+    reset() {
+      this.receiver = undefined;
+      this.age = Infinity;
+    },
+    advance(deltaTime, enabled = true) {
+      this.age += deltaTime;
+      if (!enabled) this.reset();
+    },
+    contact(hit) {
+      this.to.copy(hit.point);
+      this.receiver = hit.object;
+      this.age = 0;
+    },
+  };
+}
 ```
 
 
@@ -193,20 +238,33 @@ extend into open space again.
 One dark decal can suggest damage, but it does not communicate an actively heated surface. We use two
 layers: a rough, translucent scorch that remains visible as damage, and a glowing burn that represents
 fresh heat. They have independent textures, opacity and deformation, so the damage can stay broad and
-subdued while the hot stroke looks brighter and more continuous.
+subdued while the smaller hot stroke looks brighter and more continuous. Its white-hot glow cools
+toward the same orange used by the flame, then loses brightness as the burn cools.
 
-Random rotation breaks up repeated texture stamps. `Warp.FromPoints` then fits each burn between the
-last accepted mark and the current hit. Its overlap multiplier extends that fitted length beyond both
-ends to join the hot stroke. Scorches use restrained overlap and a lower stretch cap to keep more of
-their original shape. Spacing prevents redundant marks at the same location, and lifetime fades let
-both layers disappear gradually.
+We want a smooth damage trail even when the aim moves quickly. `rateOverDistance` distributes marks
+along the traveled distance: slow motion does not pile up redundant stamps, and fast motion gets intermediate
+placements so the stroke stays connected. The renderer handles that spacing for both decal layers.
+When a beam particle expires without hitting anything, reset that distance history and start a new
+warp stroke. Returning to a different surface location then creates a fresh mark without drawing a
+line across the empty gap. Particles that collided before dying retain normal contact continuity.
+
+Random rotation breaks up repeated texture stamps. `Warp.FromPoints` joins each burn to the last newly
+placed mark, making the hot stroke feel continuous. Our textures soften and fade near their edges,
+so the stretch cutoff can be lowered to connect neighboring visible cores before their full texture
+footprints separate. Setting it to zero removes that cutoff entirely. Small segments grow gently
+rather than forcing long marks, keeping the glowing cut connected while the surrounding damage
+retains its softer shape.
+
+Lifetime fades let both layers disappear gradually. The burn's callable `Curve` holds its opacity
+until normalized age 0.6 and then eases out;
+the scorch keeps its own simpler linear fade.
 
 Appearance inheritance is disabled because the beam's tiny collision scale and pale color should not
 determine the size or tint of surface damage. Only the glowing burns receive `emissionTags`; those
 marks will become the ongoing fire and smoke sources. The scorch layer is purely visual.
 
 
-[Source: renderers:burn](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L149)
+[Source: renderers:burn](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L160)
 
 ```js
   const loader = new THREE.TextureLoader();
@@ -215,6 +273,8 @@ marks will become the ongoing fire and smoke sources. The scorch layer is purely
   scorchMap.colorSpace = THREE.SRGBColorSpace;
   const burn = texture(burnMap);
   const burnMaterial = new MeshStandardNodeMaterial({
+    // Reject transparent texture padding before lighting, while retaining the soft visible edges.
+    alphaTest: 1e-8,
     roughness: 0.98,
     transparent: true,
     depthWrite: false,
@@ -223,10 +283,26 @@ marks will become the ongoing fire and smoke sources. The scorch layer is purely
     polygonOffsetUnits: -2,
   });
 
+  // Join each scheduled placement to the last actual mark, including samples inserted along a long sweep.
+  const brokenStrokes = new WeakSet();
+  const warpStroke = (renderer, particle, ray, hit) => {
+    const last = brokenStrokes.delete(renderer) ? undefined : renderer.decals.at(-1);
+    const from = last?.receiver === hit.object ? hit.object.localToWorld(last.position.clone()) : hit.point;
+    return DecalRenderer.Warp.FromPoints(
+      from,
+      hit.point,
+      controls.maxStretch,
+      controls.stretch,
+      controls.overlap,
+    )(particle, ray, hit);
+  };
+
   // Glowing burn marks show active heat; a separate dark scorch layer leaves a visible damage trail.
   burnMaterial.colorNode = vec3(0.08, 0.025, 0.01);
   burnMaterial.opacityNode = burn.a;
-  burnMaterial.emissiveNode = vec3(3, 0.3, 0.01).mul(burn.a).mul(batchColor.r.pow(2));
+  const burnHeat = batchColor.r.clamp(0, 1);
+  const burnGlow = mix(color('#ff5108'), color('#fff4b0'), burnHeat);
+  burnMaterial.emissiveNode = burnGlow.mul(8).mul(burn.a).mul(burnHeat.pow(2));
   const burns = new DecalRenderer(burnMaterial, {
     tags: ['laser-beam'],
     onSpawn: false,
@@ -236,11 +312,10 @@ marks will become the ongoing fire and smoke sources. The scorch layer is purely
       parameters.lifetime = controls.baseLifetime;
       return parameters;
     },
-    // Overlap neighboring marks into a continuous hot stroke while keeping texture variation.
-    warp: (particle, ray, hit) =>
-      DecalRenderer.Warp.FromPoints(sweepStart, previous, controls.maxStretch, 4)(particle, ray, hit),
+    // Join the fading edges of neighboring burns without stretching tiny beam-noise segments.
+    warp: (particle, ray, hit) => warpStroke(burns, particle, ray, hit),
     rotation: () => Math.random() * Math.PI * 2,
-    minDistance: controls.minDistance,
+    rateOverDistance: controls.rateOverDistance,
     maxDecals: controls.maxDecals,
     depth: 0.2,
     offset: 0.008,
@@ -249,11 +324,12 @@ marks will become the ongoing fire and smoke sources. The scorch layer is purely
     inheritAlpha: 0,
     inheritMaterial: false,
     emissionTags: ['laser-burn'],
-    opacity: age => 1 - THREE.MathUtils.smoothstep(age, 0.6, 1),
+    opacity: new Curve({ 0: 1, 0.6: 1, 1: 0 }),
   });
-  // Keep the damage wider, dimmer and less stretched than the molten-looking burn layer.
+  // Keep damage wider and dimmer; only appreciable gaps extend its footprint.
   const scorchMaterial = new THREE.MeshStandardMaterial({
     map: scorchMap,
+    alphaTest: 1e-8,
     roughness: 0.98,
     transparent: true,
     depthWrite: false,
@@ -270,8 +346,8 @@ marks will become the ongoing fire and smoke sources. The scorch layer is purely
     rotation: () => Math.random() * Math.PI * 2,
     size: 1.15,
     lifetime: () => controls.baseLifetime,
-    warp: DecalRenderer.Warp.FromPoints(sweepStart, previous, 1.15, 1.1),
-    minDistance: controls.minDistance,
+    warp: (particle, ray, hit) => warpStroke(scorches, particle, ray, hit),
+    rateOverDistance: controls.rateOverDistance,
     maxDecals: controls.maxDecals,
     depth: 0.3,
     offset: 0.004,
@@ -286,45 +362,61 @@ marks will become the ongoing fire and smoke sources. The scorch layer is purely
 
 ### Keep a held hit hot
 
-If the beam stays on one spot, spacing should stop it from adding endless decals. That existing mark
-must nevertheless remain hot. The collision listener finds an overlapping burn, restarts its cooling
-clock, and sends its source a `reheat` event. We register this listener before attaching the decal
-renderers so it can refresh an existing mark before new placement is considered.
+When contact holds at one position, the collision listener renews the first overlapping mark in
+each layer. The burn restarts its cooling clock and sends its source a `reheat` event; the scorch
+also restarts its fade so damage remains visible under a held beam. Distance-based placement runs
+independently, keeping the stroke continuous as the aim moves over existing marks.
+The beam's transient position noise affects rendering after collision, keeping a held contact steady.
 
-Reheating also makes that mark the next sweep anchor. Rejected spacing candidates do not move the
-anchor; a newly accepted mark does. Receiver-local source frames keep it attached to a moving object.
-Changing receiver, losing contact or switching scenes resets the connection.
+The warp always connects from the last newly placed mark in that layer. Reheating an older mark only refreshes
+its heat and emission; it cannot redirect the stroke. Each layer reads its last actual placement,
+including intermediate marks added during a fast sweep. Receiver-local placement points keep that
+connection attached to a moving object; different receivers are never joined.
 
 `lifetimeHeat` uses cubic easing so a fresh mark loses its strongest heat quickly and spends more of
 its lifetime cooling. The same value dims the molten glow. The scorch layer follows its own opacity
 fade instead of disappearing as soon as the heat drops.
 
 
-[Source: events](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L224)
+[Source: events](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L253)
 
 ```js
   const lifetimeHeat = source => Easing.cubic.in(Math.max(0, 1 - source.age / source.lifetime));
+  const collidedBeams = new Set();
   const unsubscribe = system.onEvent('collision', event => {
     const hit = event.data;
     if (!controls.enabled || !hit?.object || !hit.normal || !event.source?.tags?.includes('laser-beam')) return;
+    collidedBeams.add(event.source.id);
     collisionCount++;
-    // Keep a stationary hit hot instead of piling new marks on the same spot.
-    const renderer = event.origin.renderers.find(view => view instanceof DecalRenderer);
+    // Refresh the contacted glow and damage while distance-based placement continues independently.
     const local = hit.object.worldToLocal(hit.point.clone());
-    const overlapping = renderer
-      ?.queryDecals(hit.object, hit.point, controls.burnSize * controls.maxStretch, hit.normal)
-      .find(decal => {
-        if (!decal.geometry.boundingBox) decal.geometry.computeBoundingBox();
-        return decal.geometry.boundingBox.distanceToPoint(local) < 0.035;
-      });
-    if (overlapping) {
-      // Restart cooling and add a short, hotter burst at the contacted mark.
+    const coversHit = decal => {
+      if (!decal.geometry.boundingBox) decal.geometry.computeBoundingBox();
+      return decal.geometry.boundingBox.distanceToPoint(local) < 0.035;
+    };
+
+    const radius = controls.burnSize * controls.reheatRadius;
+    for (const renderer of [burns, scorches]) {
+      const overlapping = renderer.queryDecals(hit.object, hit.point, radius, hit.normal).find(coversHit);
+      if (!overlapping) continue;
+
       overlapping.age = 0;
       overlapping.lifetime = controls.baseLifetime;
-      overlapping.source?.emitEvent('reheat');
-      reheatCount++;
+      if (renderer === burns) {
+        overlapping.source?.emitEvent('reheat');
+        reheatCount++;
+      }
     }
-    sweep.contact(hit, burns.decals, overlapping);
+    sweep.contact(hit);
+  });
+  // A beam that expires in open space ends the current surface stroke, including its warp history.
+  const unsubscribeDeath = system.onEvent('death', event => {
+    if (!event.source?.tags?.includes('laser-beam')) return;
+    if (collidedBeams.delete(event.source.id)) return;
+    for (const renderer of [burns, scorches]) {
+      renderer.resetDistanceEmission();
+      brokenStrokes.add(renderer);
+    }
   });
   // Listen for reheating before attaching the renderers that place new marks.
   system.addRenderer(burns);
@@ -343,57 +435,11 @@ fade instead of disappearing as soon as the heat drops.
 ```
 
 
-The small sweep tracker is application policy: it remembers which accepted or reheated mark should
-connect to the next one. The actual deformation remains the built-in `Warp.FromPoints` operation.
-
-
-[Source: helpers:sweep](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L774)
-
-```js
-// Bridge accepted burn marks; reheating makes the contacted mark the next anchor.
-export function createHeatLaserSweep() {
-  return {
-    from: new THREE.Vector3(),
-    to: new THREE.Vector3(),
-    receiver: undefined,
-    age: Infinity,
-    anchor: undefined,
-    latest: undefined,
-    reset() {
-      this.receiver = undefined;
-      this.age = Infinity;
-      this.anchor = this.latest = undefined;
-      this.from.copy(this.to);
-    },
-    advance(deltaTime, enabled = true) {
-      this.age += deltaTime;
-      if (!enabled) this.reset();
-    },
-    contact(hit, decals = [], reheated) {
-      // Never connect different receivers or bridge an interruption in contact.
-      const latest = decals.at(-1);
-      if (this.receiver !== hit.object || this.age > 0.1) this.anchor = undefined;
-      else if (latest !== this.latest) this.anchor = latest;
-      this.latest = latest;
-      if (reheated) this.anchor = reheated;
-      this.from.copy(hit.point);
-      if (this.anchor?.receiver === hit.object && decals.includes(this.anchor) && this.anchor.emissionTransform) {
-        this.anchor.receiver.updateWorldMatrix(true, false);
-        this.from.setFromMatrixPosition(this.anchor.emissionTransform).applyMatrix4(this.anchor.receiver.matrixWorld);
-      }
-      this.to.copy(hit.point);
-      this.receiver = hit.object;
-      this.age = 0;
-    },
-  };
-}
-```
-
-
 ## 4. Sell contact with sparks and fragments
 
 Sparks make an otherwise smooth beam feel forceful. A collision-triggered subsystem throws out short,
-bright particles with tiny trails. Their color cools toward red as they fade, and gravity and bounce
+bright particles with tiny trails. Their color cools toward red as they fade. A single eaz polynomial easing is constructed beside the
+system and reused by its alpha callback; gravity and bounce
 make them separate visibly from the beam.
 
 Only a fraction of beam collisions trigger sparks. The beam needs a dense particle stream to draw a
@@ -401,11 +447,12 @@ continuous ribbon, but that does not mean every one of those particles needs a f
 Explicit inheritance keeps the sparks' lifetime, scale and color independent of the beam.
 
 
-[Source: emitters:sparks](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L377)
+[Source: emitters:sparks](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L421)
 
 ```js
   // Short, bright sparks make contact feel energetic without becoming another flame source.
   const sparks = new ParticleSystem({
+    // Keep these short contact trails aligned with the CPU beam even when gas work backs up the GPU queue.
     gpuProcessing: false,
     simulationSpace: SimulationSpace.World,
     maxParticles: 16384,
@@ -414,27 +461,31 @@ Explicit inheritance keeps the sparks' lifetime, scale and color independent of 
     gravityModifier: 1,
     emitters: new Emitter({
       source: EmissionShape.Sphere(0.025),
-      radialSpeed: [1, 6],
+      radialSpeed: [0.1, 3],
       bursts: { time: 0, count: () => Math.round((3 + Math.random() * 5) * controls.sparkRate) },
       initialValues: {
         lifetime: [0.2, 0.8],
         speed: [0.7, 1.6],
         mass: 0.01,
-        scale: new THREE.Vector3(0.025, 0.1, 0.025),
+        scale: [0.02, 0.1],
         velocity: new THREE.Vector3(0, 4, 0),
         color: '#fff1bc',
       },
     }),
     modules: [
       new Collision({ bounce: 0.35, dampen: 0.25, lifetimeLoss: 0.2 }),
-      new ColorOverLifetime({ color: ['#fff4c4', '#ff2b03'], alpha: time => (1 - time) ** 1.5 }),
+      new ColorOverLifetime({ color: ['#fff4c4', '#ff2b03'] }),
+      new ScaleOverLifetime({ scale: Easing.cubic.out }),
     ],
     renderers: [
       new TrailRenderer({
-        lifetime: 0.06,
-        width: 0.012,
-        material: new THREE.MeshBasicMaterial({
+        lifetime: 0.1,
+        width: 1,
+        sizeAffectsWidth: true,
+        texture: Textures.Simple,
+        material: new THREE.MeshStandardMaterial({
           color: '#ffad32',
+          emissive: '#ffad32',
           blending: THREE.AdditiveBlending,
           transparent: true,
           depthWrite: false,
@@ -459,6 +510,24 @@ Explicit inheritance keeps the sparks' lifetime, scale and color independent of 
 ```
 
 
+### Keep contact trails responsive under a busy GPU
+
+The sparks are a small, short-lived effect whose trail heads should stay aligned with the beam's
+current contact point. `TrailRenderer` constructs trail geometry on the CPU. With GPU-simulated
+particles it obtains those positions through asynchronous readback, which can arrive late when the
+volume's simulation and rendering keep the GPU busy.
+
+This preset therefore sets `gpuProcessing: false` on the spark subsystem. It updates the particles
+and trail geometry together on CPU, avoiding that extra readback delay. This is a latency choice for
+a small collision-driven effect, not a requirement of trail rendering. The particle-trail and
+ribbon-trail examples use GPU simulation successfully under lighter workloads. Debris renders as
+meshes and stays on GPU; the gas simulation also remains on GPU.
+
+`gpuProcessing` normally defaults to `true`. Remove the spark override to use its supported GPU path
+when that better suits the workload. Changing the spark backend does not reduce the cost of the
+volume itself or guarantee a higher scene frame rate.
+
+
 Fragments add a different cue: the surface appears to be losing small pieces of material. Their mesh
 shapes come from the destruction asset, and `MaterialCopy` samples the contacted surface so debris
 belongs visually to whatever the laser hits. A smaller collision-trigger ratio keeps this heavier cue
@@ -469,7 +538,7 @@ The fragments bounce, fade, and tumble with speed. Initial angular velocity is z
 The collision radius is sized from the fragment geometry so the visible pieces can land near the surface.
 
 
-[Source: emitters:debris](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L432)
+[Source: emitters:debris](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L481)
 
 ```js
   // Surface-colored fragments suggest that the laser is chipping material away.
@@ -493,7 +562,6 @@ The collision radius is sized from the fragment geometry so the visible pieces c
     .sort((a, b) => a - b);
   const collisionDiameter = thicknesses[Math.floor(thicknesses.length / 2)] ?? 0.03;
   const debris = new ParticleSystem({
-    gpuProcessing: false,
     simulationSpace: SimulationSpace.World,
     maxParticles: 8192,
     duration: 0.08,
@@ -523,7 +591,7 @@ The collision radius is sized from the fragment geometry so the visible pieces c
         speedRange: [0.25, 1],
         angularVelocity: [0, new THREE.Vector3(20, 40, 10)],
       }),
-      new ColorOverLifetime({ alpha: time => 1 - THREE.MathUtils.smoothstep(time, 0.8, 1) }),
+      new ColorOverLifetime({ alpha: new Curve({ 0: 1, 0.8: 1, 1: 0 }) }),
     ],
     renderers: new MeshRenderer({ mesh: fragments, maxParticles: 8192, textureCopyQuality: 1 }),
   });
@@ -559,12 +627,11 @@ sparse. Their scale shrinks and alpha fades to soften their contribution before 
 clocks control the ongoing emission; particle lifetime controls each contributor's brief journey.
 
 
-[Source: emitters:gas](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L668)
+[Source: emitters:gas](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L700)
 
 ```js
   // Give every accepted burn its own ongoing plume, with extra hot emission while the beam reheats it.
   const fumes = new ParticleSystem({
-    gpuProcessing: true,
     simulationSpace: SimulationSpace.World,
     maxParticles: 65536,
     initialCapacity: 4096,
@@ -577,7 +644,7 @@ clocks control the ongoing emission; particle lifetime controls each contributor
         sourceTags: ['laser-burn'],
         source: EmissionShape.Sphere(0.12),
         rate: 5,
-        radialSpeed: 0.7,
+        radialSpeed: 1,
         initialValues: {
           position: new THREE.Vector3(0, 0.25, 0),
           lifetime: 0.7,
@@ -614,7 +681,7 @@ clocks control the ongoing emission; particle lifetime controls each contributor
       new ForceOverLifetime({ force: new THREE.Vector3(0, 0.35, 0) }),
       new TransformByNoise({ strength: new THREE.Vector3(0.35, 0.12, 0.35), frequency: 1.8 }),
       new ScaleOverLifetime({ scale: time => 1 - 0.8 * time }),
-      new ColorOverLifetime({ alpha: time => 1 - THREE.MathUtils.smoothstep(time, 0.65, 1) }),
+      new ColorOverLifetime({ alpha: new Curve({ 0: 1, 0.65: 1, 1: 0 }) }),
     ],
     renderers: [volume, flameLights],
   });
@@ -637,34 +704,20 @@ We want fresh burns to emit strongly, old burns to smoke gently, and expired bur
 The functional `GasModule` applies the source's heat to deposited density and temperature. Reheat
 particles receive an extra temperature multiplier so renewed contact has a hotter center.
 
-Both `initialize` and `initializeGPU` express that same choice. The CPU version shows the rule in plain
-JavaScript; the GPU version expresses it with nodes over the contributing particles. Cooling changes
-new deposition. Gas already in the field continues to flow and dissipate normally.
+`initializeGPU` expresses this rule with nodes over the contributing particles. The fumes system
+requires GPU simulation, so its unused CPU gas initializer uses `Module.CPU_UNSUPPORTED`. Registered
+decal sources still stage particle births on the CPU, so the spread module retains its CPU birth hook
+alongside the GPU hook. The beam and collision-event handlers still use CPU paths. Sparks use CPU simulation; debris uses
+GPU simulation.
+Cooling changes new deposition; gas already in the field continues to flow and dissipate normally.
 
 
-[Source: modules:cooling](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L538)
+[Source: modules:cooling](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L586)
 
 ```js
   // New emissions start hot at fresh burns, then become cooler and thinner as those marks age.
   const coolingBurnGas = new GasModule({
-    initialize(particles, emission) {
-      if (particles.length === 0) return;
-      let heat = 0,
-        temperature = 0,
-        count = 0;
-      for (const particle of particles) {
-        const source = particle.source;
-        if (!source) continue;
-        const cooling = lifetimeHeat(source);
-        heat += cooling;
-        temperature += cooling * (particle.tags?.includes('laser-reheat') ? 2 : 1);
-        count++;
-      }
-      // Orphaned particles stop depositing gas when their burn source has expired or been removed.
-      const cooling = count > 0 ? heat / count : 0;
-      emission.temperature *= count > 0 ? temperature / count : 0;
-      emission.density *= cooling;
-    },
+    initialize: Module.CPU_UNSUPPORTED,
     initializeGPU(particles, emission) {
       const heat = float(0).toVar(),
         temperature = float(0).toVar(),
@@ -692,12 +745,13 @@ for hot sources while retaining the upward bias. Cooler sources release a gentle
 artistic emission rule separate from the gas solver's buoyancy.
 
 
-[Source: modules:spread](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L580)
+[Source: modules:spread](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L611)
 
 ```js
   // Fresh, hot burns spread gas outward; cool marks release a gentler plume.
-  const gasSpread = new Module(() => {}, {
-    modifyGPU: () => {},
+  const gasSpread = new Module(Module.CPU_UNSUPPORTED, {
+    modifyGPU: () => { },
+    // Registered decal sources stage births on the CPU before uploading them to the GPU simulation.
     initializeParticle(particle, { source }) {
       const heat = source ? (lifetimeHeat(source) * controls.temperature) / 1.2 : 0;
       const radial = THREE.MathUtils.lerp(0.25, 1.5, THREE.MathUtils.clamp(heat, 0, 1));
@@ -710,11 +764,11 @@ artistic emission rule separate from the gas solver's buoyancy.
       const source = context.source;
       const heat = source
         ? float(1)
-            .sub(source.realtime.div(1000).div(source.lifetime))
-            .clamp(0, 1)
-            .pow(3)
-            .mul(controls.temperature / 1.2)
-            .clamp(0, 1)
+          .sub(source.realtime.div(1000).div(source.lifetime))
+          .clamp(0, 1)
+          .pow(3)
+          .mul(controls.temperature / 1.2)
+          .clamp(0, 1)
         : float(0);
       particle.velocity.assign(
         particle.velocity
@@ -739,7 +793,7 @@ setting keeps a consistent cell width as that domain grows. These solver setting
 we want; the flame's colors, glow and fine visual breakup belong to the renderer below.
 
 
-[Source: modules:solver](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L504)
+[Source: modules:solver](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L552)
 
 ```js
   // Let heat rise and drift into a shared plume that can outlive the beam at each contact.
@@ -753,9 +807,9 @@ we want; the flame's colors, glow and fine visual breakup belong to the renderer
       maxVolumeQuality: 8,
     },
     pressureIterations: 12,
-    sourceStrength: 0.3,
+    sourceStrength: 0.8,
     velocitySourceStrength: 0.018,
-    externalForce: new THREE.Vector3(-0.12, 0.1, 0),
+    externalForce: new THREE.Vector3(-0.5, 0, 0),
     densityDissipation: 1.6,
     temperatureDissipation: 4,
     colorDissipation: 1.6,
@@ -785,10 +839,13 @@ flame stays bright under colored scene lights, while cool smoke remains external
 Animated density noise breaks up the volume into less uniform shapes. Its temperature-dependent
 strength, contrast and frequency give flame and smoke different detail. Velocity stretching aligns some
 of that detail with flow, while its lower hot-temperature multiplier preserves the flame's flickering look.
-These are render-time choices; they do not change simulated gas density.
+These are render-time choices; they do not change simulated gas density. Callable curves express the
+opacity, emissive and color transitions at explicit temperature keys. Color keys are `THREE.Color`s;
+`.cast(...)` restores the interpolated linear RGB components to that type before RZMPS consumes them.
+The density-to-emissive ramp requests `Easing.linear` explicitly so it reaches one at density 0.125.
 
 
-[Source: renderers:gas](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L613)
+[Source: renderers:gas](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L645)
 
 ```js
   // Hot gas reads as luminous flame; cooler gas becomes gray smoke lit by the scene.
@@ -797,50 +854,50 @@ These are render-time choices; they do not change simulated gas density.
     opacity: 0.75,
     threshold: 0.025,
     range: 0.02,
-    steps: 160,
+    steps: 128,
     samplesPerVoxel: 2,
     temperatureRange: [0, 1],
-    opacityByTemperature: heat => THREE.MathUtils.lerp(0.45, 2, THREE.MathUtils.smoothstep(heat, 0.1, 0.8)),
+    opacityByTemperature: new Curve({ 0.1: 0.45, 0.8: 2 }),
     emissive: 1,
-    emissiveByTemperature: heat => THREE.MathUtils.smoothstep(heat, 0.08, 0.45),
-    emissiveByDensity: density => Math.min(1, density * 8),
-    colorByTemperature: heat => {
-      const smoke = new THREE.Color('#686b70'),
-        flame = new THREE.Color('#ff5108');
-      return heat < 0.35
-        ? smoke.lerp(flame, THREE.MathUtils.smoothstep(heat, 0.08, 0.35))
-        : flame.lerp(new THREE.Color('#fff4b0'), THREE.MathUtils.smoothstep(heat, 0.35, 1));
-    },
+    emissiveByTemperature: new Curve({ 0.08: 0, 0.45: 1 }),
+    emissiveByDensity: new Curve({ 0: [0, Easing.linear], 0.125: [1, Easing.linear] }),
+    colorByTemperature: new Curve({
+      0: new THREE.Color('#686b70'),
+      0.08: new THREE.Color('#686b70'),
+      0.2: new THREE.Color('#ff5108'),
+      1: new THREE.Color('#fff4b0'),
+    }).cast(color => new THREE.Color().setRGB(color.r, color.g, color.b)),
     densityNoiseStrength: 1,
     densityNoiseContrast: 2,
-    densityNoiseFrequency: 1,
-    densityNoiseSpeed: 4,
+    densityNoiseFrequency: 2,
+    densityNoiseSpeed: 6,
     densityNoiseOctaves: 1,
-    densityNoiseStrengthByTemperature: [0.25, 1.5],
-    densityNoiseContrastByTemperature: [0.5, 1.25],
-    densityNoiseFrequencyByTemperature: [1.25, 2],
-    densityNoiseStretch: 0.25,
+    densityNoiseStrengthByTemperature: [0.25, 2],
+    densityNoiseContrastByTemperature: [0.5, 5],
+    densityNoiseFrequencyByTemperature: [1.25, 4],
+    densityNoiseStretch: 1.25,
     densityNoiseStretchByTemperature: [1, 0.1],
     densityNoiseStretchBySpeed: [0, 1],
+    dynamicResolution: false,
   });
 ```
 
 
-Emissive shading makes the flame itself visible, but does not illuminate nearby surfaces. Two warm
+Emissive shading makes the flame itself visible, but does not illuminate nearby surfaces. Grouped warm
 `LightRenderer` lights provide that cue without giving every gas contributor a real scene light.
 Their brightness falls with estimated source heat and particle
 age, so fresh burns illuminate the scene more than cooling smoke. Grouped lights use a representative
 particle's source, making this a deliberate artistic approximation rather than a gas-cell temperature readback.
 
 
-[Source: renderers:lights](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L648)
+[Source: renderers:lights](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L680)
 
 ```js
-  // Light nearby surfaces with two warm lights; the volume supplies its own visible flame color.
+  // Light nearby surfaces with warm lights; the volume supplies its own visible flame color.
   const flameLights = new LightRenderer({
-    count: 2,
-    brightness: 4,
-    distance: 6,
+    count: 8,
+    brightness: 8,
+    distance: 12,
     decay: 1,
     rangeMultiplier: 4,
     alphaAffectsIntensity: true,
@@ -868,7 +925,7 @@ It is useful for seeing marks and sources stay attached, but the preset can targ
 Clearing marks when the scene changes prevents old receivers from retaining this effect's sources.
 
 
-[Source: modules:aim](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L265)
+[Source: modules:aim](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L308)
 
 ```js
   // Smooth the aim so a fast pointer sweep still leaves a continuous stroke.
@@ -891,7 +948,7 @@ Clearing marks when the scene changes prevents old receivers from retaining this
     return new THREE.Vector3(0.2 + Math.sin(phase) * 1.1, 0, 2.4);
   };
   system.addModule(
-    new Module(() => {}, {
+    new Module(() => { }, {
       prepare: context => {
         const dt = context.deltaTime;
         elapsed += dt;
@@ -937,7 +994,7 @@ Clearing marks when the scene changes prevents old receivers from retaining this
         direction.copy(smoothedTarget).sub(origin).normalize();
         halo.width = controls.beamWidth * 4;
         core.width = controls.beamWidth / ribbonCount;
-        burns.minDistance = scorches.minDistance = controls.minDistance;
+        burns.rateOverDistance = scorches.rateOverDistance = controls.rateOverDistance;
         burns.maxDecals = scorches.maxDecals = controls.maxDecals;
       },
     }),
@@ -946,16 +1003,18 @@ Clearing marks when the scene changes prevents old receivers from retaining this
 
 
 The root owns the spark, debris and gas subsystems. Attach it to the scene and update that root once;
-its children share its timing. The beam, sparks and debris use CPU simulation, and the gas system
-requires native WebGPU. Initialize the renderer before updating. The existing optional `prepare()` call
+its children share its timing. The beam and sparks use CPU simulation; debris and gas use GPU simulation
+and require native WebGPU. Initialize the renderer before updating. The existing optional `prepare()` call
 can allocate and compile GPU resources ahead of the first interaction.
 
 `system.userData.heatLaser` exposes demo controls and `aimAt(point)`. Setting `controls.enabled` to
 false stops the beam while existing marks keep cooling. Destroying the root releases its subsystems;
 the preset also disposes the textures, materials, fragment geometry and event handlers it owns.
+The same controls object is published as `system.userData.controls`, which the demo editor exposes
+under System → Preset Controls. Scene controls remain in their own folder.
 
 
-[Source: lifecycle](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L737)
+[Source: lifecycle](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L768)
 
 ```js
   // Expose demo controls and release the textures, materials and event handlers owned by this preset.
@@ -977,8 +1036,10 @@ the preset also disposes the textures, materials, fragment geometry and event ha
       };
     },
   };
+  system.userData.controls = controls;
   system.addEventListener('destroyed', () => {
     unsubscribe();
+    unsubscribeDeath();
     canvas?.removeEventListener('pointermove', movePointer);
     burnMaterial.dispose();
     scorchMaterial.dispose();

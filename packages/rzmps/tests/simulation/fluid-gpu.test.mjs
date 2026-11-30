@@ -10,7 +10,6 @@ import {
   FluidBoundsPolicy,
   FluidCollider,
   GasSimulation,
-  SpatialEffect,
   Module,
   ParticleOctree,
   ParticleSpatialGrid,
@@ -21,6 +20,47 @@ import {
   VolumeInterpolation,
   VolumeDensityMapping,
 } from '../../build/index.mjs';
+
+// Invalid numeric tuning is normalized before resource creation or uniform updates.
+function assertSurfaceTuning(options) {
+  const value = new SurfaceRenderer(options);
+  assert(value.voxelSize > 0 && Number.isFinite(value.voxelSize));
+  assert(value.particleRadius > 0 && Number.isFinite(value.particleRadius));
+  assert(value.isoLevel > 0 && Number.isFinite(value.isoLevel));
+  assert(value.influenceRadius > 1 && Number.isFinite(value.influenceRadius));
+  assert(value.anisotropy >= 0 && value.anisotropy <= 1);
+  assert(value.anisotropyMaxStretch >= 1 && value.anisotropyMaxStretch <= 4);
+  assert(Number.isInteger(value.anisotropyMinNeighbors) && value.anisotropyMinNeighbors >= 3);
+  assert(value.dropletSupportMax > value.dropletSupportMin);
+  assert(value.fieldSmoothing >= 0 && value.fieldSmoothing <= 0.5);
+  assert(Number.isInteger(value.fieldSmoothingIterations) && value.fieldSmoothingIterations <= 4);
+  assert(value.fieldClosing >= 0 && value.fieldClosing <= 1);
+  assert(value.flowSmoothing >= 0 && value.flowSmoothing <= 1);
+  assert(value.velocityDetailRange.every(Number.isFinite));
+  assert(value.velocityDetailRange[1] > value.velocityDetailRange[0]);
+  assert(
+    Number.isInteger(value.smoothingIterations) && value.smoothingIterations >= 0 && value.smoothingIterations <= 16,
+  );
+  assert(value.smoothingStrength >= 0 && value.smoothingStrength <= 1);
+  assert(!value.bounds.isEmpty());
+  value.destroy();
+}
+
+function assertVolumeTuning(options) {
+  const value = new VolumeRenderer(options);
+  assert(value.downsample >= 1 && Number.isFinite(value.downsample));
+  assert(value.stepSizeMultiplier > 0 && Number.isFinite(value.stepSizeMultiplier));
+  assert(value.maxDensity > value.minDensity);
+  assert(Object.values(VolumeInterpolation).includes(value.interpolation));
+  assert(value.adaptiveStepThreshold >= 0 && value.adaptiveStepThreshold < 1);
+  assert(value.adaptiveStepFactor >= 1 && Number.isFinite(value.adaptiveStepFactor));
+  assert(value.transmittanceThreshold >= 0 && value.transmittanceThreshold < 1);
+  assert(value.sceneDepthBias >= 0 && Number.isFinite(value.sceneDepthBias));
+  assert(value.densityNoiseStrength >= 0 && Number.isFinite(value.densityNoiseStrength));
+  assert(value.densityNoiseContrast >= 0 && Number.isFinite(value.densityNoiseContrast));
+  assert(value.shadowQuality >= 0 && Number.isFinite(value.shadowQuality));
+  value.destroy();
+}
 
 const gas = new GasSimulation({
   spatialGridOptions: { brickSubdivisions: 2, cellSubdivisions: 3 },
@@ -37,36 +77,63 @@ assert.equal(surface.particleRadius, 1.55);
 assert.equal(surface.influenceRadius, 2.2);
 assert.equal(surface.anisotropy, 0);
 assert.equal(surface.fieldSmoothingIterations, 1);
-for (const options of [{ influenceRadius: 1 }, { anisotropy: NaN }, { anisotropyMaxStretch: 5 },
-  { anisotropyMinNeighbors: 2 }, { dropletSupportMin: 3, dropletSupportMax: 3 }]) {
-  assert.throws(() => new SurfaceRenderer(options), /support or anisotropy/);
+for (const options of [
+  { influenceRadius: 1 },
+  { anisotropy: NaN },
+  { anisotropyMaxStretch: 5 },
+  { anisotropyMinNeighbors: 2 },
+  { dropletSupportMin: 3, dropletSupportMax: 3 },
+]) {
+  assertSurfaceTuning(options);
 }
-for (const options of [{ fieldSmoothingIterations: 1.2 }, { fieldSmoothing: 0.6 }, { fieldClosing: -1 },
-  { flowSmoothing: 2 }]) assert.throws(() => new SurfaceRenderer(options), /field filtering/);
-assert.throws(() => new SurfaceRenderer({ velocityDetailRange: [3, 1] }), /detail ranges/);
+for (const options of [
+  { fieldSmoothingIterations: 1.2 },
+  { fieldSmoothing: 0.6 },
+  { fieldClosing: -1 },
+  { flowSmoothing: 2 },
+])
+  assertSurfaceTuning(options);
+assertSurfaceTuning({ velocityDetailRange: [3, 1] });
 assert.notEqual(surface.material, surfaceMaterial);
 assert.equal(surface.material.vertexColors, true);
 assert.equal(surfaceMaterial.vertexColors, false, 'surface rendering must not mutate a shared input material');
 assert.doesNotThrow(() => surface.update([], { quality: 1 }));
 assert.throws(() => surface.update([{ alive: true }], { quality: 1 }), /native WebGPU/);
-for (const options of [{ voxelSize: 0 }, { particleRadius: Infinity }, { isoLevel: 0 },
-  { maxActiveBricks: 0 }, { maxTriangles: 1 }, { bounds: new THREE.Box3() }]) {
-  assert.throws(() => new SurfaceRenderer(options), /finite positive/);
+for (const options of [
+  { voxelSize: 0 },
+  { particleRadius: Infinity },
+  { isoLevel: 0 },
+  { maxActiveBricks: 0 },
+  { maxTriangles: 1 },
+  { bounds: new THREE.Box3() },
+]) {
+  assertSurfaceTuning(options);
 }
 let sourceDisposed = false;
-for (const options of [{ smoothingIterations: -1 }, { smoothingIterations: 17 }, { smoothingIterations: 1.5 },
-  { smoothingStrength: -0.1 }, { smoothingStrength: 1.1 }, { smoothingStrength: NaN }]) {
-  assert.throws(() => new SurfaceRenderer(options), /smoothing/);
+for (const options of [
+  { smoothingIterations: -1 },
+  { smoothingIterations: 17 },
+  { smoothingIterations: 1.5 },
+  { smoothingStrength: -0.1 },
+  { smoothingStrength: 1.1 },
+  { smoothingStrength: NaN },
+]) {
+  assertSurfaceTuning(options);
 }
-surfaceMaterial.addEventListener('dispose', () => { sourceDisposed = true; });
+surfaceMaterial.addEventListener('dispose', () => {
+  sourceDisposed = true;
+});
 surface.destroy();
 assert.equal(sourceDisposed, false);
 surfaceMaterial.dispose();
 const customMaterial = new MeshPhysicalNodeMaterial();
 customMaterial.fragmentNode = uniform(new THREE.Vector4(0.2, 0.4, 0.8, 1));
 const customSurface = new SurfaceRenderer({ material: customMaterial });
-assert.equal(customSurface.material.fragmentNode, customMaterial.fragmentNode,
-  'custom shading graphs must not be wrapped or replaced for vertex colors');
+assert.equal(
+  customSurface.material.fragmentNode,
+  customMaterial.fragmentNode,
+  'custom shading graphs must not be wrapped or replaced for vertex colors',
+);
 customSurface.particleColors = false;
 customSurface.material = customMaterial;
 assert.equal(customSurface.material.vertexColors, false);
@@ -80,8 +147,14 @@ const spray = FLIPSimulation.SprayCondition();
 assert.equal(typeof spray, 'function');
 assert.equal(spray.spatialGridOptions.maxQuerySteps, 0);
 assert.equal(FLIPSimulation.SprayCondition({ maximumNeighbors: null }).spatialGridOptions, undefined);
-for (const options of [{ minimumSpeed: -1 }, { minimumAge: -1 }, { neighborRadius: 0 },
-  { maximumNeighbors: -1 }, { maximumNeighbors: 1.5 }, { minimumSpeed: Infinity }]) {
+for (const options of [
+  { minimumSpeed: -1 },
+  { minimumAge: -1 },
+  { neighborRadius: 0 },
+  { maximumNeighbors: -1 },
+  { maximumNeighbors: 1.5 },
+  { minimumSpeed: Infinity },
+]) {
   assert.throws(() => FLIPSimulation.SprayCondition(options), /SprayCondition/);
 }
 const predicateParent = new ParticleSystem({ emitters: [], renderers: [] });
@@ -132,10 +205,13 @@ assert.equal(gas.boundsPolicy, FluidBoundsPolicy.Ballistic);
 assert.equal(flip.boundsPolicy, FluidBoundsPolicy.Ballistic);
 assert.deepEqual(Object.values(FluidBoundsPolicy), ['Ballistic', 'Kill', 'Contain']);
 const containedGas = new GasSimulation({ boundsPolicy: 'Contain', spatialGridOptions: { maxBounds: 16 } });
-assert.deepEqual(containedGas.closedMaxNode.value.toArray(), [0, 0, 0],
-  'adaptive grid edges below the cap remain open');
+assert.deepEqual(
+  containedGas.closedMaxNode.value.toArray(),
+  [0, 0, 0],
+  'adaptive grid edges below the cap remain open',
+);
 containedGas.cleanup();
-assert.throws(() => new GasSimulation({ boundsPolicy: 'Open' }), /boundsPolicy/);
+assert.equal(new GasSimulation({ boundsPolicy: 'Open' }).boundsPolicy, FluidBoundsPolicy.Ballistic);
 assert.equal(AdvectionMethod.SemiLagrangian, 'SemiLagrangian');
 assert.equal(AdvectionMethod.MacCormack, 'MacCormack');
 const higherOrderGas = new GasSimulation({ advectionMethod: AdvectionMethod.MacCormack });
@@ -159,24 +235,34 @@ assert.equal(fluidCollider.particleCollision, true);
 assert.equal(fluidCollider.surfaceThickness, 0);
 assert.ok(fluidCollider.getCollisionObject() instanceof THREE.Mesh);
 const policyFlip = new FLIPSimulation();
-const policyColliders = Object.values(GeometryUpdatePolicy).map(updatePolicy => (
-  FluidCollider.Box({ updatePolicy }, 1, 1, 1)
-));
+const policyColliders = Object.values(GeometryUpdatePolicy).map(updatePolicy =>
+  FluidCollider.Box({ updatePolicy }, 1, 1, 1),
+);
 policyFlip.spatialEffects = policyColliders;
-assert.deepEqual(policyColliders.map(collider => collider.canCacheGridOccupancy),
-  policyColliders.map(collider => [GeometryUpdatePolicy.Static, GeometryUpdatePolicy.TransformDynamic]
-    .includes(collider.updatePolicy)));
-const customOccupancy = FluidCollider.Box({ updatePolicy: GeometryUpdatePolicy.Static,
-  testGPU: () => float(1) }, 1, 1, 1);
+assert.deepEqual(
+  policyColliders.map(collider => collider.canCacheGridOccupancy),
+  policyColliders.map(collider =>
+    [GeometryUpdatePolicy.Static, GeometryUpdatePolicy.TransformDynamic].includes(collider.updatePolicy),
+  ),
+);
+const customOccupancy = FluidCollider.Box(
+  { updatePolicy: GeometryUpdatePolicy.Static, testGPU: () => float(1) },
+  1,
+  1,
+  1,
+);
 assert.equal(customOccupancy.canCacheGridOccupancy, false);
 customOccupancy.geometry.dispose();
 policyFlip.updateParticleCollisionBackend();
 assert.equal(policyFlip.particleCollisionBackend.staticObjects.length, 1);
 assert.equal(policyFlip.particleCollisionBackend.dynamicObjects.length, 1);
 assert.equal(policyFlip.particleCollisionBackend.geometryDynamicObjects.length, 2);
-assert.deepEqual(policyFlip.particleCollisionBackend.dynamicObjects,
-  policyColliders.filter(c => c.updatePolicy === GeometryUpdatePolicy.TransformDynamic)
-    .map(c => c.getCollisionObject()));
+assert.deepEqual(
+  policyFlip.particleCollisionBackend.dynamicObjects,
+  policyColliders
+    .filter(c => c.updatePolicy === GeometryUpdatePolicy.TransformDynamic)
+    .map(c => c.getCollisionObject()),
+);
 policyFlip.cleanup();
 policyColliders.forEach(collider => collider.geometry.dispose());
 const occupancyOnlyCollider = FluidCollider.Box({ particleCollision: false }, 1, 1, 1);
@@ -214,8 +300,10 @@ assert.ok(grid.bounds.equals(gas.bounds));
 
 const volumeRenderer = new VolumeRenderer();
 assert.equal(volumeRenderer.supportsGPUInput, true, 'volume fields must use the renderer GPU-input hook');
-assert.equal(volumeRenderer.webglMaterial.vertexShader,
-  readFileSync(new URL('../../src/rendering/shaders/Volume.vert', import.meta.url), 'utf8'));
+assert.equal(
+  volumeRenderer.webglMaterial.vertexShader,
+  readFileSync(new URL('../../src/rendering/shaders/Volume.vert', import.meta.url), 'utf8'),
+);
 assert.ok(!volumeRenderer.webglMaterial.fragmentShader.includes('/* VOLUME_FIELDS */'));
 assert.equal(volumeRenderer.generateChildren, true);
 volumeRenderer.setup(system);
@@ -228,30 +316,44 @@ for (const parameter of ['Temperature', 'Density', 'Speed', 'Vorticity']) {
   if (parameter !== 'Density') assert.equal(volumeRenderer[`opacityBy${parameter}`], null);
 }
 assert.equal(volumeRenderer.webgpuMaterial.depthTest, true);
-assert.ok(volumeRenderer.webgpuMaterial.depthNode,
-  'volume proxy depth must not reject against transparent depth writers');
+assert.ok(
+  volumeRenderer.webgpuMaterial.depthNode,
+  'volume proxy depth must not reject against transparent depth writers',
+);
 assert.ok(volumeRenderer.webgpuMaterial.fragmentNode, 'volume color and alpha come directly from the ray march');
-assert.equal(volumeRenderer.mesh.material, volumeRenderer.webgpuMaterial,
-  'GPU fields select a compatible first-frame material');
+assert.equal(
+  volumeRenderer.mesh.material,
+  volumeRenderer.webgpuMaterial,
+  'GPU fields select a compatible first-frame material',
+);
 volumeRenderer.destroy();
 
-assert.throws(() => new VolumeRenderer({ downsample: 0 }), /downsample/);
-assert.throws(() => new VolumeRenderer({ stepSizeMultiplier: 0 }), /stepSizeMultiplier/);
-assert.throws(() => new VolumeRenderer({ minDensity: 1, maxDensity: 0 }), /minDensity/);
-assert.throws(() => new VolumeRenderer({ interpolation: 'invalid' }), /interpolation/);
+assertVolumeTuning({ downsample: 0 });
+assertVolumeTuning({ stepSizeMultiplier: 0 });
+assertVolumeTuning({ minDensity: 1, maxDensity: 0 });
+assertVolumeTuning({ interpolation: 'invalid' });
 assert.equal(volumeRenderer.adaptiveStepping, false);
 assert.equal(volumeRenderer.densityNoiseContrast, 1);
 assert.equal(volumeRenderer.sceneDepthClipping, true);
 assert.equal(volumeRenderer.adaptiveStepFactor, 4);
 assert.equal(volumeRenderer.transmittanceThreshold, 0.01);
 for (const options of [
-  { adaptiveStepThreshold: 1 }, { adaptiveStepThreshold: -0.1 },
-  { adaptiveStepFactor: 0.5 }, { adaptiveStepFactor: Infinity },
-  { transmittanceThreshold: 1 }, { transmittanceThreshold: NaN }, { sceneDepthBias: -1 },
-]) assert.throws(() => new VolumeRenderer(options), /adaptive thresholds/);
+  { adaptiveStepThreshold: 1 },
+  { adaptiveStepThreshold: -0.1 },
+  { adaptiveStepFactor: 0.5 },
+  { adaptiveStepFactor: Infinity },
+  { transmittanceThreshold: 1 },
+  { transmittanceThreshold: NaN },
+  { sceneDepthBias: -1 },
+])
+  assertVolumeTuning(options);
 for (const options of [
-  { densityNoiseStrength: -1 }, { densityNoiseStrength: Infinity }, { densityNoiseContrast: -1 }, { densityNoiseContrast: NaN },
-]) assert.throws(() => new VolumeRenderer(options), /Volume noise/);
+  { densityNoiseStrength: -1 },
+  { densityNoiseStrength: Infinity },
+  { densityNoiseContrast: -1 },
+  { densityNoiseContrast: NaN },
+])
+  assertVolumeTuning(options);
 const strongMask = new VolumeRenderer({ densityNoiseStrength: 2, densityNoiseContrast: 1.5 });
 assert.equal(strongMask.densityNoiseStrength, 2);
 assert.equal(strongMask.densityNoiseContrast, 1.5);
@@ -266,8 +368,13 @@ assert.equal(copies.layers[0].children[1].scale.value, 0.8);
 assert.equal(copies.bindings.size, 2, 'children reuse density and color bindings');
 const offsets = copies.layers[0].children.map(child => child.offset.value.toArray());
 copies.update([], system);
-assert.deepEqual(copies.layers[0].children.map(child => child.offset.value.toArray()), offsets);
-copies._gpuChildren.prepare = () => { throw new Error('Field children must not generate particle buffers'); };
+assert.deepEqual(
+  copies.layers[0].children.map(child => child.offset.value.toArray()),
+  offsets,
+);
+copies._gpuChildren.prepare = () => {
+  throw new Error('Field children must not generate particle buffers');
+};
 copies.updateGPU({}, system);
 copies.generateChildren = false;
 copies.update([], system);
@@ -288,8 +395,9 @@ copies.update([], system);
 assert.equal(copies.gpuSteps.value, 512, 'the uniform budget respects the documented ceiling');
 copies.destroy();
 const uniformCount = uniform(1);
-const constantChildren = new VolumeRenderer({ children: { count: uniformCount, radius: 0,
-  scale: float(0.8), alpha: float(0.5) } });
+const constantChildren = new VolumeRenderer({
+  children: { count: uniformCount, radius: 0, scale: float(0.8), alpha: float(0.5) },
+});
 constantChildren.setup(system);
 assert.equal(constantChildren.layers.length, 1);
 assert.equal(constantChildren.layers[0].children.length, 2);
@@ -308,8 +416,12 @@ class CustomVolume extends Module {
     this.field = field;
     this.color = color;
   }
-  getVolumeField() { return this.field; }
-  getVolumeColorField() { return this.color; }
+  getVolumeField() {
+    return this.field;
+  }
+  getVolumeColorField() {
+    return this.color;
+  }
 }
 class DerivedVolume extends CustomVolume {}
 const custom = new CustomVolume(gas.density, gas.colorField);
@@ -360,9 +472,11 @@ fluidCollider.geometry.dispose();
 occupancyOnlyCollider.geometry.dispose();
 
 assert.equal(typeof ParticleOctree.prototype.getGridCell, 'undefined');
-const cubic = ParticleSpatialGrid.normalizeBounds(new THREE.Box3(
-  new THREE.Vector3(-1, -2, -3), new THREE.Vector3(1, 2, 3),
-), true, true);
+const cubic = ParticleSpatialGrid.normalizeBounds(
+  new THREE.Box3(new THREE.Vector3(-1, -2, -3), new THREE.Vector3(1, 2, 3)),
+  true,
+  true,
+);
 const size = cubic.getSize(new THREE.Vector3());
 assert.equal(size.x, size.y);
 assert.equal(size.y, size.z);
@@ -377,7 +491,10 @@ const staleFlip = new FLIPSimulation();
 const staleSystem = new ParticleSystem({ modules: [staleFlip], emitters: [], renderers: [] });
 const staleGrid = staleFlip.getParticleSpatialGrid(staleSystem);
 let resolveMetrics;
-staleGrid.readParticleBounds = () => new Promise((resolve) => { resolveMetrics = resolve; });
+staleGrid.readParticleBounds = () =>
+  new Promise(resolve => {
+    resolveMetrics = resolve;
+  });
 staleFlip.lastBoundsRead = -Infinity;
 const originalBounds = staleFlip.bounds.clone();
 staleFlip.executionContext = { system: staleSystem };
@@ -422,8 +539,8 @@ console.log('fluid-gpu tests passed');
   volume.jitter = false;
   assert.equal(volume.jitterStrength, 0);
   assert.equal(new VolumeRenderer({ jitterStrength: 2, anisotropy: -2 }).anisotropy, -0.9);
-  assert.throws(() => new VolumeRenderer({ samplesPerVoxel: NaN }), /stepSizeMultiplier/);
-  assert.throws(() => new VolumeRenderer({ shadowQuality: -1 }), /shadow/);
+  assertVolumeTuning({ samplesPerVoxel: NaN });
+  assertVolumeTuning({ shadowQuality: -1 });
 }
 
 // State modifiers retain independent physical ranges; forecasts now evaluate actual boundary-cell state.
@@ -434,7 +551,7 @@ console.log('fluid-gpu tests passed');
   assert.equal(gas.densityDissipationByTemperature, undefined);
   gas.densityDissipationByTemperature = [0.25, 3];
   gas.densityDissipationByDensity = t => 1 + t;
-  assert.throws(() => new GasSimulation({ temperatureRange: [1, 1] }), /finite and increasing/);
-  assert.throws(() => new GasSimulation({ densityRange: [0, Infinity] }), /finite and increasing/);
+  assert.deepEqual(new GasSimulation({ temperatureRange: [1, 1] }).temperatureRange, [1, 2]);
+  assert.deepEqual(new GasSimulation({ densityRange: [0, Infinity] }).densityRange, [0, 1]);
   gas.cleanup();
 }

@@ -21,10 +21,11 @@ test('unthrottled heat laser records real-RAF tails, source latency and GPU comp
       if (trace) page.on('console', message => console.log(message.text()));
       await openFixture(page, `http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/heatLaser.html`
         + (trace ? '?tracePreparation' : ''), errors, { timeout: 15000 });
-      const result = await page.evaluate(async ({ timerURL, moving }) => {
+      const result = await page.evaluate(async (options) => {
+        const { timerURL, moving, continuous, duration, diagnostics, frozenAB, pixelRatio } = options;
         const { passTimer } = await import(timerURL);
         const { system, renderer, scene, camera, lifecycle } = window.laser;
-        renderer.setRenderTarget(null); renderer.setSize(1280, 800);
+        renderer.setRenderTarget(null); renderer.setPixelRatio(pixelRatio); renderer.setSize(1280, 800);
         camera.aspect = 1280 / 800; camera.updateProjectionMatrix();
         if (moving) lifecycle.gui({ addFolder() { return this; }, add(object, key) {
           if (key === 'automaticMotion') object[key] = true;
@@ -45,15 +46,22 @@ test('unthrottled heat laser records real-RAF tails, source latency and GPU comp
         }
         let stage = 'unscoped', current, frame = 0;
         const prototype = Object.getPrototypeOf(system.benchmarks), originalBegin = prototype.begin;
+        const originalSpan = prototype.span;
         prototype.begin = function (name) {
           const previous = stage, label = `${owners.get(this) ?? 'other'}/${name}`;
           stage = label;
           const started = performance.now(), finish = originalBegin.call(this, name);
           return () => {
             const duration = performance.now() - started;
+            if (current) current.cpuScopes[label] = (current.cpuScopes[label] ?? 0) + duration;
             if (duration > 5 && current) current.slowScopes.push({ label, duration });
             stage = previous; finish?.();
           };
+        };
+        // Label submission scopes without enabling extra pressure/transfer diagnostic GPU work.
+        prototype.span = function (name, callback) {
+          const end = this.begin(name);
+          try { return callback(); } finally { end?.(); }
         };
         const timer = renderer.backend.device.features.has('timestamp-query')
           ? passTimer(renderer.backend.device, renderer.backend, () => stage, { slots: 4 }) : null;
@@ -69,16 +77,21 @@ test('unthrottled heat laser records real-RAF tails, source latency and GPU comp
           const record = records.get(source?.id);
           if (record && !record.birth) record.birth = performance.now();
         };
-        system.benchmarks.start({ maxSamples: 2048 });
+        if (diagnostics) system.benchmarks.start({ maxSamples: 2048 });
         system.start(false);
         const started = performance.now();
         let previous = started, lastProbe = started, lastCompletion = started;
         let previousPipelines = window.laser.pipelineBuilds();
-        while (performance.now() - started < 16000) {
+        while (performance.now() - started < duration) {
           await new Promise(requestAnimationFrame);
           const now = performance.now();
-          current = { frame, elapsed: now - started, interval: now - previous, slowScopes: [] };
+          current = { frame, elapsed: now - started, interval: now - previous, slowScopes: [], cpuScopes: {} };
           lifecycle.update((now - previous) / 1000);
+          if (continuous) {
+            const time = (now - started) / 1000;
+            demo.aimAt(new window.laser.THREE.Vector3(Math.sin(time * 1.3) * 3.5,
+              2.6 + Math.sin(time * 1.9) * 1.8, -3));
+          }
           previous = now;
           const before = window.laser.pipelineBuilds();
           current.backgroundPipelines = before - previousPipelines;
@@ -100,9 +113,13 @@ test('unthrottled heat laser records real-RAF tails, source latency and GPU comp
             ...fumes.gpuSimulation.particleCapacity.status, ...fumes.gpuSimulation.particleCapacity.metrics } : null;
           current.allocation = fumes.gpuAllocationStats;
           current.residentCapacity = demo.gas.volumeGrid.capacity;
-          current.cpuParticles = [system, ...children.filter(child => child !== fumes)]
+          current.cpuParticles = [system, ...children].filter(owner => !owner.isGPUProcessingActive)
             .reduce((sum, owner) => sum + owner.liveParticleCount, 0);
-          current.decals = demo.burns.count;
+          current.secondaryGPUParticles = children.filter(owner => owner !== fumes && owner.isGPUProcessingActive)
+            .reduce((sum, owner) => sum + owner.liveParticleCount, 0);
+          current.burnDecals = demo.burns.count;
+          current.scorchDecals = demo.scorches.count;
+          current.decals = current.burnDecals + current.scorchDecals;
           current.residentBricks = demo.gas.brickDiagnostics.resident;
           current.cellWidth = demo.gas.cellSize;
           const backend = demo.gas.particleCollisionBackend;
@@ -131,12 +148,55 @@ test('unthrottled heat laser records real-RAF tails, source latency and GPU comp
         }
         await Promise.all(pending);
         const report = system.benchmarks.stop();
-        timer?.dispose(); prototype.begin = originalBegin;
+        const renderingAB = [];
+        if (frozenAB && timer) {
+          // Compare exclusions on the same final fields and full-resolution raymarch settings.
+          await renderer.backend.device.queue.onSubmittedWorkDone();
+          const volume = fumes.renderers.find(view => view.lightingGrid);
+          volume.dynamicResolution = false;
+          volume.dynamicTarget.configure(volume.downsample, false);
+          const groups = {
+            volume: [volume.mesh],
+            decals: [...new Set([demo.burns, demo.scorches].flatMap(view => view.decals.map(decal => decal.mesh)))],
+            lights: fumes.renderers.find(view => view.lights).lights,
+            trails: [system, ...children].flatMap(owner => owner.renderers
+              .filter(view => view.ribbonCount !== undefined).map(view => view.mesh)),
+          };
+          const exclusions = ['none', 'volume', 'none', 'decals', 'none', 'lights', 'none', 'trails', 'none'];
+          for (const [block, excluded] of exclusions.entries()) {
+            const objects = groups[excluded] ?? [], masks = objects.map(object => object.layers.mask);
+            objects.forEach(object => { object.layers.mask = 0; });
+            for (let draw = 0; draw < 8; draw++) {
+              const timed = draw >= 2 && timer.start();
+              stage = 'frozen scene rendering'; await renderer.renderAsync(scene, camera); stage = 'unscoped';
+              if (timed) renderingAB.push({ block, excluded, pixelRatio, gpu: await timer.finish() });
+            }
+            objects.forEach((object, index) => { object.layers.mask = masks[index]; });
+          }
+        }
+        if (frozenAB && timer) {
+          for (const ratio of [1, pixelRatio]) {
+            renderer.setPixelRatio(ratio);
+            for (let draw = 0; draw < 10; draw++) {
+              const timed = draw >= 4 && timer.start();
+              stage = 'frozen pixel ratio'; await renderer.renderAsync(scene, camera); stage = 'unscoped';
+              if (timed) renderingAB.push({ excluded: 'pixel-ratio', pixelRatio: ratio, gpu: await timer.finish() });
+            }
+          }
+        }
+        timer?.dispose(); prototype.begin = originalBegin; prototype.span = originalSpan;
         return { frames, timings, timingErrors, completions, report, preparationMs: window.laser.preparationMs,
+          renderingAB, settings: { continuous, duration, diagnostics, pixelRatio,
+            width: 1280 * pixelRatio, height: 800 * pixelRatio },
           sourceLatency: [...records.entries()].map(([id, record]) => ({ id, ...record,
             latencyMs: record.birth ? record.birth - record.created : null })), errors: window.laser.errors };
       }, { timerURL: `/@fs${path.resolve('benchmarks/lib/passTimer.js')}`,
-        moving: process.env.RZMPS_HEAT_LASER_MOVING === '1' });
+        moving: process.env.RZMPS_HEAT_LASER_MOVING === '1',
+        continuous: process.env.RZMPS_HEAT_LASER_CONTINUOUS === '1',
+        duration: Number(process.env.RZMPS_HEAT_LASER_DURATION_MS ?? 16000),
+        diagnostics: process.env.RZMPS_HEAT_LASER_DETAILED !== '0',
+        frozenAB: process.env.RZMPS_HEAT_LASER_FROZEN_AB === '1',
+        pixelRatio: Number(process.env.RZMPS_HEAT_LASER_PIXEL_RATIO ?? 1) });
       await writeFile(process.env.RZMPS_HEAT_LASER_TRACE ?? '/tmp/heat-laser-frame-pacing.json',
         JSON.stringify(result, null, 2));
       const distribution = values => {

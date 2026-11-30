@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { passTimer } from '../../../../../benchmarks/lib/passTimer.js';
 import { WebGPURenderer } from 'three/webgpu';
 import { vec2 } from 'three/tsl';
-import { DecalRenderer, Renderer, Particle, ParticleSystem, createGPUParticleBufferState } from '@rzmps/rzmps';
+import { DecalRenderer, SurfaceLossPolicy, Renderer, Particle, ParticleSystem, createGPUParticleBufferState } from '@rzmps/rzmps';
 
 const backend = new URLSearchParams(location.search).get('backend') ?? 'webgpu';
 const renderer = backend === 'webgl' ? new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, stencil: true })
@@ -396,4 +396,86 @@ window.checkForwardSplat = async (bridge = false) => {
   }
   map.dispose(); material.dispose();
   return results;
+};
+
+// A circular stamp makes the rendered stretch direction independent of texture artwork.
+window.checkRolledStretch = async (gap = 0.6, stretchThreshold = 1) => {
+  paint.clear();
+  const texels = new Uint8Array(64 * 64 * 4);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    const alpha = Math.hypot(x - 31.5, y - 31.5) < 29 ? 255 : 0;
+    texels.set([255, 255, 255, alpha], (y * 64 + x) * 4);
+  }
+  const map = new THREE.DataTexture(texels, 64, 64); map.needsUpdate = true;
+  const material = new THREE.MeshBasicMaterial({ map, color: '#d02010' });
+  const results = [];
+  const target = backend === 'webgl'
+    ? new THREE.WebGLRenderTarget(256, 256) : new THREE.RenderTarget(256, 256);
+  try {
+    for (const roll of [0, Math.PI / 8, Math.PI / 4, 3 * Math.PI / 8, Math.PI / 2]) {
+      const view = new DecalRenderer(material, { size: 0.35, rotation: roll,
+        warp: DecalRenderer.Warp.FromPoints(
+          new THREE.Vector3(-gap / 2, 0, 0), new THREE.Vector3(gap / 2, 0, 0), 4, 4, stretchThreshold),
+      });
+      const owner = new ParticleSystem({ gpuProcessing: false, emitters: [], renderers: [view] });
+      scene.add(owner); scene.updateMatrixWorld(true);
+      owner._notifySpawn(new Particle({ position: new THREE.Vector3(0, 0.1, 0), lifetime: 10 }));
+      renderer.setRenderTarget(target);
+      if (renderer.renderAsync) await renderer.renderAsync(scene, camera);
+      else renderer.render(scene, camera);
+      await fence();
+      const pixels = new Uint8Array(await renderer.readRenderTargetPixelsAsync(target, 0, 0, 256, 256,
+        ...(backend === 'webgl' ? [new Uint8Array(256 * 256 * 4)] : [])));
+      let xx = 0, yy = 0, xy = 0, count = 0;
+      for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+        const i = (y * 256 + x) * 4;
+        if (pixels[i] > pixels[i + 1] * 2 && pixels[i] > pixels[i + 2] * 2) {
+          xx += (x - 127.5) ** 2; yy += (y - 127.5) ** 2; xy += (x - 127.5) * (y - 127.5); count++;
+        }
+      }
+      const angle = 0.5 * Math.atan2(2 * xy, xx - yy);
+      const spread = Math.hypot(xx - yy, 2 * xy);
+      const aspect = Math.sqrt((xx + yy + spread) / (xx + yy - spread));
+      results.push({ roll, angle, alignment: Math.abs(Math.cos(angle)), aspect, count });
+      renderer.setRenderTarget(null); owner.destroy();
+    }
+  } finally { target.dispose(); map.dispose(); material.dispose(); }
+  return results;
+};
+
+
+window.checkSurfaceLoss = async () => {
+  paint.clear();
+  const results = [];
+  const target = backend === 'webgl'
+    ? new THREE.WebGLRenderTarget(256, 256) : new THREE.RenderTarget(256, 256);
+  for (const policy of [SurfaceLossPolicy.Destroy, SurfaceLossPolicy.Reproject, SurfaceLossPolicy.None]) {
+    const receiver = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial());
+    receiver.rotation.x = -Math.PI / 2; receiver.position.y = 0.2;
+    const material = new THREE.MeshBasicMaterial({ color: '#d02010' });
+    const view = new DecalRenderer(material, { surfaceLossPolicy: policy, emissionTags: ['loss'],
+      size: 0.6, offset: 0.005, inheritMaterial: false });
+    const owner = new ParticleSystem({ gpuProcessing: false, emitters: [], renderers: [view] });
+    scene.add(receiver, owner); scene.updateMatrixWorld(true);
+    owner._notifySpawn(new Particle({ position: new THREE.Vector3(0, 0.5, 0), lifetime: 10 }));
+    const source = view.decals[0].source;
+    renderer.setRenderTarget(target);
+    if (renderer.renderAsync) await renderer.renderAsync(scene, camera);
+    else renderer.render(scene, camera);
+    receiver.removeFromParent(); view.update([], owner, 0);
+    if (renderer.renderAsync) await renderer.renderAsync(scene, camera);
+    else renderer.render(scene, camera);
+    await fence();
+    const pixels = new Uint8Array(await renderer.readRenderTargetPixelsAsync(target, 0, 0, 256, 256,
+      ...(backend === 'webgl' ? [new Uint8Array(256 * 256 * 4)] : [])));
+    let colored = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] > pixels[i + 1] * 2 && pixels[i] > pixels[i + 2] * 2) colored++;
+    }
+    results.push({ policy, count: view.count, colored, sourceAlive: source.alive,
+      sameSource: view.decals[0]?.source === source, onFloor: view.decals[0]?.receiver === floor });
+    renderer.setRenderTarget(null); owner.destroy(); receiver.geometry.dispose();
+    receiver.material.dispose(); material.dispose();
+  }
+  target.dispose(); return results;
 };

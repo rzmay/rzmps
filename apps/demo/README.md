@@ -19,7 +19,7 @@ for `@rzmps/rzmps` and the optional physics integrations.
 - [What It Shows](#what-it-shows)
 - [Demo UI](#demo-ui)
 - [Editor Structure](#editor-structure)
-- [Scene Settings](#scene-settings)
+- [Preset and Scene Settings](#preset-and-scene-settings)
 - [Local Development](#local-development)
 - [Building](#building)
 - [Monorepo Package Notes](#monorepo-package-notes)
@@ -113,6 +113,7 @@ Open by default:
 
 Closed by default:
 
+- Preset Settings
 - Scene Settings
 - Update / Count LOD
 - Emission Shape
@@ -123,7 +124,30 @@ Closed by default:
 - Mesh / Trail Material
 - Audio Clips
 
-## Scene Settings
+## Preset and Scene Settings
+
+The Demo folder shows collapsed Preset Settings directly above Scene Settings when the selected preset
+provides controls. Any preset can expose a plain mutable object through `system.userData.controls`:
+
+```js
+const controls = { enabled: true, strength: 1 };
+system.userData.controls = controls;
+```
+
+For custom labels, ranges or folders, assign a callback instead, using the same format as scene `gui` hooks:
+
+```js
+system.userData.controls = (folder, scene, renderer) => {
+  folder.add(controls, 'enabled');
+  folder.add(controls, 'strength', 0, 4, 0.1).name('Strength');
+};
+```
+
+Preset factories may also expose `factory.gui`; controls on the returned system take precedence.
+Callbacks capture the preset's own state, while `scene` and `renderer` provide the current demo context.
+Changing presets rebuilds these settings without changing the selected scene.
+
+### Scene Settings
 
 Scene builders are backward compatible and may simply return a cleanup function:
 

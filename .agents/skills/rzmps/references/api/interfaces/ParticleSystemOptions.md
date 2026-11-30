@@ -386,7 +386,7 @@ World, Local, Transform or per-particle Source coordinates; changing modes prese
 ### simulationSpaceTransform
 
 ```ts
-simulationSpaceTransform: Matrix4 | Object3D<Object3DEventMap> | null;
+simulationSpaceTransform: Object3D<Object3DEventMap> | Matrix4 | null;
 ```
 
 Live world-space frame for Transform mode; a Matrix4 is caller-managed. Omission uses identity.

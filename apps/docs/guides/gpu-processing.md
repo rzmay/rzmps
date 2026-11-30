@@ -798,3 +798,19 @@ Renderer paths expose `activeLights` and `allocatedLights` (LightRenderer), `pla
 stopped audio clips do not count as active. Decals count persistent live instances, including those
 whose source particles have died. The demo groups active counts by renderer type in a distinct section;
 sprites, meshes and trails retain the universal particle-count presentation.
+
+See [live profiling](profiling.md) for collection sessions, builtin fluid stage metrics,
+GPU timing limits, and the additional work enabled by detailed fluid diagnostics.
+
+### Selecting ribbon strands
+
+Use `TrailRenderer.RibbonCondition(ribbonCount, index)` for CPU module conditions and
+`TrailRenderer.RibbonConditionGPU(ribbonCount, index)` for `conditionGPU`. The instance shortcuts
+`trail.RibbonCondition(index)` and `trail.RibbonConditionGPU(index)` supply its ribbon count.
+Both selectors use the same slot/generation identity rule for GPU particles and CPU readback views;
+CPU-only string IDs use a stable hash. Ribbon geometry uses that same assignment, then sorts each
+strand by birth time. Deaths and population reordering do not reshuffle surviving strands.
+
+CPU string IDs are preserved when uploaded: their GPU identity is retained separately on CPU snapshots.
+This does not make a particle's public string ID a shader string. Renderer children and grouping are
+not supported by these strand selectors. CPU trail geometry can still read back GPU-simulated particles.

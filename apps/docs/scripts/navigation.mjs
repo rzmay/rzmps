@@ -9,7 +9,7 @@ export const guideSections = [
     description: 'Port custom behavior to GPU compute and understand the GPU execution model.',
     pages: ['first-gpu-module', 'first-gpu-spatial-effect', 'gpu-processing'] },
   { text: 'Core Concepts', description: 'Understand how systems and their components work together.',
-    pages: ['concepts', 'dynamic-values', 'module-priority', 'spatial-effects'] },
+    pages: ['concepts', 'dynamic-values', 'module-priority', 'spatial-effects', 'profiling'] },
   { text: 'Feature Guides', description: 'Apply individual features to an existing particle system.',
     pages: ['renderer-children-lod', 'tags', 'subsystems', 'emission-sources-events', 'collision-and-physics',
     'decals', 'surface-attachment', 'material-copying', 'particle-octree'] },

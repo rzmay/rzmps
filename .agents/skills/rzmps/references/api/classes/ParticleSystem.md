@@ -1109,12 +1109,12 @@ set simulationSpace(value): void;
 #### Get Signature
 
 ```ts
-get simulationSpaceTransform(): Matrix4 | Object3D<Object3DEventMap> | null;
+get simulationSpaceTransform(): Object3D<Object3DEventMap> | Matrix4 | null;
 ```
 
 ##### Returns
 
-`Matrix4` \| `Object3D`\<`Object3DEventMap`\> \| `null`
+`Object3D`\<`Object3DEventMap`\> \| `Matrix4` \| `null`
 
 #### Set Signature
 
@@ -1126,7 +1126,7 @@ set simulationSpaceTransform(value): void;
 
 ###### value
 
-`Matrix4` \| `Object3D`\<`Object3DEventMap`\> \| `null`
+`Object3D`\<`Object3DEventMap`\> \| `Matrix4` \| `null`
 
 ##### Returns
 

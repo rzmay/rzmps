@@ -217,3 +217,5 @@ latest native allocation diagnostics exposed separately as `gpu/nativeSpawnCount
 Benchmark options use exported enum members, such as `BenchmarkMetricType.Gauge`, `BenchmarkDomain.CPU`,
 `BenchmarkAggregation.Sum`, `BenchmarkScope.Component`, `BenchmarkSampling.Frame` and `BenchmarkStatistic.P95`.
 The enum values retain their existing serialized strings.
+
+See [live profiling](profiling.md) for builtin fluid metrics, collection overhead, and GPU timing conventions.

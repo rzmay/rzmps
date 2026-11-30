@@ -10,6 +10,7 @@ import {
   CompensationMode,
 
   DecalRenderer,
+  SurfaceLossPolicy,
   SpriteRenderer,
   LightRenderer,
   MeshRenderer,
@@ -87,6 +88,7 @@ export class RendererGUI extends GUIEditorBase {
     } else if (renderer instanceof TrailRenderer) {
       this.buildTrailRenderer(folder, renderer);
     } else if (renderer instanceof DecalRenderer) {
+      folder.add(renderer, 'surfaceLossPolicy', SurfaceLossPolicy).name('Surface Loss Policy');
       // Only edit configuration. Renderer internals include the owning system/scene.
       for (const key of [
         'materialIndex',
@@ -94,6 +96,7 @@ export class RendererGUI extends GUIEditorBase {
         'inheritMaterial',
         'unionCoverage',
         'minDistance',
+        'rateOverDistance',
         'duplicateDistance',
         'duplicateInterval',
         'direction',
@@ -219,6 +222,8 @@ export class RendererGUI extends GUIEditorBase {
     folder.add(renderer, 'densityNoiseFrequency', 0, 20, 0.1).name('Density Noise Frequency');
     folder.add(renderer, 'densityNoiseSpeed', -2, 2, 0.01).name('Density Noise Speed');
     folder.add(renderer, 'densityNoiseOctaves', 1, 4, 1).name('Density Noise Octaves');
+    folder.add(renderer, 'densityNoiseCacheResolution', { Disabled: 0, 16: 16, 32: 32, 64: 64, 128: 128 })
+      .name('Density Noise Cache Resolution');
     folder.add(renderer, 'densityNoiseStretch', 0, 0.95, 0.01).name('Density Noise Stretch');
     for (const key of [
       'densityNoiseStrengthByTemperature', 'densityNoiseContrastByTemperature', 'densityNoiseFrequencyByTemperature',
@@ -487,7 +492,7 @@ export class RendererGUI extends GUIEditorBase {
       })
       .name('Mode')
       .onChange(value => {
-        renderer.mode = Number(value);
+        renderer.mode = value;
         this.rebuild();
       });
 
@@ -515,8 +520,10 @@ export class RendererGUI extends GUIEditorBase {
       })
       .name('Texture Mode')
       .onChange(value => {
-        renderer.textureMode = Number(value);
+        renderer.textureMode = value;
       });
+
+    this.addDynamicValue(folder, renderer, 'textureStretch', 'Texture Stretch');
 
     this.addDynamicValue(folder, renderer, 'width', 'Width');
 
