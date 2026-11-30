@@ -19,7 +19,7 @@ try {
   await openFixture(page, `${origin}/@fs${path.resolve(import.meta.dirname,
     '../../../tests/fluids/fixtures/fluid.html')}?demoLiquid`, errors);
   const result = await page.evaluate(async ({ bake, cellSize }) => {
-    const { THREE, system, flip, scene, renderer } = window.debugFluid;
+    const { THREE, system, flip, renderer } = window.debugFluid;
     const collider = flip.fluidColliders.find(value => value.geometry.attributes.position.count > 100);
     if (bake) {
       collider.bakedFieldResolution = bake;

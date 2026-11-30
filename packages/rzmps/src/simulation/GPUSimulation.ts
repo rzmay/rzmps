@@ -100,6 +100,7 @@ interface ParticleCapacityState {
 interface GPUSlotIdentity {
   particle: Particle;
   generation: number;
+  shared: boolean;
 }
 interface GPUSelectiveReadbackSlot {
   state: GPUSelectiveReadbackState;
@@ -3296,16 +3297,19 @@ export default class GPUSimulation {
     }
 
     const generation = this._gpuParticleSlotGenerations[index] || 1;
-    this._gpuParticleSlotIdentities.set(this._getGPUParticleSlotKey(index, generation), {
-      particle: particle.clone(),
-      generation,
-    });
+    const key = this._getGPUParticleSlotKey(index, generation);
+    const identity = this._gpuParticleSlotIdentities.get(key);
+    // Readers may retain a snapshot across asynchronous readback; only unobserved storage is reusable.
+    if (identity && !identity.shared) particle.copySnapshotTo(identity.particle);
+    else this._gpuParticleSlotIdentities.set(key, { particle: particle.clone(), generation, shared: false });
 
     return generation;
   }
 
   _getGPUParticleIdentity(slot: number, generation: number): Particle | undefined {
-    return this._gpuParticleSlotIdentities.get(this._getGPUParticleSlotKey(slot, generation))?.particle;
+    const identity = this._gpuParticleSlotIdentities.get(this._getGPUParticleSlotKey(slot, generation));
+    if (identity) identity.shared = true;
+    return identity?.particle;
   }
 
   _getGPUParticleSlotKey(slot: number, generation: number): string {

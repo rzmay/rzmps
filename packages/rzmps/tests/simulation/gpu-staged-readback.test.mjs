@@ -24,3 +24,43 @@ test('staged GPU births remain eligible for renderer readback without CPU slot i
   assert.equal(known.identity.id, particle.id, 'known CPU identities remain preserved');
   system.destroy();
 });
+
+test('slot uploads reuse unobserved snapshots and preserve retained generations and readbacks', () => {
+  const system = new ParticleSystem({ emitters: [], renderers: [] });
+  const simulation = system.gpuSimulation;
+  const particle = new Particle({ tags: ['initial'] });
+  let clones = 0;
+  const clone = particle.clone;
+  particle.clone = function () { clones++; return clone.call(this); };
+  const generation = simulation._getGPUParticleSlotGeneration(particle, 0);
+  const storage = [...simulation._gpuParticleSlotIdentities.values()][0].particle;
+  const position = storage.position;
+  const startPosition = storage.start.position;
+  particle.position.x = 2;
+  particle.tags = ['updated'];
+  particle.data.value = 3;
+  simulation._getGPUParticleSlotGeneration(particle, 0);
+  assert.equal(clones, 1, 'repeated uploads must not allocate new deep clones');
+  assert.equal(storage.position, position);
+  assert.equal(storage.start.position, startPosition);
+  assert.equal(storage.position.x, 2);
+  assert.equal(storage.start.position.x, 2);
+  assert.deepEqual(storage.tags, ['updated']);
+  assert.equal(storage.data.value, 3);
+  assert.notEqual(storage.data, particle.data);
+
+  const retained = simulation._getGPUParticleIdentity(0, generation);
+  particle.position.x = 5;
+  simulation._getGPUParticleSlotGeneration(particle, 0);
+  assert.equal(clones, 2, 'a retained readback snapshot must be detached before the next upload');
+  assert.equal(retained.position.x, 2);
+  assert.equal(retained.start.position.x, 2);
+  assert.equal(simulation._getGPUParticleIdentity(0, generation).position.x, 5);
+
+  const replacement = new Particle();
+  const nextGeneration = simulation._getGPUParticleSlotGeneration(replacement, 0);
+  assert.equal(nextGeneration, generation + 1);
+  assert.equal(simulation._getGPUParticleIdentity(0, generation).id, particle.id);
+  assert.equal(simulation._getGPUParticleIdentity(0, nextGeneration).id, replacement.id);
+  system.destroy();
+});

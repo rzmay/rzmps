@@ -297,7 +297,20 @@ class Particle {
 
   /** Copies current state with independent vectors, color, tags, and birth snapshot. */
   clone(): Particle {
-    const particle = new Particle(this);
+    // A snapshot keeps its identity; constructing a newborn would generate and discard a new ID.
+    const particle: Particle = Object.create(Particle.prototype);
+    this.copySnapshotTo(particle);
+    return particle;
+  }
+
+  /** @internal Refresh an unobserved snapshot, reusing its independent attribute storage. */
+  copySnapshotTo(particle: Particle): void {
+    if (particle.position) this.writeValues(particle);
+    else Object.assign(particle, this.writeValues());
+    particle.tags = this.tags ? [...this.tags] : undefined;
+    particle._start = particle.writeValues(particle._start);
+    particle._start.tags = particle.tags ? [...particle.tags] : undefined;
+    particle._cachedValues = undefined;
 
     particle.startTime = this.startTime;
     particle.time = this.time;
@@ -306,17 +319,15 @@ class Particle {
     particle.id = this.id;
     copyParticleGPUIdentity(this, particle);
     particle.lodPriority = this.lodPriority;
-    if (this._materialCopy) particle.materialCopy = this._materialCopy.clone();
-    if (this._materialCopyU) particle.materialCopyU = this._materialCopyU.clone();
-    if (this._materialCopyV) particle.materialCopyV = this._materialCopyV.clone();
+    particle._materialCopy = this._materialCopy ? particle.materialCopy.copy(this._materialCopy) : undefined;
+    particle._materialCopyU = this._materialCopyU ? particle.materialCopyU.copy(this._materialCopyU) : undefined;
+    particle._materialCopyV = this._materialCopyV ? particle.materialCopyV.copy(this._materialCopyV) : undefined;
     const binding = getParticleSourceBinding(this);
-    if (binding) setParticleSourceBinding(particle, { ...binding, previous: binding.previous.clone() });
+    setParticleSourceBinding(particle, binding ? { ...binding, previous: binding.previous.clone() } : undefined);
     particle.parent = this.parent;
     particle.contribution = this.contribution;
     particle.noise = { ...this.noise };
     particle.data = { ...this.data };
-
-    return particle;
   }
 
   /**

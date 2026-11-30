@@ -947,7 +947,7 @@ export class ParticleSystemSerializer {
       reference ??
       (source !== undefined
         ? JSON.stringify(source)
-        : `undefined /* texture ${JSON.stringify(texture?.name || texture?.uuid)} must be supplied manually */`)
+        : `undefined /* texture ${this.serializeComment(texture?.name || texture?.uuid)} must be supplied manually */`)
     );
   }
 
@@ -957,7 +957,8 @@ export class ParticleSystemSerializer {
 
       return source
         ? `await new THREE.AudioLoader().loadAsync(${JSON.stringify(source)})`
-        : `undefined /* audio clip ${JSON.stringify(this.audioBufferLabel(buffer))} must be supplied manually */`;
+        : `undefined /* audio clip ${this.serializeComment(this.audioBufferLabel(buffer))}` +
+          ' must be supplied manually */';
     });
 
     return values.length === 1 ? values[0] : `[\n${values.map(value => `  ${value},`).join('\n')}\n]`;
@@ -1091,7 +1092,13 @@ export class ParticleSystemSerializer {
   }
 
   serializeKey(key) {
+    if (key === '__proto__') return '["__proto__"]';
     return /^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key);
+  }
+
+  serializeComment(value) {
+    // JSON quotes protect string literals; block comments also need their closing delimiter neutralized.
+    return JSON.stringify(value)?.replaceAll('*/', '* /');
   }
 
   emissionSourceName(source) {

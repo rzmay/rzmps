@@ -116,3 +116,16 @@ copy.tags[0] = 'copy';
 assert.equal(original.position.x, 8);
 assert.equal(copy.start.position.x, 8);
 assert.deepEqual(original.tags, ['original']);
+
+// Snapshots preserve identity and priority without generating throwaway birth randomness.
+const random = Math.random;
+let randomCalls = 0;
+Math.random = () => { randomCalls++; return random(); };
+try {
+  const snapshot = original.clone();
+  assert.equal(snapshot.id, original.id);
+  assert.equal(snapshot.lodPriority, original.lodPriority);
+  assert.equal(randomCalls, 0);
+} finally {
+  Math.random = random;
+}

@@ -380,7 +380,12 @@ export { SurfaceLossPolicy } from './enums/SurfaceLossPolicy';
 
 export { default as GPUNoiseCache } from './utils/gpu/GPUNoiseCache';
 export type { GPUNoiseCacheOptions } from './utils/gpu/GPUNoiseCache';
-export { generateParticleNoise, generateParticleNoise4D, generateGPUParticleNoise, generateGPUParticleNoise4D } from './utils/noise.utils';
+export {
+  generateParticleNoise,
+  generateParticleNoise4D,
+  generateGPUParticleNoise,
+  generateGPUParticleNoise4D,
+} from './utils/noise.utils';
 export type { NoiseSettings, ParticleNoiseValues, GPUParticleNoiseValues } from './utils/noise.utils';
 
 export { generateParticleNoiseVector, generateGPUParticleNoiseVector,
