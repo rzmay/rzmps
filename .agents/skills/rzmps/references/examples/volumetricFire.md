@@ -30,103 +30,115 @@ flame and shimmer can be followed without importing another example's setup.
 [Source: system:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/volumetricFire.js#L73)
 
 ```js
-  // Short-lived contributors seed a persistent gas field rather than visible flame sprites.
-  const system = new ParticleSystem({
-    duration: 10,
-    looping: true,
-    emitters: [
-      new Emitter({
-        source: EmissionShape.Sphere(0.22, 18, 10),
-        rate: 50,
-        radialSpeed: 1,
-        initialValues: {
-          lifetime: 1.2,
-          mass: 1,
-          speed: 0.8,
-          scale: 0.25,
-          color: new THREE.Color('white'),
-          alpha: 0.9,
-          velocity: new THREE.Vector3(0, 2.4, 0),
-        },
-      }),
-    ],
-    modules: [
-      gas,
-      // Keep the configured mask authoritative: preserve dense cores and sharpen sparse hot tongues.
-      new GasModule({
-        modifyRenderGPU(cell, context) {
-          const hot = smoothstep(0.15, 0.8, cell.temperature);
-          const dense = smoothstep(0.2, 1.2, cell.density);
-          const hotContrast = mix(float(1.6), float(0.75), dense);
-          context.densityNoiseContrast.mulAssign(mix(float(1), hotContrast, hot));
-        },
-      }),
-      new Collision({ lifetimeLoss: 1 }),
-      new ForceOverLifetime({
-        force: new THREE.Vector3(0, 0.35, 0),
-      }),
-      new TransformByNoise({
-        strength: new THREE.Vector3(0.35, 0.12, 0.35),
-        frequency: 1.8,
-      }),
-      new ScaleOverLifetime({
-        scale: time => 1 - 0.8 * time,
-      }),
-      new ColorOverLifetime({
-        color: new THREE.Color('white'),
-        alpha: new Curve({ 0: 1, 0.65: 1, 1: 0 }),
-      }),
-    ],
-    renderers: [
-      new VolumeRenderer({
-        lightingGridOptions: { cellSize: 0.25, maxDistance: 16 },
-        // Heat-distortion sprites draw at order one and must sample the already rendered volume.
-        renderOrder: 0,
-        opacity: 0.75,
-        threshold: 0.025,
-        range: 0.02,
-        steps: 256,
-        samplesPerVoxel: 2,
-        color: 0xffffff,
-        temperatureRange: [0, 1],
-        colorByTemperature: new Curve({
-          0: new THREE.Color('#62656b'),
-          0.08: new THREE.Color('#62656b'),
-          0.35: new THREE.Color('#ff5108'),
-          1: new THREE.Color('#fff4b0'),
-        }).cast(color => new THREE.Color().setRGB(color.r, color.g, color.b)),
-        opacityByTemperature: [0.25, 2],
-        // Keep cool smoke externally lit; hot, dense cores retain their transported fire color.
-        emissive: 1,
-        emissiveByTemperature: new Curve({ 0.08: 0, 0.45: 1 }),
-        emissiveByDensity: new Curve({ 0: [0, Easing.linear], 0.125: [1, Easing.linear] }),
-        // Hot gas has distinct flame tongues; smoke uses a gentler, slightly finer mask.
-        densityNoiseStrengthByTemperature: [0.25, 1.5],
-        densityNoiseContrastByTemperature: [0.5, 1.25],
-        densityNoiseFrequencyByTemperature: [1.25, 2],
-        densityNoiseStrength: 1,
-        densityNoiseContrast: 2,
-        densityNoiseFrequency: 1,
-        densityNoiseSpeed: 4,
-        densityNoiseOctaves: 1,
-        // Smoke follows the flow; hot flame tongues retain their rapid, mostly unstretched flicker.
-        densityNoiseStretch: 0.25,
-        densityNoiseStretchByTemperature: [1, 0.1],
-        densityNoiseStretchBySpeed: [0, 1],
-      }),
-      new LightRenderer({
-        count: 2,
-        ratio: 0.1,
-        brightness: time => 4 * Easing.quadratic.in(1 - time),
-        rangeMultiplier: 4,
-        decay: 1,
-        alphaAffectsIntensity: true,
-        inheritParticleColor: false,
-        color: '#ff842b',
-        distance: 8,
-      }),
-    ],
-  });
+import * as THREE from 'three';
+import { Curve } from 'curves';
+import { Easing } from 'eaz';
+import { float, mix, smoothstep } from 'three/tsl';
+import { Emitter, EmissionShape, ColorOverLifetime, Collision, ForceOverLifetime, GasModule, ParticleSystem, ScaleOverLifetime, TransformByNoise, VolumeRenderer, LightRenderer } from '@rzmps/rzmps';
+
+// Short-lived contributors seed a persistent gas field rather than visible flame sprites.
+const systemEmitters = [
+  new Emitter({
+    source: EmissionShape.Sphere(0.22, 18, 10),
+    rate: 50,
+    radialSpeed: 1,
+    initialValues: {
+      lifetime: 1.2,
+      mass: 1,
+      speed: 0.8,
+      scale: 0.25,
+      color: new THREE.Color('white'),
+      alpha: 0.9,
+      velocity: new THREE.Vector3(0, 2.4, 0),
+    },
+  }),
+];
+
+const systemModules = [
+  gas,
+  // Keep the configured mask authoritative: preserve dense cores and sharpen sparse hot tongues.
+  new GasModule({
+    modifyRenderGPU(cell, context) {
+      const hot = smoothstep(0.15, 0.8, cell.temperature);
+      const dense = smoothstep(0.2, 1.2, cell.density);
+      const hotContrast = mix(float(1.6), float(0.75), dense);
+      context.densityNoiseContrast.mulAssign(mix(float(1), hotContrast, hot));
+    },
+  }),
+  new Collision({ lifetimeLoss: 1 }),
+  new ForceOverLifetime({
+    force: new THREE.Vector3(0, 0.35, 0),
+  }),
+  new TransformByNoise({
+    strength: new THREE.Vector3(0.35, 0.12, 0.35),
+    frequency: 1.8,
+  }),
+  new ScaleOverLifetime({
+    scale: time => 1 - 0.8 * time,
+  }),
+  new ColorOverLifetime({
+    color: new THREE.Color('white'),
+    alpha: new Curve({ 0: 1, 0.65: 1, 1: 0 }),
+  }),
+];
+
+const systemRenderers = [
+  new VolumeRenderer({
+    lightingGridOptions: { cellSize: 0.25, maxDistance: 16 },
+    // Heat-distortion sprites draw at order one and must sample the already rendered volume.
+    renderOrder: 0,
+    opacity: 0.75,
+    threshold: 0.025,
+    range: 0.02,
+    steps: 256,
+    samplesPerVoxel: 2,
+    color: 0xffffff,
+    temperatureRange: [0, 1],
+    colorByTemperature: new Curve({
+      0: new THREE.Color('#62656b'),
+      0.08: new THREE.Color('#62656b'),
+      0.35: new THREE.Color('#ff5108'),
+      1: new THREE.Color('#fff4b0'),
+    }).cast(color => new THREE.Color().setRGB(color.r, color.g, color.b)),
+    opacityByTemperature: [0.25, 2],
+    // Keep cool smoke externally lit; hot, dense cores retain their transported fire color.
+    emissive: 1,
+    emissiveByTemperature: new Curve({ 0.08: 0, 0.45: 1 }),
+    emissiveByDensity: new Curve({ 0: [0, Easing.linear], 0.125: [1, Easing.linear] }),
+    // Hot gas has distinct flame tongues; smoke uses a gentler, slightly finer mask.
+    densityNoiseStrengthByTemperature: [0.25, 1.5],
+    densityNoiseContrastByTemperature: [0.5, 1.25],
+    densityNoiseFrequencyByTemperature: [1.25, 2],
+    densityNoiseStrength: 1,
+    densityNoiseContrast: 2,
+    densityNoiseFrequency: 1,
+    densityNoiseSpeed: 4,
+    densityNoiseOctaves: 1,
+    // Smoke follows the flow; hot flame tongues retain their rapid, mostly unstretched flicker.
+    densityNoiseStretch: 0.25,
+    densityNoiseStretchByTemperature: [1, 0.1],
+    densityNoiseStretchBySpeed: [0, 1],
+  }),
+  new LightRenderer({
+    count: 2,
+    ratio: 0.1,
+    brightness: time => 4 * Easing.quadratic.in(1 - time),
+    rangeMultiplier: 4,
+    decay: 1,
+    alphaAffectsIntensity: true,
+    inheritParticleColor: false,
+    color: '#ff842b',
+    distance: 8,
+  }),
+];
+
+const system = new ParticleSystem({
+  duration: 10,
+  looping: true,
+  emitters: systemEmitters,
+  modules: systemModules,
+  renderers: systemRenderers,
+});
 ```
 
 
@@ -140,25 +152,28 @@ to move, while upward velocity 2.4 and radial speed one establish a rising, spre
 death. These particles seed the flame; their lifetime does not determine the lifetime of existing gas.
 
 
-[Source: emitters:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/volumetricFire.js#L78)
+[Source: emitters:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/volumetricFire.js#L75)
 
 ```js
-    emitters: [
-      new Emitter({
-        source: EmissionShape.Sphere(0.22, 18, 10),
-        rate: 50,
-        radialSpeed: 1,
-        initialValues: {
-          lifetime: 1.2,
-          mass: 1,
-          speed: 0.8,
-          scale: 0.25,
-          color: new THREE.Color('white'),
-          alpha: 0.9,
-          velocity: new THREE.Vector3(0, 2.4, 0),
-        },
-      }),
-    ],
+import * as THREE from 'three';
+import { Emitter, EmissionShape } from '@rzmps/rzmps';
+
+const systemEmitters = [
+  new Emitter({
+    source: EmissionShape.Sphere(0.22, 18, 10),
+    rate: 50,
+    radialSpeed: 1,
+    initialValues: {
+      lifetime: 1.2,
+      mass: 1,
+      speed: 0.8,
+      scale: 0.25,
+      color: new THREE.Color('white'),
+      alpha: 0.9,
+      velocity: new THREE.Vector3(0, 2.4, 0),
+    },
+  }),
+];
 ```
 
 
@@ -185,48 +200,51 @@ changing simply because its domain changes size.
 [Source: modules:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/volumetricFire.js#L28)
 
 ```js
-  // Let heat rise and cool into smoke; keep fine flame structures instead of diffusing them away.
-  const gas = new GasSimulation({
-    supportSpatialEffects: true,
-    collisionOptions: { surfaceThickness: 0.02, bakedFieldResolution: 32 },
-    pressureIterations: 16,
-    externalForce: new THREE.Vector3(0, 0.05, 0),
-    densityDissipation: 0.2,
-    temperatureDissipation: 4,
-    colorDissipation: 0.9,
-    velocityDissipation: 0.15,
-    buoyancy: 8,
-    weight: 0.03,
-    // Mass emission per second and velocity coupling use world-space source units.
-    sourceStrength: 0.016,
-    velocitySourceStrength: 0.0045,
-    sourceTemperature: 1.2,
-    temperatureOverLifetime: time => 1 - time,
-    // Preserve thin structures: strong diffusion rounds the plume into soft smoke lobes.
-    scalarDiffusion: 0.00005,
-    vorticityStrength: 10,
-    turbulenceNoiseStrength: 1,
-    // Hot gas dissipates faster than cool smoke.
-    temperatureRange: [0, 1.2],
-    densityDissipationByTemperature: [1.2, 1.5],
-    // Start compact; physical bounds and the cell-width cap remain independent.
-    automaticPadding: true,
-    turbulenceNoiseFrequency: 2.4,
-    turbulenceNoiseSpeed: 0.95,
-    turbulenceNoiseOctaves: 2,
-    spatialGridOptions: {
-      maxBounds: 16,
-      brickSubdivisions: 3,
-      cellSubdivisions: 3,
-      // Start at the authored world-space resolution instead of oversampling a tiny initial domain.
-      minVolumeQuality: 8,
-      // 8 / 2^(3 + 3) = 0.125: larger domains must not make the fire coarser.
-      maxVolumeQuality: 8,
-      powerOfTwoBounds: true,
-      autoExpand: false,
-      shrinkDelay: 180,
-    },
-  });
+import * as THREE from 'three';
+import { GasSimulation } from '@rzmps/rzmps';
+
+// Let heat rise and cool into smoke; keep fine flame structures instead of diffusing them away.
+const gas = new GasSimulation({
+  supportSpatialEffects: true,
+  collisionOptions: { surfaceThickness: 0.02, bakedFieldResolution: 32 },
+  pressureIterations: 16,
+  externalForce: new THREE.Vector3(0, 0.05, 0),
+  densityDissipation: 0.2,
+  temperatureDissipation: 4,
+  colorDissipation: 0.9,
+  velocityDissipation: 0.15,
+  buoyancy: 8,
+  weight: 0.03,
+  // Mass emission per second and velocity coupling use world-space source units.
+  sourceStrength: 0.016,
+  velocitySourceStrength: 0.0045,
+  sourceTemperature: 1.2,
+  temperatureOverLifetime: time => 1 - time,
+  // Preserve thin structures: strong diffusion rounds the plume into soft smoke lobes.
+  scalarDiffusion: 0.00005,
+  vorticityStrength: 10,
+  turbulenceNoiseStrength: 1,
+  // Hot gas dissipates faster than cool smoke.
+  temperatureRange: [0, 1.2],
+  densityDissipationByTemperature: [1.2, 1.5],
+  // Start compact; physical bounds and the cell-width cap remain independent.
+  automaticPadding: true,
+  turbulenceNoiseFrequency: 2.4,
+  turbulenceNoiseSpeed: 0.95,
+  turbulenceNoiseOctaves: 2,
+  spatialGridOptions: {
+    maxBounds: 16,
+    brickSubdivisions: 3,
+    cellSubdivisions: 3,
+    // Start at the authored world-space resolution instead of oversampling a tiny initial domain.
+    minVolumeQuality: 8,
+    // 8 / 2^(3 + 3) = 0.125: larger domains must not make the fire coarser.
+    maxVolumeQuality: 8,
+    powerOfTwoBounds: true,
+    autoExpand: false,
+    shrinkDelay: 180,
+  },
+});
 ```
 
 
@@ -242,36 +260,41 @@ are callable, so they can be supplied directly as dynamic values. Simple linear 
 rules remain short callbacks. These callbacks use normalized particle age, not wall-clock seconds.
 
 
-[Source: modules:2](https://github.com/rzmay/rzmps/blob/develop/examples/presets/volumetricFire.js#L96)
+[Source: modules:2](https://github.com/rzmay/rzmps/blob/develop/examples/presets/volumetricFire.js#L94)
 
 ```js
-    modules: [
-      gas,
-      // Keep the configured mask authoritative: preserve dense cores and sharpen sparse hot tongues.
-      new GasModule({
-        modifyRenderGPU(cell, context) {
-          const hot = smoothstep(0.15, 0.8, cell.temperature);
-          const dense = smoothstep(0.2, 1.2, cell.density);
-          const hotContrast = mix(float(1.6), float(0.75), dense);
-          context.densityNoiseContrast.mulAssign(mix(float(1), hotContrast, hot));
-        },
-      }),
-      new Collision({ lifetimeLoss: 1 }),
-      new ForceOverLifetime({
-        force: new THREE.Vector3(0, 0.35, 0),
-      }),
-      new TransformByNoise({
-        strength: new THREE.Vector3(0.35, 0.12, 0.35),
-        frequency: 1.8,
-      }),
-      new ScaleOverLifetime({
-        scale: time => 1 - 0.8 * time,
-      }),
-      new ColorOverLifetime({
-        color: new THREE.Color('white'),
-        alpha: new Curve({ 0: 1, 0.65: 1, 1: 0 }),
-      }),
-    ],
+import * as THREE from 'three';
+import { Curve } from 'curves';
+import { float, mix, smoothstep } from 'three/tsl';
+import { ColorOverLifetime, Collision, ForceOverLifetime, GasModule, ScaleOverLifetime, TransformByNoise } from '@rzmps/rzmps';
+
+const systemModules = [
+  gas,
+  // Keep the configured mask authoritative: preserve dense cores and sharpen sparse hot tongues.
+  new GasModule({
+    modifyRenderGPU(cell, context) {
+      const hot = smoothstep(0.15, 0.8, cell.temperature);
+      const dense = smoothstep(0.2, 1.2, cell.density);
+      const hotContrast = mix(float(1.6), float(0.75), dense);
+      context.densityNoiseContrast.mulAssign(mix(float(1), hotContrast, hot));
+    },
+  }),
+  new Collision({ lifetimeLoss: 1 }),
+  new ForceOverLifetime({
+    force: new THREE.Vector3(0, 0.35, 0),
+  }),
+  new TransformByNoise({
+    strength: new THREE.Vector3(0.35, 0.12, 0.35),
+    frequency: 1.8,
+  }),
+  new ScaleOverLifetime({
+    scale: time => 1 - 0.8 * time,
+  }),
+  new ColorOverLifetime({
+    color: new THREE.Color('white'),
+    alpha: new Curve({ 0: 1, 0.65: 1, 1: 0 }),
+  }),
+];
 ```
 
 
@@ -296,58 +319,63 @@ visual sampling, and `steps` if a long ray exhausts its budget; neither changes 
 `lightingGridOptions` enables managed incoming scene/environment lighting for the volume.
 
 
-[Source: renderers:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/volumetricFire.js#L125)
+[Source: renderers:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/volumetricFire.js#L124)
 
 ```js
-    renderers: [
-      new VolumeRenderer({
-        lightingGridOptions: { cellSize: 0.25, maxDistance: 16 },
-        // Heat-distortion sprites draw at order one and must sample the already rendered volume.
-        renderOrder: 0,
-        opacity: 0.75,
-        threshold: 0.025,
-        range: 0.02,
-        steps: 256,
-        samplesPerVoxel: 2,
-        color: 0xffffff,
-        temperatureRange: [0, 1],
-        colorByTemperature: new Curve({
-          0: new THREE.Color('#62656b'),
-          0.08: new THREE.Color('#62656b'),
-          0.35: new THREE.Color('#ff5108'),
-          1: new THREE.Color('#fff4b0'),
-        }).cast(color => new THREE.Color().setRGB(color.r, color.g, color.b)),
-        opacityByTemperature: [0.25, 2],
-        // Keep cool smoke externally lit; hot, dense cores retain their transported fire color.
-        emissive: 1,
-        emissiveByTemperature: new Curve({ 0.08: 0, 0.45: 1 }),
-        emissiveByDensity: new Curve({ 0: [0, Easing.linear], 0.125: [1, Easing.linear] }),
-        // Hot gas has distinct flame tongues; smoke uses a gentler, slightly finer mask.
-        densityNoiseStrengthByTemperature: [0.25, 1.5],
-        densityNoiseContrastByTemperature: [0.5, 1.25],
-        densityNoiseFrequencyByTemperature: [1.25, 2],
-        densityNoiseStrength: 1,
-        densityNoiseContrast: 2,
-        densityNoiseFrequency: 1,
-        densityNoiseSpeed: 4,
-        densityNoiseOctaves: 1,
-        // Smoke follows the flow; hot flame tongues retain their rapid, mostly unstretched flicker.
-        densityNoiseStretch: 0.25,
-        densityNoiseStretchByTemperature: [1, 0.1],
-        densityNoiseStretchBySpeed: [0, 1],
-      }),
-      new LightRenderer({
-        count: 2,
-        ratio: 0.1,
-        brightness: time => 4 * Easing.quadratic.in(1 - time),
-        rangeMultiplier: 4,
-        decay: 1,
-        alphaAffectsIntensity: true,
-        inheritParticleColor: false,
-        color: '#ff842b',
-        distance: 8,
-      }),
-    ],
+import * as THREE from 'three';
+import { Curve } from 'curves';
+import { Easing } from 'eaz';
+import { VolumeRenderer, LightRenderer } from '@rzmps/rzmps';
+
+const systemRenderers = [
+  new VolumeRenderer({
+    lightingGridOptions: { cellSize: 0.25, maxDistance: 16 },
+    // Heat-distortion sprites draw at order one and must sample the already rendered volume.
+    renderOrder: 0,
+    opacity: 0.75,
+    threshold: 0.025,
+    range: 0.02,
+    steps: 256,
+    samplesPerVoxel: 2,
+    color: 0xffffff,
+    temperatureRange: [0, 1],
+    colorByTemperature: new Curve({
+      0: new THREE.Color('#62656b'),
+      0.08: new THREE.Color('#62656b'),
+      0.35: new THREE.Color('#ff5108'),
+      1: new THREE.Color('#fff4b0'),
+    }).cast(color => new THREE.Color().setRGB(color.r, color.g, color.b)),
+    opacityByTemperature: [0.25, 2],
+    // Keep cool smoke externally lit; hot, dense cores retain their transported fire color.
+    emissive: 1,
+    emissiveByTemperature: new Curve({ 0.08: 0, 0.45: 1 }),
+    emissiveByDensity: new Curve({ 0: [0, Easing.linear], 0.125: [1, Easing.linear] }),
+    // Hot gas has distinct flame tongues; smoke uses a gentler, slightly finer mask.
+    densityNoiseStrengthByTemperature: [0.25, 1.5],
+    densityNoiseContrastByTemperature: [0.5, 1.25],
+    densityNoiseFrequencyByTemperature: [1.25, 2],
+    densityNoiseStrength: 1,
+    densityNoiseContrast: 2,
+    densityNoiseFrequency: 1,
+    densityNoiseSpeed: 4,
+    densityNoiseOctaves: 1,
+    // Smoke follows the flow; hot flame tongues retain their rapid, mostly unstretched flicker.
+    densityNoiseStretch: 0.25,
+    densityNoiseStretchByTemperature: [1, 0.1],
+    densityNoiseStretchBySpeed: [0, 1],
+  }),
+  new LightRenderer({
+    count: 2,
+    ratio: 0.1,
+    brightness: time => 4 * Easing.quadratic.in(1 - time),
+    rangeMultiplier: 4,
+    decay: 1,
+    alphaAffectsIntensity: true,
+    inheritParticleColor: false,
+    color: '#ff842b',
+    distance: 8,
+  }),
+];
 ```
 
 
@@ -363,70 +391,76 @@ background. Explicit inheritance settings keep shimmer size and lifetime indepen
 contributors. The root disposes the owned distortion texture when destroyed.
 
 
-[Source: subsystems:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/volumetricFire.js#L179)
+[Source: subsystems:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/volumetricFire.js#L185)
 
 ```js
-  // Keep the transmitting heat-distortion subsystem configuration beside its parent preset.
-  const distortionMap = new THREE.TextureLoader().load(warpNormal);
-  const distortion = new ParticleSystem({
-    duration: 1,
-    looping: true,
-    emitters: [
-      new Emitter({
-        source: EmissionShape.Sphere(0.05, 8, 6),
-        rate: 4,
-        radialSpeed: 1,
-        initialValues: {
-          lifetime: 0.9,
-          scale: 1.5,
-          velocity: new THREE.Vector3(0, 0.6, 0),
-          color: '#ffffff',
-          rotation: [-Math.PI, Math.PI],
-        },
-      }),
-    ],
-    modules: [
-      new VelocityOverLifetime({
-        linear: new THREE.Vector3(0, 0.5, 0),
-      }),
-      new TransformByNoise({
-        strength: new THREE.Vector3(0.65, 0.35, 0.65),
-        frequency: 1.7,
-      }),
-      new ScaleOverLifetime({
-        // Expand the shimmer while easing its strength to zero.
-        scale: time => (0.35 + 1.45 * time) * (1 - Easing.cubic.in(time)),
-      }),
-      new ColorOverLifetime({
-        // Ease in briefly, remain visible, then ease out near death.
-        alpha: new Curve({ 0: 0, 0.2: 1, 0.8: 1, 1: 0 }),
-      }),
-      new RotationOverLifetime({
-        angularVelocity: [-0.45, 0.45],
-      }),
-    ],
-    renderers: [
-      new SpriteRenderer(Textures.Default, {
-        alphaMap: Textures.Simple,
-        softParticleDistance: 0,
-        materialOptions: {
-          transmission: 1,
-          distortionMap,
-          distortionStrength: 0.05,
-          depthWrite: false,
-        },
-      }),
-    ],
-  });
-  system.addSubSystem(distortion, {
-    ratio: 0.2,
-    inheritScale: 0,
-    inheritLifetime: 0,
-    inheritColor: 0,
-    inheritAlpha: 0,
-    inheritMass: 0,
-  });
-  system.addEventListener('destroyed', () => distortionMap.dispose());
+import * as THREE from 'three';
+import { Curve } from 'curves';
+import { Easing } from 'eaz';
+import warpNormal from 'examples/assets/images/warp_norm.jpg?url';
+import { Emitter, EmissionShape, ColorOverLifetime, ParticleSystem, ScaleOverLifetime, TransformByNoise, Textures, SpriteRenderer, RotationOverLifetime, VelocityOverLifetime } from '@rzmps/rzmps';
+
+// Keep the transmitting heat-distortion subsystem configuration beside its parent preset.
+const distortionMap = new THREE.TextureLoader().load(warpNormal);
+const distortion = new ParticleSystem({
+  duration: 1,
+  looping: true,
+  emitters: [
+    new Emitter({
+      source: EmissionShape.Sphere(0.05, 8, 6),
+      rate: 4,
+      radialSpeed: 1,
+      initialValues: {
+        lifetime: 0.9,
+        scale: 1.5,
+        velocity: new THREE.Vector3(0, 0.6, 0),
+        color: '#ffffff',
+        rotation: [-Math.PI, Math.PI],
+      },
+    }),
+  ],
+  modules: [
+    new VelocityOverLifetime({
+      linear: new THREE.Vector3(0, 0.5, 0),
+    }),
+    new TransformByNoise({
+      strength: new THREE.Vector3(0.65, 0.35, 0.65),
+      frequency: 1.7,
+    }),
+    new ScaleOverLifetime({
+      // Expand the shimmer while easing its strength to zero.
+      scale: time => (0.35 + 1.45 * time) * (1 - Easing.cubic.in(time)),
+    }),
+    new ColorOverLifetime({
+      // Ease in briefly, remain visible, then ease out near death.
+      alpha: new Curve({ 0: 0, 0.2: 1, 0.8: 1, 1: 0 }),
+    }),
+    new RotationOverLifetime({
+      angularVelocity: [-0.45, 0.45],
+    }),
+  ],
+  renderers: [
+    new SpriteRenderer(Textures.Default, {
+      alphaMap: Textures.Simple,
+      softParticleDistance: 0,
+      materialOptions: {
+        transmission: 1,
+        distortionMap,
+        distortionStrength: 0.05,
+        depthWrite: false,
+      },
+    }),
+  ],
+});
+system.addSubSystem(distortion, {
+  ratio: 0.2,
+  inheritScale: 0,
+  inheritLifetime: 0,
+  inheritColor: 0,
+  inheritAlpha: 0,
+  inheritMass: 0,
+});
+system.addEventListener('destroyed', () => distortionMap.dispose());
 ```
 
 

@@ -1,3 +1,4 @@
+import { serializeCurve } from '../serializeCurve';
 import * as THREE from 'three';
 import * as TSL from 'three/tsl';
 import {
@@ -51,6 +52,7 @@ export class ParticleSystemSerializer {
     this.collectImports(this.system, imports);
     this.usesEasing = false;
     this.tslImports = new Set();
+    this.usesCurves = false;
 
     // Keep shared sampling owners as references, never serialize their live storage graphs.
     this.surfaceReferences = new Map();
@@ -80,12 +82,14 @@ export class ParticleSystemSerializer {
 
     if (this.tslImports.size) lines.push(`import { ${[...this.tslImports].sort().join(', ')} } from 'three/tsl';`);
 
+    if (this.usesCurves) lines.push("import { Curve } from 'curves';");
     if (this.usesEasing) {
       lines.push("import { Easing } from 'eaz';");
     }
 
     lines.push(...surfaceLines, ...systemLines, '', `export default ${rootName};`, '');
     this.usesEasing = false;
+    this.usesCurves = false;
     return lines.join('\n');
   }
 
@@ -1066,6 +1070,11 @@ export class ParticleSystemSerializer {
   }
 
   serializeFunction(value) {
+    const curve = serializeCurve(value);
+    if (curve) {
+      this.usesCurves = true;
+      return curve;
+    }
     let source = value.toString();
     // Object-method shorthand needs a function expression when emitted as a property value.
     if (/^(?:async\s+)?[\w$]+\s*\([^)]*\)\s*\{/.test(source) && !/^(?:async\s+)?function\b/.test(source)) {

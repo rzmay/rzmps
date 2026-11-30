@@ -7,159 +7,141 @@
 
 <div class="example-tags" aria-label="Example tags"><span class="example-tag">stylizedDepth</span> <span class="example-tag">attenuation</span> <span class="example-tag">depth</span> <span class="example-tag">sprites</span> <span class="example-tag">color</span> <span class="example-tag">scale</span> <span class="example-tag">effects</span></div>
 
-Depth-based color, scale, speed, rotation, and velocity modules for stylized perspective effects.
+This effect uses camera depth as an art direction tool: particles change color, size and motion as they move through
+the view. It is meant to make depth readable through deliberate styling rather than only ordinary perspective.
 
 ![Example preview](https://rzmps.rzmay.com/docs/previews/stylizedDepth.png)
 
-## Particle System Configuration
+## Populate several depths at once
 
-The system is offset to z=-6, with a 14-second loop and prewarm at 30 fps in the demo. Gravity is disabled so depth-dependent modules control motion. The broad initial volume supplies particles at many camera depths, making the styling differences visible at once.
+A broad box source and prewarm put particles at different depths immediately. Gravity is disabled so a falling arc
+does not compete with the depth-dependent motion. Slow initial drift gives you time to compare nearby and distant
+particles. The system's offset places the volume in front of the initial camera.
 
 
-[Source: system:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/stylizedDepth.js#L20)
+[Source: emitters:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/stylizedDepth.js#L19)
 
 ```js
-  const system = new ParticleSystem({
-    maxParticles: 2048,
-    duration: 14,
-    prewarm: true,
-    prewarmFPS: 30,
-    looping: true,
-    gravity: new THREE.Vector3(0, 0, 0),
-    gravityModifier: 0,
+import * as THREE from 'three';
+import { Emitter, EmissionShape } from '@rzmps/rzmps';
 
-    emitters: [
-      new Emitter({
-        source: new EmissionShape({
-          geometry: new THREE.BoxGeometry(20, 10, 20),
-        }),
-        rate: 200,
-        radialSpeed: 0,
-        initialValues: {
-          lifetime: [7, 12],
-          speed: 1,
-          velocity: new THREE.Vector3(0.01, 0.02, 0.3),
-          scale: 0.02,
-        },
-      }),
-    ],
-
-    modules: [
-      new ColorByDepth({
-        color: ['#fff7db', '#84d7ff'],
-        alpha: [1, 0.5],
-        depthRange,
-      }),
-      new ScaleByDepth({
-        scale: [1, 2],
-        depthRange,
-      }),
-      new RotationByDepth({
-        angularVelocity: (t) => THREE.MathUtils.lerp(0.12, 1.6, THREE.MathUtils.smoothstep(t, 0.15, 1)),
-        depthRange,
-      }),
-      new VelocityByDepth({
-        velocity: (t) => new THREE.Vector3(
-          Math.sin(t * Math.PI * 2) * 0.08,
-          THREE.MathUtils.lerp(-1, 1, t),
-          THREE.MathUtils.lerp(0, 1, t),
-        ),
-        depthRange,
-      }),
-      new SpeedByDepth({
-        speed: (t) => THREE.MathUtils.lerp(0.5, 3, THREE.MathUtils.smoothstep(t, 0, 1)),
-        depthRange,
-      }),
-    ],
-
-    renderers: [
-      new SpriteRenderer(Textures.Circle, {
-        material: SpriteMaterialType.Unlit,
-        sizeAttenuation: false,
-      }),
-    ],
-  });
+const systemEmitters = [
+  new Emitter({
+    source: new EmissionShape({
+      geometry: new THREE.BoxGeometry(20, 10, 20),
+    }),
+    rate: 200,
+    radialSpeed: 0,
+    initialValues: {
+      lifetime: [7, 12],
+      speed: 1,
+      velocity: new THREE.Vector3(0.01, 0.02, 0.3),
+      scale: 0.02,
+    },
+  }),
+];
 ```
 
 
-## Emitters
+## Make distance change the visual language
 
-A 20×10×20 box emits 200 particles per second with lifetimes 7–12 seconds. Radial speed zero avoids a central explosion; velocity (0.01, 0.02, 0.3) creates a slow baseline drift. Initial scale 0.02 suits the renderer’s screen-oriented size configuration.
+The modules share a depth range, so their changes feel coordinated. Farther particles shift toward cyan, become more
+transparent and receive different size and movement treatment. These responses follow camera depth, not particle age:
+move the camera to understand the distinction. Keep one shared range while tuning, then separate ranges only when
+a particular layer should change sooner than the others.
 
 
-[Source: emitters:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/stylizedDepth.js#L30)
+[Source: modules:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/stylizedDepth.js#L37)
 
 ```js
-    emitters: [
-      new Emitter({
-        source: new EmissionShape({
-          geometry: new THREE.BoxGeometry(20, 10, 20),
-        }),
-        rate: 200,
-        radialSpeed: 0,
-        initialValues: {
-          lifetime: [7, 12],
-          speed: 1,
-          velocity: new THREE.Vector3(0.01, 0.02, 0.3),
-          scale: 0.02,
-        },
-      }),
-    ],
+import * as THREE from 'three';
+import { ColorByDepth, RotationByDepth, ScaleByDepth, SpeedByDepth, VelocityByDepth } from '@rzmps/rzmps';
+
+const depthRange = [5, 24];
+
+const systemModules = [
+  new ColorByDepth({
+    color: ['#fff7db', '#84d7ff'],
+    alpha: [1, 0.5],
+    depthRange,
+  }),
+
+  new ScaleByDepth({
+    scale: [1, 2],
+    depthRange,
+  }),
+
+  new RotationByDepth({
+    angularVelocity: t => THREE.MathUtils.lerp(0.12, 1.6, THREE.MathUtils.smoothstep(t, 0.15, 1)),
+    depthRange,
+  }),
+
+  new VelocityByDepth({
+    velocity: t =>
+      new THREE.Vector3(
+        Math.sin(t * Math.PI * 2) * 0.08,
+        THREE.MathUtils.lerp(-1, 1, t),
+        THREE.MathUtils.lerp(0, 1, t),
+      ),
+    depthRange,
+  }),
+
+  new SpeedByDepth({
+    speed: t => THREE.MathUtils.lerp(0.5, 3, THREE.MathUtils.smoothstep(t, 0, 1)),
+    depthRange,
+  }),
+];
 ```
 
 
-## Modules
+## Give depth styling control of size and color
 
-All five modules share depthRange [5, 24]. Distant particles shift from warm white toward cyan and alpha 0.5 while scale increases up to 2. Rotation grows from 0.12 to 1.6, and velocity and speed vary with normalized depth. These are camera-depth responses, so moving the camera can change appearance without changing particle age.
+Unlit circular sprites keep the palette independent of scene lighting. Disabling ordinary size attenuation lets the
+explicit depth scale define the intended apparent size. Re-enable it for a more natural perspective effect, or keep
+this arrangement when you want graphic, screen-oriented particles.
 
 
-[Source: modules:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/stylizedDepth.js#L48)
+[Source: renderers:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/stylizedDepth.js#L74)
 
 ```js
-    modules: [
-      new ColorByDepth({
-        color: ['#fff7db', '#84d7ff'],
-        alpha: [1, 0.5],
-        depthRange,
-      }),
-      new ScaleByDepth({
-        scale: [1, 2],
-        depthRange,
-      }),
-      new RotationByDepth({
-        angularVelocity: (t) => THREE.MathUtils.lerp(0.12, 1.6, THREE.MathUtils.smoothstep(t, 0.15, 1)),
-        depthRange,
-      }),
-      new VelocityByDepth({
-        velocity: (t) => new THREE.Vector3(
-          Math.sin(t * Math.PI * 2) * 0.08,
-          THREE.MathUtils.lerp(-1, 1, t),
-          THREE.MathUtils.lerp(0, 1, t),
-        ),
-        depthRange,
-      }),
-      new SpeedByDepth({
-        speed: (t) => THREE.MathUtils.lerp(0.5, 3, THREE.MathUtils.smoothstep(t, 0, 1)),
-        depthRange,
-      }),
-    ],
+import { SpriteMaterialType } from '@rzmps/rzmps';
+import { SpriteRenderer, Textures } from '@rzmps/rzmps';
+
+const systemRenderers = [
+  new SpriteRenderer(Textures.Circle, {
+    material: SpriteMaterialType.Unlit,
+    sizeAttenuation: false,
+  }),
+];
 ```
 
 
-## Renderers
+## Assemble the effect
 
-Unlit Circle sprites keep color differences independent of scene lighting. sizeAttenuation false suppresses ordinary perspective size falloff, allowing ScaleByDepth to provide the deliberate depth styling. Compare screenshots with a consistent camera to avoid mistaking camera changes for simulation differences.
+Pass the prepared components into the system constructor. The settings here control the whole effect, while the
+emitters, modules and renderers above define its individual layers. Add the returned root to your scene and update
+that root once per frame.
 
 
-[Source: renderers:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/stylizedDepth.js#L78)
+[Source: system:assembly](https://github.com/rzmay/rzmps/blob/develop/examples/presets/stylizedDepth.js#L83)
 
 ```js
-    renderers: [
-      new SpriteRenderer(Textures.Circle, {
-        material: SpriteMaterialType.Unlit,
-        sizeAttenuation: false,
-      }),
-    ],
+import * as THREE from 'three';
+import { ParticleSystem } from '@rzmps/rzmps';
+
+const system = new ParticleSystem({
+  maxParticles: 2048,
+  duration: 14,
+  prewarm: true,
+  prewarmFPS: 30,
+  looping: true,
+  gravity: new THREE.Vector3(0, 0, 0),
+  gravityModifier: 0,
+
+  emitters: systemEmitters,
+
+  modules: systemModules,
+
+  renderers: systemRenderers,
+});
 ```
-
-

@@ -126,6 +126,24 @@ export default async function createHeatLaser() {
   // #endregion docs:renderers:beam
 
   // #region docs:system
+  // #region docs:emitters:anchors
+  const systemEmitters = new Emitter({
+    tags: ['laser-beam'],
+    // Keep collision rays on one line; render-time noise supplies the visible beam width and jaggedness.
+    source: EmissionShape.Sphere({ source: EmissionSource.Vertices }, 0, 3, 2),
+    rate: () => (controls.enabled ? beamRate : 0),
+    radialSpeed: 0,
+    initialValues: {
+      position: origin,
+      velocity: () => direction.clone().multiplyScalar(beamSpeed),
+      lifetime: 0.5,
+      mass: 0.01,
+      scale: 0.005,
+      color: '#fff5bb',
+    },
+  });
+  // #endregion docs:emitters:anchors
+
   const system = new ParticleSystem({
     gpuProcessing: false,
     simulationSpace: SimulationSpace.World,
@@ -134,23 +152,7 @@ export default async function createHeatLaser() {
     looping: true,
     gravityModifier: 0,
     // Closely spaced, fast particles read as one continuous beam when joined by ribbon trails.
-    // #region docs:emitters:anchors
-    emitters: new Emitter({
-      tags: ['laser-beam'],
-      // Keep collision rays on one line; render-time noise supplies the visible beam width and jaggedness.
-      source: EmissionShape.Sphere({ source: EmissionSource.Vertices }, 0, 3, 2),
-      rate: () => (controls.enabled ? beamRate : 0),
-      radialSpeed: 0,
-      initialValues: {
-        position: origin,
-        velocity: () => direction.clone().multiplyScalar(beamSpeed),
-        lifetime: 0.5,
-        mass: 0.01,
-        scale: 0.005,
-        color: '#fff5bb',
-      },
-    }),
-    // #endregion docs:emitters:anchors
+    emitters: systemEmitters,
     renderers: [halo, core],
   });
   system.name = 'Heat Laser';
@@ -325,7 +327,7 @@ export default async function createHeatLaser() {
     return new THREE.Vector3(0.2 + Math.sin(phase) * 1.1, 0, 2.4);
   };
   system.addModule(
-    new Module(() => { }, {
+    new Module(() => {}, {
       prepare: context => {
         const dt = context.deltaTime;
         elapsed += dt;
@@ -410,7 +412,7 @@ export default async function createHeatLaser() {
         sweep.receiver &&
         sweep.age <= 0.1 &&
         particle.position.distanceToSquared(origin) >
-        (previous.distanceTo(origin) + Math.max(0, controls.beamLengthPadding)) ** 2,
+          (previous.distanceTo(origin) + Math.max(0, controls.beamLengthPadding)) ** 2,
     }),
   );
   // #endregion docs:modules:beamCollision
@@ -610,7 +612,7 @@ export default async function createHeatLaser() {
   // #region docs:modules:spread
   // Fresh, hot burns spread gas outward; cool marks release a gentler plume.
   const gasSpread = new Module(Module.CPU_UNSUPPORTED, {
-    modifyGPU: () => { },
+    modifyGPU: () => {},
     // Registered decal sources stage births on the CPU before uploading them to the GPU simulation.
     initializeParticle(particle, { source }) {
       const heat = source ? (lifetimeHeat(source) * controls.temperature) / 1.2 : 0;
@@ -624,11 +626,11 @@ export default async function createHeatLaser() {
       const source = context.source;
       const heat = source
         ? float(1)
-          .sub(source.realtime.div(1000).div(source.lifetime))
-          .clamp(0, 1)
-          .pow(3)
-          .mul(controls.temperature / 1.2)
-          .clamp(0, 1)
+            .sub(source.realtime.div(1000).div(source.lifetime))
+            .clamp(0, 1)
+            .pow(3)
+            .mul(controls.temperature / 1.2)
+            .clamp(0, 1)
         : float(0);
       particle.velocity.assign(
         particle.velocity
@@ -799,8 +801,8 @@ export default async function createHeatLaser() {
     fragments.forEach(mesh => mesh.geometry.dispose());
     fragmentMaterial.dispose();
   });
-  return system;
   // #endregion docs:lifecycle
+  return system;
 }
 
 // #region docs:helpers:sweep

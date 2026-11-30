@@ -7,141 +7,129 @@
 
 <div class="example-tags" aria-label="Example tags"><span class="example-tag">splatter</span> <span class="example-tag">paintballs</span> <span class="example-tag">decals</span> <span class="example-tag">collision</span> <span class="example-tag">effects</span></div>
 
-Matte, multicolored paintballs leave long-lived splatters matching their color and size, with randomized surface rotation. Select a scene with collision geometry, such as Checkerboard.
+Paint balls should stop being moving objects at contact, while their color stays behind as a mark. This preset
+connects each short flight to a long-lived, rough splatter on the struck surface.
 
 ![Example preview](https://rzmps.rzmay.com/docs/previews/splatter.png)
 
-## Particle System Configuration
+## Throw varied blobs of paint
 
-An eight-second loop throws paintballs from height 3.5 under gravity. The source particles disappear on impact, while their paint stays on the surface for 90 seconds. Use Checkerboard for a clear floor or a collision scene to catch paint on several surfaces. Known mesh contacts place decals directly; backends without mesh identity search opposite the collision normal so walls receive paint as well as floors. The factory owns and disposes its splatter color/alpha map, normal map, and template material when the root system is destroyed.
+A small stream receives colors from a discrete palette. Size variation changes both the ball and the inherited
+splatter footprint, while a little upward velocity gives gravity room to bend the flight. Random initial roll keeps
+the marks from sharing one orientation. Choose Checkerboard or another collision scene so the paint has somewhere to land.
 
 
-[Source: system:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/splatter.js#L37)
+[Source: emitters:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/splatter.js#L38)
 
 ```js
-  const system = new ParticleSystem({
-    duration: 8,
-    looping: true,
-    gravityModifier: 1,
-    emitters: [
-      new Emitter({
-        source: EmissionShape.Sphere(0.12),
-        rate: 5,
-        radialSpeed: 3,
-        initialValues: {
-          position: new THREE.Vector3(0, 3.5, 0),
-          velocity: new THREE.Vector3(0, 1.5, 0),
-          lifetime: 8,
-          scale: new THREE.Vector3(0.2, 0.2, 0.2),
-          color: colors,
-          rotation: [new THREE.Vector3(), new THREE.Vector3(0, 0, Math.PI * 2)],
-        },
-      }),
-    ],
-    modules: [new Collision({ lifetimeLoss: 1 })],
-    renderers: [
-      new SpriteRenderer(Textures.Circle, {
-        material: SpriteMaterialType.Lit,
-        materialOptions: {
-          roughness: 0.95,
-          metalness: 0,
-          sphericalNormals: 1,
-          normalLighting: 1,
-        },
-      }),
-      new DecalRenderer(paint, {
-        onSpawn: false,
-        onCollision: true,
-        warp: DecalRenderer.Warp.FromVelocity(3, 0.3),
-        // Backends without mesh identity search opposite the collision normal, including on walls.
-        maxDistance: 1,
-        depth: 0.08,
-        size: 5,
-        inheritColor: 1,
-        inheritScale: 1,
-        inheritAlpha: 1,
-        lifetime: 90,
-        opacity: t => 1 - THREE.MathUtils.smoothstep(t, 0.85, 1),
-        maxDecals: 512,
-      }),
-    ],
-  });
+import * as THREE from 'three';
+import { Emitter, EmissionShape } from '@rzmps/rzmps';
+
+const systemEmitters = [
+  new Emitter({
+    source: EmissionShape.Sphere(0.12),
+    rate: 5,
+    radialSpeed: 3,
+    initialValues: {
+      position: new THREE.Vector3(0, 3.5, 0),
+      velocity: new THREE.Vector3(0, 1.5, 0),
+      lifetime: 8,
+      scale: new THREE.Vector3(0.2, 0.2, 0.2),
+      color: colors,
+      rotation: [new THREE.Vector3(), new THREE.Vector3(0, 0, Math.PI * 2)],
+    },
+  }),
+];
 ```
 
 
-## Emitters
+## Replace the ball with evidence of its impact
 
-Five balls per second receive colors from a five-color palette and uniform diameters between 0.2 and 0.45. Radial speed 3 scatters their trajectories, with a small upward launch velocity before gravity pulls them down. Random Z rotation covers a full turn; it becomes the decal's surface roll at impact. Source lifetime eight seconds is a fallback for balls that miss scene geometry.
+Collision consumes the ball's remaining lifetime on the first hit. The decal renderer uses that contact to place a
+mark and inherit the paint color and scale. The ball therefore disappears at the same place its paint appears,
+rather than bouncing away and leaving an unexplained duplicate.
 
 
-[Source: emitters:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/splatter.js#L42)
+[Source: modules:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/splatter.js#L56)
 
 ```js
-    emitters: [
-      new Emitter({
-        source: EmissionShape.Sphere(0.12),
-        rate: 5,
-        radialSpeed: 3,
-        initialValues: {
-          position: new THREE.Vector3(0, 3.5, 0),
-          velocity: new THREE.Vector3(0, 1.5, 0),
-          lifetime: 8,
-          scale: new THREE.Vector3(0.2, 0.2, 0.2),
-          color: colors,
-          rotation: [new THREE.Vector3(), new THREE.Vector3(0, 0, Math.PI * 2)],
-        },
-      }),
-    ],
+import { Collision } from '@rzmps/rzmps';
+
+const systemModules = [new Collision({ lifetimeLoss: 1 })];
 ```
 
 
-## Modules
+## Make the mark look like raised, wet paint
 
-Collision consumes the complete source lifetime on the first contact. The decal listener captures color, scale, and rotation before the ball dies. A backend supplying a mesh projects directly at that contact. Backends without target identity use a bounded downward ray to find the landing surface. Collision events retain the incoming velocity for velocity-based footprint stretching, including asynchronous GPU events.
+A white splatter image provides the mask so inherited color remains visible. The normal map adds raised detail,
+while rough shading keeps the finish matte. Scale inheritance makes a larger ball leave a larger mark. The marks
+hold their opacity for most of their long lifetime, then fade rather than vanishing at once. Tune the decal size
+relative to the ball when adapting the preset to another surface scale.
 
 
-[Source: modules:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/splatter.js#L59)
+[Source: renderers:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/splatter.js#L60)
 
 ```js
-    modules: [new Collision({ lifetimeLoss: 1 })],
+import { SpriteMaterialType } from '@rzmps/rzmps';
+import * as THREE from 'three';
+import { DecalRenderer, SpriteRenderer, Textures } from '@rzmps/rzmps';
+
+const systemRenderers = [
+  new SpriteRenderer(Textures.Circle, {
+    material: SpriteMaterialType.Lit,
+    materialOptions: {
+      roughness: 0.95,
+      metalness: 0,
+      sphericalNormals: 1,
+      normalLighting: 1,
+    },
+  }),
+
+  new DecalRenderer(paint, {
+    onSpawn: false,
+    onCollision: true,
+    warp: DecalRenderer.Warp.FromVelocity(3, 0.3),
+    // Backends without mesh identity search opposite the collision normal, including on walls.
+    maxDistance: 1,
+    depth: 0.08,
+    size: 5,
+    inheritColor: 1,
+    inheritScale: 1,
+    inheritAlpha: 1,
+    lifetime: 90,
+    opacity: t => 1 - THREE.MathUtils.smoothstep(t, 0.85, 1),
+    maxDecals: 512,
+  }),
+];
 ```
 
 
-## Renderers
+For other surface reactions, compare [Fire](https://rzmps.rzmay.com/docs/examples/fire.html) or read [Surface Decals](https://rzmps.rzmay.com/docs/guides/decals.html).
 
-The balls reuse the Spheres preset's lit circular sprites and spherical normals, with roughness raised to 0.95 and no metalness for a matte paint finish. The rough decal material uses splat2.png for its white color and transparent silhouette, together with splat2_norm.jpg at normal strength 0.65 for raised paint detail. The color map is sRGB; the normal map stays in linear data space. Each cloned material inherits its source ball's exact color. Full scale inheritance gives each splatter a footprint three times the ball diameter, so larger balls leave proportionally larger marks. `DecalRenderer.Warp.FromVelocity(3, 0.3)` warps each footprint forward along the incoming motion projected onto the receiver, keeping the impact and rear extent anchored while the front stretches and flares, with 0.3 additional length multiplier per world unit/second of tangential speed, while retaining exact collision placement and limiting stretch to three times the original length. Marks stay opaque for the first 85 percent of their 90-second lifetime, then fade smoothly. Capacity 512 accommodates roughly 450 steady-state marks at five impacts per second.
+## Assemble the effect
+
+Pass the prepared components into the system constructor. The settings here control the whole effect, while the
+emitters, modules and renderers above define its individual layers. Add the returned root to your scene and update
+that root once per frame.
 
 
-[Source: renderers:1](https://github.com/rzmay/rzmps/blob/develop/examples/presets/splatter.js#L62)
+[Source: system:assembly](https://github.com/rzmay/rzmps/blob/develop/examples/presets/splatter.js#L90)
 
 ```js
-    renderers: [
-      new SpriteRenderer(Textures.Circle, {
-        material: SpriteMaterialType.Lit,
-        materialOptions: {
-          roughness: 0.95,
-          metalness: 0,
-          sphericalNormals: 1,
-          normalLighting: 1,
-        },
-      }),
-      new DecalRenderer(paint, {
-        onSpawn: false,
-        onCollision: true,
-        warp: DecalRenderer.Warp.FromVelocity(3, 0.3),
-        // Backends without mesh identity search opposite the collision normal, including on walls.
-        maxDistance: 1,
-        depth: 0.08,
-        size: 5,
-        inheritColor: 1,
-        inheritScale: 1,
-        inheritAlpha: 1,
-        lifetime: 90,
-        opacity: t => 1 - THREE.MathUtils.smoothstep(t, 0.85, 1),
-        maxDecals: 512,
-      }),
-    ],
+import { ParticleSystem } from '@rzmps/rzmps';
+
+const system = new ParticleSystem({
+  duration: 8,
+  looping: true,
+  gravityModifier: 1,
+
+  emitters: systemEmitters,
+
+  modules: systemModules,
+
+  renderers: systemRenderers,
+});
 ```
 
 
-[Fire](https://rzmps.rzmay.com/docs/examples/fire.html) demonstrates textured scorch marks. See [Surface Decals](https://rzmps.rzmay.com/docs/guides/decals.html) for selection callbacks, inheritance, lifetimes, and supported targets.
+Incoming motion stretches each mark forward, making angled impacts read as splashes rather than circular stamps.

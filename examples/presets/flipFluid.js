@@ -90,36 +90,42 @@ export default async function createFlipFluid() {
   // #endregion docs:renderers:surface
 
   // #region docs:system:1
+  // #region docs:emitters:1
+  const systemEmitters = [
+    new Emitter({
+      source: EmissionShape.Sphere(0.18, 12, 8),
+      rate: 450,
+      radialSpeed: 0.04,
+      initialValues: {
+        lifetime: 30,
+        mass: 1,
+        speed: 1,
+        scale: new THREE.Vector3(0.085, 0.085, 0.085),
+        color: new THREE.Color('#7cc7ff'),
+        alpha: 0.8,
+        velocity: new THREE.Vector3(0.04, -0.3, 0.01),
+      },
+    }),
+  ];
+  // #endregion docs:emitters:1
+
+  // #region docs:modules:2
+  const systemModules = [flip];
+  // #endregion docs:modules:2
+
+  // #region docs:renderers:1
+  const systemRenderers = [liquidSurface];
+  // #endregion docs:renderers:1
+
   const system = new ParticleSystem({
     maxParticles: 32000,
     duration: 0,
     looping: true,
     gravity: new THREE.Vector3(0, -5.2, 0),
     gravityModifier: 1,
-    // #region docs:emitters:1
-    emitters: [
-      new Emitter({
-        source: EmissionShape.Sphere(0.18, 12, 8),
-        rate: 450,
-        radialSpeed: 0.04,
-        initialValues: {
-          lifetime: 30,
-          mass: 1,
-          speed: 1,
-          scale: new THREE.Vector3(0.085, 0.085, 0.085),
-          color: new THREE.Color('#7cc7ff'),
-          alpha: 0.8,
-          velocity: new THREE.Vector3(0.04, -0.3, 0.01),
-        },
-      }),
-    ],
-    // #endregion docs:emitters:1
-    // #region docs:modules:2
-    modules: [flip],
-    // #endregion docs:modules:2
-    // #region docs:renderers:1
-    renderers: [liquidSurface],
-    // #endregion docs:renderers:1
+    emitters: systemEmitters,
+    modules: systemModules,
+    renderers: systemRenderers,
   });
   // #endregion docs:system:1
 
@@ -127,49 +133,55 @@ export default async function createFlipFluid() {
   // #region docs:system:2
   // A quick linear fade-in hides individual births; the lifetime tail removes spent droplets.
   const sprayFadeIn = new Curve({ 0: [0, Easing.linear], 0.15: [1, Easing.linear] });
+  // #region docs:emitters:2
+  const sprayEmitters = [
+    new Emitter({
+      source: EmissionShape.Sphere(0.015, 8, 4),
+      rate: 50,
+      radialSpeed: [0.1, 0.4],
+      initialValues: {
+        lifetime: [0.5, 1],
+        scale: [0.15, 0.75],
+        color: new THREE.Color('white'),
+        alpha: [0.08, 0.15],
+        rotation: [new THREE.Vector3(), new THREE.Vector3(0, 0, Math.PI * 2)],
+        angularVelocity: [new THREE.Vector3(0, 0, -0.5), new THREE.Vector3(0, 0, 0.5)],
+      },
+    }),
+  ];
+  // #endregion docs:emitters:2
+
+  // #region docs:modules:3
+  const sprayModules = [
+    new ScaleOverLifetime({ scale: time => 1 - 0.7 * time }),
+    new ColorOverLifetime({ alpha: time => sprayFadeIn(time) * (1 - time) }),
+    // The soft sprite is larger than the droplet's collision footprint.
+    new Collision({ lifetimeLoss: 1, radiusScale: 0.1 }),
+  ];
+  // #endregion docs:modules:3
+
+  // #region docs:renderers:2
+  const sprayRenderers = [
+    new SpriteRenderer(Textures.Default, {
+      alphaMap: sprayAlpha,
+      softParticleDistance: 0.2,
+      materialOptions: {
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      },
+    }),
+  ];
+  // #endregion docs:renderers:2
+
   const spray = new ParticleSystem({
     maxParticles: 4000,
     duration: 0,
     looping: true,
     gravity: new THREE.Vector3(0, -5.2, 0),
     gravityModifier: 1,
-    // #region docs:emitters:2
-    emitters: [
-      new Emitter({
-        source: EmissionShape.Sphere(0.015, 8, 4),
-        rate: 50,
-        radialSpeed: [0.1, 0.4],
-        initialValues: {
-          lifetime: [0.5, 1],
-          scale: [0.15, 0.75],
-          color: new THREE.Color('white'),
-          alpha: [0.08, 0.15],
-          rotation: [new THREE.Vector3(), new THREE.Vector3(0, 0, Math.PI * 2)],
-          angularVelocity: [new THREE.Vector3(0, 0, -0.5), new THREE.Vector3(0, 0, 0.5)],
-        },
-      }),
-    ],
-    // #endregion docs:emitters:2
-    // #region docs:modules:3
-    modules: [
-      new ScaleOverLifetime({ scale: time => 1 - 0.7 * time }),
-      new ColorOverLifetime({ alpha: time => sprayFadeIn(time) * (1 - time) }),
-      // The soft sprite is larger than the droplet's collision footprint.
-      new Collision({ lifetimeLoss: 1, radiusScale: 0.1 }),
-    ],
-    // #endregion docs:modules:3
-    // #region docs:renderers:2
-    renderers: [
-      new SpriteRenderer(Textures.Default, {
-        alphaMap: sprayAlpha,
-        softParticleDistance: 0.2,
-        materialOptions: {
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        },
-      }),
-    ],
-    // #endregion docs:renderers:2
+    emitters: sprayEmitters,
+    modules: sprayModules,
+    renderers: sprayRenderers,
   });
   // #endregion docs:system:2
   spray.name = 'Liquid Spray';

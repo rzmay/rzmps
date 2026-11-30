@@ -20,6 +20,7 @@ test(
       const { DecalRenderer, ParticleSystem, SourceLossBehavior, EndBehavior, SurfaceLossPolicy } =
         await server.ssrLoadModule('@rzmps/rzmps');
       const THREE = await server.ssrLoadModule('three');
+      const { Curve } = await server.ssrLoadModule('curves');
       const { RendererGUI } = await server.ssrLoadModule('/src/gui/particle-system-gui/RendererGUI.js');
       const { ParticleSystemSerializer } = await server.ssrLoadModule(
         '/src/gui/particle-system-gui/ParticleSystemSerializer.js',
@@ -34,7 +35,13 @@ test(
           normalScale: new THREE.Vector2(0.65, 0.65),
           roughness: 1,
         }),
-        { maxHits: 3, continuousRate: 1.5, rateOverDistance: 8, surfaceLossPolicy: SurfaceLossPolicy.Reproject, ratio: 0.5 },
+        {
+          maxHits: 3,
+          continuousRate: 1.5,
+          rateOverDistance: 8,
+          surfaceLossPolicy: SurfaceLossPolicy.Reproject,
+          ratio: 0.5,
+        },
       );
       const system = new ParticleSystem({
         emitters: [],
@@ -77,11 +84,17 @@ test(
             return this;
           },
           close() {},
-          onChange() { return this; },
+          onChange() {
+            return this;
+          },
           add() {
             return {
-              name() { return this; },
-              step() { return this; },
+              name() {
+                return this;
+              },
+              step() {
+                return this;
+              },
             };
           },
         };
@@ -101,7 +114,10 @@ test(
           () => serializer.serializeValue(serializer.getSerializableRuntimeOptions(renderer)),
           /Inspected live scene/,
         );
+        renderer.children.alpha = new Curve({ 0: 0, 0.2: 1, 1: 0 });
         const code = serializer.serializeParticleSystem();
+        assert.ok(code.includes("import { Curve } from 'curves';"));
+        assert.ok(code.includes('new Curve({ 0: 0, 0.2: 1, 1: 0 })'));
         assert.ok(code.includes('sourceLossBehavior: SourceLossBehavior.Kill'));
         assert.ok(!code.includes('sourceLoss:'));
         assert.ok(code.includes('simulationSpace: SimulationSpace.Local'));
@@ -115,7 +131,13 @@ test(
         assert.ok(code.length < 10000);
         assert.ok(!code.includes('runtimeSentinel'));
         assert.ok(!code.includes('raycaster:'));
-        const exported = new Function('THREE', 'DecalRenderer', 'SurfaceLossPolicy', `return ${serializer.serializeRenderer(renderer)}`)(
+        const exported = new Function(
+          'THREE',
+          'DecalRenderer',
+          'SurfaceLossPolicy',
+          'Curve',
+          `return ${serializer.serializeRenderer(renderer)}`,
+        )(
           {
             ...THREE,
             TextureLoader: class {
@@ -126,7 +148,9 @@ test(
           },
           DecalRenderer,
           SurfaceLossPolicy,
+          Curve,
         );
+        assert.equal(exported.children.alpha(0.2), 1);
         assert.equal(exported.continuousRate, 1.5);
         assert.equal(exported.rateOverDistance, 8);
         assert.equal(exported.surfaceLossPolicy, SurfaceLossPolicy.Reproject);

@@ -71,107 +71,113 @@ export default async function createVolumetricFire() {
 
   // #region docs:system:1
   // Short-lived contributors seed a persistent gas field rather than visible flame sprites.
+  // #region docs:emitters:1
+  const systemEmitters = [
+    new Emitter({
+      source: EmissionShape.Sphere(0.22, 18, 10),
+      rate: 50,
+      radialSpeed: 1,
+      initialValues: {
+        lifetime: 1.2,
+        mass: 1,
+        speed: 0.8,
+        scale: 0.25,
+        color: new THREE.Color('white'),
+        alpha: 0.9,
+        velocity: new THREE.Vector3(0, 2.4, 0),
+      },
+    }),
+  ];
+  // #endregion docs:emitters:1
+
+  // #region docs:modules:2
+  const systemModules = [
+    gas,
+    // Keep the configured mask authoritative: preserve dense cores and sharpen sparse hot tongues.
+    new GasModule({
+      modifyRenderGPU(cell, context) {
+        const hot = smoothstep(0.15, 0.8, cell.temperature);
+        const dense = smoothstep(0.2, 1.2, cell.density);
+        const hotContrast = mix(float(1.6), float(0.75), dense);
+        context.densityNoiseContrast.mulAssign(mix(float(1), hotContrast, hot));
+      },
+    }),
+    new Collision({ lifetimeLoss: 1 }),
+    new ForceOverLifetime({
+      force: new THREE.Vector3(0, 0.35, 0),
+    }),
+    new TransformByNoise({
+      strength: new THREE.Vector3(0.35, 0.12, 0.35),
+      frequency: 1.8,
+    }),
+    new ScaleOverLifetime({
+      scale: time => 1 - 0.8 * time,
+    }),
+    new ColorOverLifetime({
+      color: new THREE.Color('white'),
+      alpha: new Curve({ 0: 1, 0.65: 1, 1: 0 }),
+    }),
+  ];
+  // #endregion docs:modules:2
+
+  // #region docs:renderers:1
+  const systemRenderers = [
+    new VolumeRenderer({
+      lightingGridOptions: { cellSize: 0.25, maxDistance: 16 },
+      // Heat-distortion sprites draw at order one and must sample the already rendered volume.
+      renderOrder: 0,
+      opacity: 0.75,
+      threshold: 0.025,
+      range: 0.02,
+      steps: 256,
+      samplesPerVoxel: 2,
+      color: 0xffffff,
+      temperatureRange: [0, 1],
+      colorByTemperature: new Curve({
+        0: new THREE.Color('#62656b'),
+        0.08: new THREE.Color('#62656b'),
+        0.35: new THREE.Color('#ff5108'),
+        1: new THREE.Color('#fff4b0'),
+      }).cast(color => new THREE.Color().setRGB(color.r, color.g, color.b)),
+      opacityByTemperature: [0.25, 2],
+      // Keep cool smoke externally lit; hot, dense cores retain their transported fire color.
+      emissive: 1,
+      emissiveByTemperature: new Curve({ 0.08: 0, 0.45: 1 }),
+      emissiveByDensity: new Curve({ 0: [0, Easing.linear], 0.125: [1, Easing.linear] }),
+      // Hot gas has distinct flame tongues; smoke uses a gentler, slightly finer mask.
+      densityNoiseStrengthByTemperature: [0.25, 1.5],
+      densityNoiseContrastByTemperature: [0.5, 1.25],
+      densityNoiseFrequencyByTemperature: [1.25, 2],
+      densityNoiseStrength: 1,
+      densityNoiseContrast: 2,
+      densityNoiseFrequency: 1,
+      densityNoiseSpeed: 4,
+      densityNoiseOctaves: 1,
+      // Smoke follows the flow; hot flame tongues retain their rapid, mostly unstretched flicker.
+      densityNoiseStretch: 0.25,
+      densityNoiseStretchByTemperature: [1, 0.1],
+      densityNoiseStretchBySpeed: [0, 1],
+    }),
+    new LightRenderer({
+      count: 2,
+      ratio: 0.1,
+      brightness: time => 4 * Easing.quadratic.in(1 - time),
+      rangeMultiplier: 4,
+      decay: 1,
+      alphaAffectsIntensity: true,
+      inheritParticleColor: false,
+      color: '#ff842b',
+      distance: 8,
+    }),
+  ];
+  // #endregion docs:renderers:1
+
   const system = new ParticleSystem({
     duration: 10,
     looping: true,
-    // #region docs:emitters:1
-    emitters: [
-      new Emitter({
-        source: EmissionShape.Sphere(0.22, 18, 10),
-        rate: 50,
-        radialSpeed: 1,
-        initialValues: {
-          lifetime: 1.2,
-          mass: 1,
-          speed: 0.8,
-          scale: 0.25,
-          color: new THREE.Color('white'),
-          alpha: 0.9,
-          velocity: new THREE.Vector3(0, 2.4, 0),
-        },
-      }),
-    ],
-    // #endregion docs:emitters:1
-    // #region docs:modules:2
-    modules: [
-      gas,
-      // Keep the configured mask authoritative: preserve dense cores and sharpen sparse hot tongues.
-      new GasModule({
-        modifyRenderGPU(cell, context) {
-          const hot = smoothstep(0.15, 0.8, cell.temperature);
-          const dense = smoothstep(0.2, 1.2, cell.density);
-          const hotContrast = mix(float(1.6), float(0.75), dense);
-          context.densityNoiseContrast.mulAssign(mix(float(1), hotContrast, hot));
-        },
-      }),
-      new Collision({ lifetimeLoss: 1 }),
-      new ForceOverLifetime({
-        force: new THREE.Vector3(0, 0.35, 0),
-      }),
-      new TransformByNoise({
-        strength: new THREE.Vector3(0.35, 0.12, 0.35),
-        frequency: 1.8,
-      }),
-      new ScaleOverLifetime({
-        scale: time => 1 - 0.8 * time,
-      }),
-      new ColorOverLifetime({
-        color: new THREE.Color('white'),
-        alpha: new Curve({ 0: 1, 0.65: 1, 1: 0 }),
-      }),
-    ],
-    // #endregion docs:modules:2
-    // #region docs:renderers:1
-    renderers: [
-      new VolumeRenderer({
-        lightingGridOptions: { cellSize: 0.25, maxDistance: 16 },
-        // Heat-distortion sprites draw at order one and must sample the already rendered volume.
-        renderOrder: 0,
-        opacity: 0.75,
-        threshold: 0.025,
-        range: 0.02,
-        steps: 256,
-        samplesPerVoxel: 2,
-        color: 0xffffff,
-        temperatureRange: [0, 1],
-        colorByTemperature: new Curve({
-          0: new THREE.Color('#62656b'),
-          0.08: new THREE.Color('#62656b'),
-          0.35: new THREE.Color('#ff5108'),
-          1: new THREE.Color('#fff4b0'),
-        }).cast(color => new THREE.Color().setRGB(color.r, color.g, color.b)),
-        opacityByTemperature: [0.25, 2],
-        // Keep cool smoke externally lit; hot, dense cores retain their transported fire color.
-        emissive: 1,
-        emissiveByTemperature: new Curve({ 0.08: 0, 0.45: 1 }),
-        emissiveByDensity: new Curve({ 0: [0, Easing.linear], 0.125: [1, Easing.linear] }),
-        // Hot gas has distinct flame tongues; smoke uses a gentler, slightly finer mask.
-        densityNoiseStrengthByTemperature: [0.25, 1.5],
-        densityNoiseContrastByTemperature: [0.5, 1.25],
-        densityNoiseFrequencyByTemperature: [1.25, 2],
-        densityNoiseStrength: 1,
-        densityNoiseContrast: 2,
-        densityNoiseFrequency: 1,
-        densityNoiseSpeed: 4,
-        densityNoiseOctaves: 1,
-        // Smoke follows the flow; hot flame tongues retain their rapid, mostly unstretched flicker.
-        densityNoiseStretch: 0.25,
-        densityNoiseStretchByTemperature: [1, 0.1],
-        densityNoiseStretchBySpeed: [0, 1],
-      }),
-      new LightRenderer({
-        count: 2,
-        ratio: 0.1,
-        brightness: time => 4 * Easing.quadratic.in(1 - time),
-        rangeMultiplier: 4,
-        decay: 1,
-        alphaAffectsIntensity: true,
-        inheritParticleColor: false,
-        color: '#ff842b',
-        distance: 8,
-      }),
-    ],
-    // #endregion docs:renderers:1
+    emitters: systemEmitters,
+    modules: systemModules,
+    renderers: systemRenderers,
   });
   // #endregion docs:system:1
 
