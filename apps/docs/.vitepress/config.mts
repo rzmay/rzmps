@@ -30,7 +30,7 @@ export default defineConfig({
     if (example) { pageData.title = example.title; pageData.description = example.description; }
   },
   vite: {
-    server: { port: 5174, strictPort: true },
+    server: { port: 3001, strictPort: true },
     plugins: [exampleSearchPlugin(), {
       name: 'rzmps-source-regions',
       enforce: 'pre',

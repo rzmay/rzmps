@@ -6,6 +6,7 @@ import {
   Particle,
   ParticleOctree,
   ParticleSpatialGrid,
+  SpatialGrid,
   ParticleSystem,
 } from '../../../build/index.mjs';
 
@@ -15,6 +16,13 @@ const configuredBounds = new THREE.Box3(
 );
 const normalized = ParticleSpatialGrid.normalizeBounds(configuredBounds, true);
 assert.deepEqual(normalized.getSize(new THREE.Vector3()).toArray(), [8, 8, 16]);
+const nearlyQuantized = ParticleSpatialGrid.normalizeBounds(new THREE.Box3(
+  new THREE.Vector3(0, 0, 0),
+  new THREE.Vector3(8.000001, 8.000001, 8.000001),
+), true, true);
+assert.ok(nearlyQuantized.getSize(new THREE.Vector3()).distanceTo(
+  new THREE.Vector3(8, 8, 8),
+) < 1e-12);
 assert.deepEqual(
   ParticleSpatialGrid.normalizeBounds(configuredBounds, false).min.toArray(),
   configuredBounds.min.toArray(),
@@ -25,12 +33,55 @@ const grid = new ParticleSpatialGrid({
   brickSubdivisions: 2,
   cellSubdivisions: 3,
   powerOfTwoBounds: false,
+  centeredAtOrigin: false,
   autoExpand: false,
 });
 assert.equal(grid.cellsPerAxis, 32);
 assert.equal(grid.maxDepth, 5);
-assert.deepEqual(grid.locate(configuredBounds.min), new THREE.Vector3(0, 0, 0));
-assert.deepEqual(grid.locate(configuredBounds.max), new THREE.Vector3(31, 31, 31));
+assert(grid instanceof SpatialGrid);
+assert.deepEqual(grid.locate(grid.bounds.min), new THREE.Vector3(0, 0, 0));
+assert.deepEqual(grid.locate(grid.bounds.max), grid.gridDimensions.clone().addScalar(-1));
+const structuralVersion = grid.resourceVersion;
+grid.cellSubdivisions = 4;
+assert.equal(grid.cellSubdivisions, 4);
+assert.equal(grid.maxDepth, 6);
+assert.equal(grid.cellsPerAxis, 64);
+assert.ok(grid.resourceVersion > structuralVersion);
+grid.setOptions({ brickSubdivisions: 1, cellSubdivisions: 3 });
+assert.equal(grid.maxDepth, 4);
+assert.equal(grid.cellsPerAxis, 16);
+grid.setOptions({ brickSubdivisions: 2, cellSubdivisions: 3 });
+
+const graphGrid = new ParticleSpatialGrid({ autoExpand: false });
+const submissions = [];
+const fakeRenderer = { compute: node => submissions.push(...(Array.isArray(node) ? node : [node])) };
+const fakeBuffers = { capacity: 4, count: 2, version: 1, storage: {} };
+graphGrid.rebuild(fakeRenderer, fakeBuffers, {});
+const firstGraphs = submissions.splice(0);
+fakeBuffers.count = 3;
+graphGrid.rebuild(fakeRenderer, fakeBuffers, {});
+assert.deepEqual(submissions.splice(0), firstGraphs, 'particle-count edits should reuse build graphs');
+assert.equal(firstGraphs[1].count, 3);
+graphGrid.setOptions({ timeQuality: 0.5 });
+graphGrid.rebuild(fakeRenderer, fakeBuffers, {});
+assert.equal(submissions.splice(0)[0], firstGraphs[0], 'CPU update cadence does not specialize build graphs');
+graphGrid.setOptions({ autoVolumeQuality: false, volumeQuality: 8 });
+graphGrid.rebuild(fakeRenderer, fakeBuffers, {});
+assert.equal(submissions.splice(0)[0], firstGraphs[0], 'runtime quality reuses indexing programs');
+graphGrid.cellSubdivisions = 2;
+graphGrid.rebuild(fakeRenderer, fakeBuffers, {});
+assert.notEqual(submissions.splice(0)[0], firstGraphs[0], 'structural edits invalidate build graphs');
+graphGrid.dispose();
+
+const centeredGrid = new ParticleSpatialGrid({ bounds: configuredBounds });
+assert(centeredGrid.bounds.containsBox(configuredBounds));
+assert.equal(centeredGrid.autoShrink, true);
+const centeredVersion = centeredGrid.resourceVersion;
+centeredGrid.setOptions({ autoShrink: false, shrinkDelay: 42, timeQuality: 0.5 });
+assert.equal(centeredGrid.autoShrink, false);
+assert.equal(centeredGrid.shrinkDelay, 42);
+assert.equal(centeredGrid.timeQuality, 0.5);
+assert.ok(centeredGrid.resourceVersion > centeredVersion);
 
 // Equivalent CPU/GPU operations use the same min-inclusive, max-inclusive bounds convention.
 const octree = new ParticleOctree({ bounds: configuredBounds, maxDepth: 5 }, {
@@ -39,7 +90,7 @@ const octree = new ParticleOctree({ bounds: configuredBounds, maxDepth: 5 }, {
 });
 const sample = new THREE.Vector3(0.5, -1, 2);
 assert.ok(octree.locate(sample));
-assert.deepEqual(grid.locate(sample), ParticleSpatialGrid.locate(sample, configuredBounds, 32));
+assert.deepEqual(grid.locate(sample), ParticleSpatialGrid.locate(sample, grid.bounds, grid.gridDimensions));
 
 // Signed coordinates must not turn a hash collision into coordinate equality.
 const hashCapacity = 32;
@@ -148,3 +199,19 @@ assert.equal(unfilteredBoids.octree.root.aggregate.particleAffectors.get(0).coun
 
 system.destroy();
 console.log('particle-spatial-grid tests passed');
+
+// The grid owns the cap for externally supplied bounds as well as automatic growth.
+const cappedGrid = new ParticleSpatialGrid({ bounds: configuredBounds, cubicBounds: true, maxBounds: 10 });
+assert.deepEqual(cappedGrid.bounds.getSize(new THREE.Vector3()).toArray(), [10, 10, 10]);
+cappedGrid.setBounds(new THREE.Box3(new THREE.Vector3(-32, -32, -32), new THREE.Vector3(32, 32, 32)));
+assert.deepEqual(cappedGrid.bounds.getSize(new THREE.Vector3()).toArray(), [10, 10, 10]);
+cappedGrid.maxBounds = 4;
+assert.deepEqual(cappedGrid.bounds.getSize(new THREE.Vector3()).toArray(), [4, 4, 4]);
+cappedGrid.setOptions({ powerOfTwoBounds: false, maxBounds: 3 });
+assert.deepEqual(cappedGrid.bounds.getSize(new THREE.Vector3()).toArray(), [3, 3, 3]);
+assert.throws(() => new ParticleSpatialGrid({ maxBounds: 0 }), /maxBounds/);
+assert.throws(() => { cappedGrid.maxBounds = NaN; }, /Physical bounds/);
+const capOwner = new ParticleSystem({ emitters: [], renderers: [] });
+assert.notEqual(capOwner.acquireParticleSpatialGrid({ maxBounds: 8 }),
+  capOwner.acquireParticleSpatialGrid({ maxBounds: 16 }), 'different caps cannot share a managed grid');
+capOwner.destroy();

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { StorageBufferAttribute, type ComputeNode, type Node } from 'three/webgpu';
 import { Fn, If, instanceIndex, storage, uint, uvec4, vec4 } from 'three/tsl';
 import Particle from '../../core/Particle';
+import { setParticleGPUIdentity } from '../../core/particleIdentity.utils';
 import {
   destroyGPUStorageAttribute,
   type GPUParticleBufferState,
@@ -161,6 +162,8 @@ export class GPUSelectiveReadbackState {
         particle.id = `gpu:${request.slot}:${generation}`;
         particle.startTime = -particle.realtime;
       }
+
+      setParticleGPUIdentity(particle, request.slot, generation);
 
       return {
         slot: request.slot,

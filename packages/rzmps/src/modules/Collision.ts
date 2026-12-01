@@ -1,6 +1,6 @@
 import { transformPointGPU, transformDirectionGPU } from '../simulation/gpu/transforms.utils';
 import * as THREE from 'three';
-import type { Node } from 'three/webgpu';
+import type { Node, WebGPURenderer } from 'three/webgpu';
 import { abs, float, If, max, sqrt, vec4, uniform } from 'three/tsl';
 
 import Module, { type ModuleExecutionContext, type ModuleOptions } from '../core/Module';
@@ -29,6 +29,8 @@ export interface CollisionOptions extends Partial<ModuleOptions> {
   applyImpulses: boolean;
   /** Multiplier on the collision radius derived from particle scale. Defaults to 1. */
   radiusScale: number;
+  /** Extra world-space contact margin added to the scale-derived radius. */
+  radiusOffset: number;
   /** Removes particles below this contact speed; zero disables the lower threshold. */
   minKillSpeed: number;
   /** Removes particles above this contact speed; defaults to positive infinity. */
@@ -51,11 +53,14 @@ class Collision extends Module {
 
   applyImpulses: boolean = false;
   radiusScale: number = 1;
+  private _radiusOffset = 0;
   minKillSpeed: number = 0;
   maxKillSpeed: number = Number.POSITIVE_INFINITY;
   private collisionListeners: CollisionListener[] = [];
 
   private _system?: ParticleSystem;
+  private gpuBackendIdentity?: ThreeGPUCollisionBackend;
+  private gpuBackendVersion = -1;
   private _explicitBackend = false;
   private _ownsBackend = false;
 
@@ -82,12 +87,24 @@ class Collision extends Module {
 
     this.applyImpulses = options.applyImpulses ?? this.applyImpulses;
     this.radiusScale = options.radiusScale ?? this.radiusScale;
+    this.radiusOffset = options.radiusOffset ?? 0;
     this.minKillSpeed = options.minKillSpeed ?? this.minKillSpeed;
     this.maxKillSpeed = options.maxKillSpeed ?? this.maxKillSpeed;
     this._backend = options.backend;
     this._explicitBackend = options.backend !== undefined;
 
     if (options.onCollision) this.collisionListeners.push(options.onCollision);
+  }
+
+  get radiusOffset(): number {
+    return this._radiusOffset;
+  }
+
+  set radiusOffset(value: number) {
+    const next = Math.max(0, value);
+    if (next === this._radiusOffset) return;
+    this._radiusOffset = next;
+    this.needsUpdate = true;
   }
 
   override get supportsGPU(): boolean {
@@ -144,7 +161,42 @@ class Collision extends Module {
     this.benchmarks.reconcile('backends', this._backend?.benchmarks
       ? [{ benchmarks: this._backend.benchmarks, constructor: this._backend.constructor }] : []);
     const end = this._backend?.benchmarks?.begin('update');
-    try { this._backend?.update?.(deltaTime); } finally { end?.(); }
+    try {
+      if (this._backend instanceof ThreeGPUCollisionBackend) this._backend.update(deltaTime, system.renderFrameToken);
+      else this._backend?.update?.(deltaTime);
+    } finally {
+      end?.();
+    }
+    if (this._backend instanceof ThreeGPUCollisionBackend && (this.gpuBackendIdentity !== this._backend
+      || this.gpuBackendVersion !== this._backend.resourceVersion)) {
+      this.gpuBackendIdentity = this._backend;
+      this.gpuBackendVersion = this._backend.resourceVersion;
+      this.needsUpdate = true;
+    }
+  }
+
+  /** Prepare an already configured GPU backend without advancing its previous-pose history. */
+  public override async prepareResources(system: ParticleSystem, renderer: WebGPURenderer): Promise<void> {
+    if (!this._explicitBackend && system.scene && !(this._backend instanceof ThreeGPUCollisionBackend)) {
+      if (this._ownsBackend) this._backend?.destroy?.();
+      this._backend = new ThreeGPUCollisionBackend({ world: system.scene });
+      this._ownsBackend = true;
+    }
+    if (!(this._backend instanceof ThreeGPUCollisionBackend)) return;
+    this._backend.materialRegistry = system.materialCopyRegistry;
+    if (!this._backend.hasGeometry) this._backend.update(0, system.renderFrameToken);
+    if (!this._backend.hasGeometry) return;
+    this._simulationToWorld.value.copy(system.getSimulationToWorldMatrix());
+    this._worldToSimulation.value.copy(this._simulationToWorld.value).invert();
+    this._system = system;
+    this._backend.materialRegistry = system.materialCopyRegistry;
+    if (this.gpuBackendIdentity !== this._backend || this.gpuBackendVersion !== this._backend.resourceVersion) {
+      this.gpuBackendIdentity = this._backend;
+      this.gpuBackendVersion = this._backend.resourceVersion;
+      this.needsUpdate = true;
+    }
+    const context = system.gpuSimulation.prepareContext(renderer);
+    await renderer.compileComputeAsync([system.gpuSimulation._getGPUCollisionNode(context, this)]);
   }
 
   public hasGPUCollisionBackend(): boolean {
@@ -153,38 +205,39 @@ class Collision extends Module {
 
   public modifyGPUCollision(particle: GPUParticleLike, context: GPUParticleUpdateContext): void {
     if (!(this.backend instanceof ThreeGPUCollisionBackend)) return;
-    const radius = max(abs(particle.scale.x), max(abs(particle.scale.y), abs(particle.scale.z))).mul(
-      float(0.5 * (this.radiusScale ?? 1)),
-    );
+    const radius = max(
+      abs(particle.scale.x),
+      max(abs(particle.scale.y), abs(particle.scale.z)),
+    ).mul(float(0.5 * (this.radiusScale ?? 1))).add(this.radiusOffset);
+    const gravityStep = this.gpuGravityStep(particle, context);
     const step = context.deltaTimeNode.mul(particle.speed);
     const localStart = particle.position;
-    const localVelocity = particle.velocity;
+    const localVelocity = particle.velocity.add(gravityStep);
     const localEnd = localStart.add(localVelocity.mul(step));
     const start = this.gpuPointToWorld(localStart, context.system);
     const end = this.gpuPointToWorld(localEnd, context.system);
     const hit = this.backend.queryCapsule(start, end, radius);
     const found = hit.get('found') as Node<'bool'>;
     const worldCapsulePoint = hit.get('capsulePoint') as Node<'vec3'>;
-    const worldNormal = hit.get('normal') as Node<'vec3'>;
+    const worldNormal = (hit.get('normal') as Node<'vec3'>).normalize();
     const distance = sqrt(hit.get('distanceSq') as Node<'float'>);
     const correctedWorldPosition = worldCapsulePoint.add(worldNormal.mul(radius.sub(distance).max(0)));
-    this.applyGPUCollisionHit(
-      particle,
-      context,
-      found,
-      this.gpuPointToSimulationSpace(correctedWorldPosition, context.system),
-      this.gpuDirectionToSimulationSpace(worldNormal, context.system),
-    );
+    If(found, () => {
+      this.resolveGPUCollision(particle, context,
+        this.gpuPointToSimulationSpace(correctedWorldPosition, context.system),
+        this.gpuDirectionToSimulationSpace(worldNormal, context.system));
+    });
   }
 
   public detectGPUCollision(particle: GPUParticleLike, context: GPUParticleUpdateContext): void {
     if (!(this.backend instanceof ThreeGPUCollisionBackend) || !context.collisionEventWriter) return;
-    const radius = max(abs(particle.scale.x), max(abs(particle.scale.y), abs(particle.scale.z))).mul(
-      float(0.5 * (this.radiusScale ?? 1)),
-    );
+    const radius = max(
+      abs(particle.scale.x),
+      max(abs(particle.scale.y), abs(particle.scale.z)),
+    ).mul(float(0.5 * (this.radiusScale ?? 1))).add(this.radiusOffset);
     const step = context.deltaTimeNode.mul(particle.speed);
     const localStart = particle.position;
-    const localVelocity = particle.velocity;
+    const localVelocity = particle.velocity.add(this.gpuGravityStep(particle, context));
     const start = this.gpuPointToWorld(localStart, context.system);
     const end = this.gpuPointToWorld(localStart.add(localVelocity.mul(step)), context.system);
     const velocity = this.gpuDirectionToWorld(localVelocity, context.system);
@@ -193,7 +246,7 @@ class Collision extends Module {
     const found = hit.get('found') as Node<'bool'>;
     const worldPoint = hit.get('point') as Node<'vec3'>;
     const worldCapsulePoint = hit.get('capsulePoint') as Node<'vec3'>;
-    const worldNormal = hit.get('normal') as Node<'vec3'>;
+    const worldNormal = (hit.get('normal') as Node<'vec3'>).normalize();
     const distance = sqrt(hit.get('distanceSq') as Node<'float'>);
     const correctedWorldPosition = worldCapsulePoint.add(worldNormal.mul(radius.sub(distance).max(0)));
     const normalVelocity = float(velocity.dot(worldNormal));
@@ -223,18 +276,27 @@ class Collision extends Module {
 
     particle.position.assign(hitPosition);
 
-    const bounce = this.evaluateDynamicGPU
-      .number('bounce', () => this.bounce, particle.time, 1, particle.index)
-      .clamp(0, 1);
-    const dampen = this.evaluateDynamicGPU
-      .number('dampen', () => this.dampen, particle.time, 0, particle.index)
-      .clamp(0, 1);
-    const normalSpeed = particle.velocity.dot(hitNormal);
+    const bounce = this.evaluateDynamicGPU.number(
+      'bounce', () => this.bounce, particle.time, 1, particle.index,
+    ).clamp(0, 1);
+    const dampen = this.evaluateDynamicGPU.number(
+      'dampen', () => this.dampen, particle.time, 0, particle.index,
+    ).clamp(0, 1);
+    const gravityStep = this.gpuGravityStep(particle, context);
+    const collisionVelocity = particle.velocity.add(gravityStep);
+    const normalSpeed = collisionVelocity.dot(hitNormal);
     const normalVelocity = hitNormal.mul(normalSpeed);
-    const tangentVelocity = particle.velocity.sub(normalVelocity);
-    const resolvedVelocity = tangentVelocity.add(normalVelocity.mul(bounce.negate())).mul(float(1).sub(dampen));
+    const tangentVelocity = collisionVelocity.sub(normalVelocity);
+    const resolvedVelocity = tangentVelocity
+      .add(normalVelocity.mul(bounce.negate()))
+      .mul(float(1).sub(dampen));
 
-    particle.velocity.assign(normalSpeed.lessThan(float(0)).select(resolvedVelocity, particle.velocity));
+    particle.velocity.assign(
+      normalSpeed.lessThan(float(0)).select(
+        resolvedVelocity.sub(gravityStep),
+        particle.velocity,
+      ),
+    );
 
     const lifetimeLoss = this.evaluateDynamicGPU
       .number('lifetimeLoss', () => this.lifetimeLoss, particle.time, 0, particle.index)
@@ -262,16 +324,18 @@ class Collision extends Module {
     super.cleanup();
   }
 
-  private applyGPUCollisionHit(
+  private gpuGravityStep(
     particle: GPUParticleLike,
     context: GPUParticleUpdateContext,
-    hit: Node<'bool'>,
-    hitPosition: Node<'vec3'>,
-    sampledNormal: Node<'vec3'>,
-  ): void {
-    If(hit, () => {
-      this.resolveGPUCollision(particle, context, hitPosition, sampledNormal);
-    });
+  ): Node<'vec3'> {
+    const gravityModifier = this.evaluateDynamicGPU.number(
+      'gravityModifier.collision',
+      () => context.system.gravityModifier,
+      particle.time,
+      0,
+      particle.index,
+    );
+    return context.gravityNode.mul(context.deltaTimeNode.mul(gravityModifier)) as Node<'vec3'>;
   }
 
   private gpuPointToWorld(point: Node<'vec3'>, system: ParticleSystem): Node<'vec3'> {

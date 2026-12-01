@@ -291,6 +291,18 @@ negative is permanent before movement,
 
 ***
 
+<a id="radiusoffset"></a>
+
+### radiusOffset
+
+```ts
+radiusOffset: number;
+```
+
+Extra world-space contact margin added to the scale-derived radius.
+
+***
+
 <a id="radiusscale"></a>
 
 ### radiusScale
@@ -309,11 +321,11 @@ Multiplier on the collision radius derived from particle scale. Defaults to 1.
 
 ```ts
 optional requireSpatialEffects?:
-  | SpatialEffectConstructor<SpatialEffect>
-  | SpatialEffectConstructor<SpatialEffect>[];
+  | SpatialEffectRequirement
+  | SpatialEffectRequirement[];
 ```
 
-Constructors selecting scene effects for this module during prepare.
+Constructors discover scene matches; instances include that exact effect directly.
 
 #### Inherited from
 

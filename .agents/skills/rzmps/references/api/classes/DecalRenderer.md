@@ -110,6 +110,34 @@ compensation: CompensationMode;
 
 ***
 
+<a id="condition"></a>
+
+### condition?
+
+```ts
+optional condition?: RendererCondition;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`condition`](Renderer.md#condition)
+
+***
+
+<a id="conditiongpu"></a>
+
+### conditionGPU?
+
+```ts
+optional conditionGPU?: ParticleGPUCondition;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`conditionGPU`](Renderer.md#conditiongpu)
+
+***
+
 <a id="continuousrate"></a>
 
 ### continuousRate
@@ -164,6 +192,26 @@ distanceAffectsSize: number = 0;
 
 ***
 
+<a id="duplicatedistance"></a>
+
+### duplicateDistance
+
+```ts
+duplicateDistance: number = 0;
+```
+
+***
+
+<a id="duplicateinterval"></a>
+
+### duplicateInterval
+
+```ts
+duplicateInterval: number = 0.1;
+```
+
+***
+
 <a id="emissiontags"></a>
 
 ### emissionTags?
@@ -213,6 +261,20 @@ optional executionContext?: EventExecutionContext;
 #### Inherited from
 
 [`Renderer`](Renderer.md).[`executionContext`](Renderer.md#executioncontext)
+
+***
+
+<a id="generatechildren"></a>
+
+### generateChildren
+
+```ts
+generateChildren: boolean;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`generateChildren`](Renderer.md#generatechildren)
 
 ***
 
@@ -310,6 +372,16 @@ inheritAlpha: number = 1;
 
 ```ts
 inheritColor: number = 1;
+```
+
+***
+
+<a id="inheritmaterial"></a>
+
+### inheritMaterial
+
+```ts
+inheritMaterial: boolean = true;
 ```
 
 ***
@@ -496,6 +568,16 @@ size: DynamicValue<Vector3Input> = 1;
 
 ***
 
+<a id="surfacelosspolicy"></a>
+
+### surfaceLossPolicy
+
+```ts
+surfaceLossPolicy: SurfaceLossPolicy = SurfaceLossPolicy.Destroy;
+```
+
+***
+
 <a id="tags"></a>
 
 ### tags?
@@ -524,6 +606,26 @@ readonly textureCopyQuality: number;
 
 ***
 
+<a id="unioncoverage"></a>
+
+### unionCoverage
+
+```ts
+unionCoverage: boolean = false;
+```
+
+***
+
+<a id="warp"></a>
+
+### warp?
+
+```ts
+optional warp?: DecalWarpInput;
+```
+
+***
+
 <a id="capacity"></a>
 
 ### CAPACITY
@@ -536,7 +638,439 @@ readonly static CAPACITY: 1024 = 1024;
 
 [`Renderer`](Renderer.md).[`CAPACITY`](Renderer.md#capacity)
 
+***
+
+<a id="direction-1"></a>
+
+### Direction
+
+```ts
+readonly static Direction: object;
+```
+
+#### Forward
+
+```ts
+Forward: (rotation) => DecalDirectionSampler = DecalRenderer.Forward;
+```
+
+Local +Y forward transformed by particle rotation, with an optional local XYZ offset in radians.
+
+##### Parameters
+
+###### rotation?
+
+`Vector3` = `...`
+
+##### Returns
+
+[`DecalDirectionSampler`](../type-aliases/DecalDirectionSampler.md)
+
+#### Intersect
+
+```ts
+Intersect: () => DecalDirectionSampler = DecalRenderer.Intersect;
+```
+
+Samples the movement segment covered by the ordinary continuous projection interval.
+
+##### Returns
+
+[`DecalDirectionSampler`](../type-aliases/DecalDirectionSampler.md)
+
+#### Radial
+
+```ts
+Radial: (subdivisions) => DecalDirectionSampler = DecalRenderer.Radial;
+```
+
+Deterministic Fibonacci sphere, with exactly subdivisions unit directions.
+
+##### Parameters
+
+###### subdivisions
+
+`number`
+
+##### Returns
+
+[`DecalDirectionSampler`](../type-aliases/DecalDirectionSampler.md)
+
+***
+
+<a id="selection"></a>
+
+### Selection
+
+```ts
+readonly static Selection: object;
+```
+
+#### All
+
+```ts
+All: (hits, _particle, n) => Intersection<Object3D<Object3DEventMap>>[] = DecalRenderer.All;
+```
+
+##### Parameters
+
+###### hits
+
+`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
+
+###### \_particle
+
+[`Particle`](Particle.md)
+
+###### n?
+
+`number` = `-1`
+
+##### Returns
+
+`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
+
+#### Farthest
+
+```ts
+Farthest: (hits, _particle, n) => Intersection<Object3D<Object3DEventMap>>[] = DecalRenderer.Farthest;
+```
+
+##### Parameters
+
+###### hits
+
+`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
+
+###### \_particle
+
+[`Particle`](Particle.md)
+
+###### n?
+
+`number` = `1`
+
+##### Returns
+
+`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
+
+#### Nearest
+
+```ts
+Nearest: (hits, _particle, n) => Intersection<Object3D<Object3DEventMap>>[] = DecalRenderer.Nearest;
+```
+
+##### Parameters
+
+###### hits
+
+`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
+
+###### \_particle
+
+[`Particle`](Particle.md)
+
+###### n?
+
+`number` = `1`
+
+##### Returns
+
+`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
+
+#### Random
+
+```ts
+Random: (hits, particle, n) => Intersection<Object3D<Object3DEventMap>>[] = DecalRenderer.Random;
+```
+
+Shuffles candidates without replacement; defaults to one random hit. Negative n returns every hit shuffled.
+
+##### Parameters
+
+###### hits
+
+`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
+
+###### particle
+
+[`Particle`](Particle.md)
+
+###### n?
+
+`number` = `1`
+
+##### Returns
+
+`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
+
+***
+
+<a id="warp-1"></a>
+
+### Warp
+
+```ts
+readonly static Warp: object = decalWarps;
+```
+
+#### Perspective
+
+```ts
+Perspective: (perspective) => DecalWarp;
+```
+
+##### Parameters
+
+###### perspective
+
+`Vector2`
+
+##### Returns
+
+[`DecalWarp`](../interfaces/DecalWarp.md)
+
+#### Rotate
+
+```ts
+Rotate: (rotation) => DecalWarp;
+```
+
+##### Parameters
+
+###### rotation
+
+`number`
+
+##### Returns
+
+[`DecalWarp`](../interfaces/DecalWarp.md)
+
+#### Scale
+
+```ts
+Scale: (scale) => DecalWarp;
+```
+
+##### Parameters
+
+###### scale
+
+`number` \| `Vector2`
+
+##### Returns
+
+[`DecalWarp`](../interfaces/DecalWarp.md)
+
+#### Skew
+
+```ts
+Skew: (skew) => DecalWarp;
+```
+
+##### Parameters
+
+###### skew
+
+`Vector2`
+
+##### Returns
+
+[`DecalWarp`](../interfaces/DecalWarp.md)
+
+#### Combine()
+
+```ts
+Combine(...warps): DecalWarpSampler;
+```
+
+Arguments apply left to right: Combine(A, B) maps p to B * A * p.
+
+##### Parameters
+
+###### warps
+
+...readonly [`DecalWarpInput`](../type-aliases/DecalWarpInput.md)[]
+
+##### Returns
+
+[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
+
+#### FromPoints()
+
+```ts
+FromPoints(
+   from,
+   to,
+   maxStretch?,
+   overlap?,
+   stretchThreshold?
+): DecalWarpSampler;
+```
+
+Fit the tangent footprint between two world-space points, centered halfway between them.
+Preserve its crosswise width and do not shrink below its original length along the connection.
+Stretch starts beyond stretchThreshold times the original footprint length. Overlap scales the
+extra length beyond that coverage, extending both ends equally; the stretch cap can limit coverage.
+Point vectors are read at placement time, so callers can update them between collision events.
+Base texture rotation is applied before this deformation, as with the other warp factories.
+
+##### Parameters
+
+###### from
+
+`Vector3`
+
+Previous world-space contact point.
+
+###### to
+
+`Vector3`
+
+Current world-space contact point.
+
+###### maxStretch?
+
+`number` = `4`
+
+Maximum length multiplier; defaults to 4 and is clamped to at least 1.
+
+###### overlap?
+
+`number` = `1`
+
+Multiplier of required extra length; 1 fits, 1.2 adds 20% to that extension. Default/minimum 1.
+
+###### stretchThreshold?
+
+`number` = `1`
+
+Nonnegative cutoff in footprint widths; default 1. Zero disables the cutoff.
+Use 0.5 to start stretching beyond half a width. Negative/nonfinite values fall back to 1.
+
+##### Returns
+
+[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
+
+#### FromRay()
+
+```ts
+FromRay(maxStretch?): DecalWarpSampler;
+```
+
+Stretch along the placement ray. maxStretch caps the length multiplier (default 4, minimum 1).
+
+##### Parameters
+
+###### maxStretch?
+
+`number` = `4`
+
+##### Returns
+
+[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
+
+#### FromVelocity()
+
+```ts
+FromVelocity(maxStretch?, factor?): DecalWarpSampler;
+```
+
+Projectively splatter forward along world-space incoming motion, anchoring the impact and rear extent.
+Total extent along motion scales by min(maxStretch, 1 + factor * world-space tangential speed).
+The rear remains close to its original shape while the front stretches and flares; the footprint is off-center.
+
+##### Parameters
+
+###### maxStretch?
+
+`number` = `4`
+
+Maximum length multiplier; defaults to 4 and is clamped to at least 1.
+
+###### factor?
+
+`number` = `1`
+
+Additional stretch per world unit/second of tangential speed; defaults to 1, minimum 0.
+
+##### Returns
+
+[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
+
 ## Accessors
+
+<a id="batchdiagnostics"></a>
+
+### batchDiagnostics
+
+#### Get Signature
+
+```ts
+get batchDiagnostics(): object;
+```
+
+Public diagnostics shared by benchmarks and the demo profiler.
+
+##### Returns
+
+`object`
+
+###### batchCount
+
+```ts
+batchCount: number;
+```
+
+###### batchGrowths
+
+```ts
+batchGrowths: number;
+```
+
+###### batchRepacks
+
+```ts
+batchRepacks: number;
+```
+
+###### geometryBytes
+
+```ts
+geometryBytes: number;
+```
+
+###### instanceTextureBytes
+
+```ts
+instanceTextureBytes: number;
+```
+
+###### liveDecals
+
+```ts
+liveDecals: number;
+```
+
+###### liveGeometryVertices
+
+```ts
+liveGeometryVertices: number;
+```
+
+###### reservedGeometryVertices
+
+```ts
+reservedGeometryVertices: number;
+```
+
+###### reservedSlots
+
+```ts
+reservedSlots: number;
+```
+
+***
 
 <a id="count"></a>
 
@@ -602,7 +1136,7 @@ set gpuNative(value): void;
 
 #### Inherited from
 
-[`MaterialCopy`](MaterialCopy.md).[`gpuNative`](MaterialCopy.md#gpunative)
+[`VolumeRenderer`](VolumeRenderer.md).[`gpuNative`](VolumeRenderer.md#gpunative)
 
 ***
 
@@ -710,6 +1244,38 @@ Renderer.materialCompositeGPU
 
 ***
 
+<a id="mindistance"></a>
+
+### minDistance
+
+#### Get Signature
+
+```ts
+get minDistance(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set minDistance(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
+
+***
+
 <a id="needsupdate"></a>
 
 ### needsUpdate
@@ -771,6 +1337,40 @@ get parameterEvents(): ParameterEventSubscriptions<DecalParameters>;
 ##### Returns
 
 [`ParameterEventSubscriptions`](../type-aliases/ParameterEventSubscriptions.md)\<[`DecalParameters`](../interfaces/DecalParameters.md)\>
+
+***
+
+<a id="rateoverdistance"></a>
+
+### rateOverDistance
+
+#### Get Signature
+
+```ts
+get rateOverDistance(): number;
+```
+
+Decals per world unit along the shared receiver path; zero disables distance-based placement.
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set rateOverDistance(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
 
 ***
 
@@ -1136,6 +1736,102 @@ Subscribes through the existing event receiver and transforms each selected deca
 
 ***
 
+<a id="prepareresources"></a>
+
+### prepareResources()
+
+```ts
+prepareResources(system, renderer): Promise<void>;
+```
+
+Prepare optional rendering pipelines without advancing particle or simulation state.
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+##### renderer
+
+`WebGPURenderer`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`prepareResources`](Renderer.md#prepareresources)
+
+***
+
+<a id="querydecals"></a>
+
+### queryDecals()
+
+```ts
+queryDecals(
+   receiver,
+   position,
+   radius,
+   normal?
+): readonly DecalInstance[];
+```
+
+Nearby persistent decals, nearest first. Inputs use world space; normals filter incompatible surfaces.
+The inclusive query radius is independent of minDistance and does not alter any decal.
+
+#### Parameters
+
+##### receiver
+
+`Object3D`
+
+##### position
+
+`Vector3`
+
+##### radius
+
+`number`
+
+##### normal?
+
+`Vector3`
+
+#### Returns
+
+readonly [`DecalInstance`](../interfaces/DecalInstance.md)[]
+
+***
+
+<a id="refresh"></a>
+
+### refresh()
+
+```ts
+refresh(system): void;
+```
+
+Refresh a CPU/readback renderer from its displayed state, without requesting new particles.
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+#### Returns
+
+`void`
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`refresh`](Renderer.md#refresh)
+
+***
+
 <a id="reset"></a>
 
 ### reset()
@@ -1153,6 +1849,22 @@ Restores transient backend state while retaining reusable rendering resources.
 #### Overrides
 
 [`Renderer`](Renderer.md).[`reset`](Renderer.md#reset)
+
+***
+
+<a id="resetdistanceemission"></a>
+
+### resetDistanceEmission()
+
+```ts
+resetDistanceEmission(): void;
+```
+
+Break a distance-emission stroke. The next valid candidate starts a new path without bridging the gap.
+
+#### Returns
+
+`void`
 
 ***
 

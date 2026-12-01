@@ -18,6 +18,13 @@ test('all browser workload modules construct unique cases and preserve the repor
     const full = createBenchmarkCases({ ciProfile: true });
     const reported = selectBenchmarkCases(full, 'reported');
     const pr = selectBenchmarkCases(full, 'pr');
+    const gas = selectBenchmarkCases(full, 'gas');
+    const liquid = selectBenchmarkCases(full, 'liquid');
+    assert.equal(liquid.length, 11);
+    assert.ok(liquid.every(entry => entry.backend === 'gpu' && entry.reportKey === 'liquid'));
+    assert.ok(liquid.every(entry => typeof entry.prepare === 'function' && typeof entry.validate === 'function'));
+    assert.equal(gas.length, 8);
+    assert.ok(gas.every(entry => entry.backend === 'gpu' && typeof entry.prepare === 'function'));
     assert.ok(full.length > reported.length);
     assert.equal(new Set(full.map(entry => entry.id)).size, full.length);
     assert.equal(reported.length, 33);

@@ -130,6 +130,34 @@ compensation: CompensationMode;
 
 ***
 
+<a id="condition"></a>
+
+### condition?
+
+```ts
+optional condition?: RendererCondition;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`condition`](Renderer.md#condition)
+
+***
+
+<a id="conditiongpu"></a>
+
+### conditionGPU?
+
+```ts
+optional conditionGPU?: ParticleGPUCondition;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`conditionGPU`](Renderer.md#conditiongpu)
+
+***
+
 <a id="events"></a>
 
 ### events
@@ -189,6 +217,20 @@ fps: DynamicValue<number> = 1;
 ```ts
 frames: number = 1;
 ```
+
+***
+
+<a id="generatechildren"></a>
+
+### generateChildren
+
+```ts
+generateChildren: boolean;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`generateChildren`](Renderer.md#generatechildren)
 
 ***
 
@@ -478,7 +520,7 @@ set gpuNative(value): void;
 
 #### Inherited from
 
-[`MaterialCopy`](MaterialCopy.md).[`gpuNative`](MaterialCopy.md#gpunative)
+[`VolumeRenderer`](VolumeRenderer.md).[`gpuNative`](VolumeRenderer.md#gpunative)
 
 ***
 
@@ -1012,6 +1054,62 @@ Clears batches and unsubscribes when a component is removed or its system is des
 #### Inherited from
 
 [`Renderer`](Renderer.md).[`dispose`](Renderer.md#dispose)
+
+***
+
+<a id="prepareresources"></a>
+
+### prepareResources()
+
+```ts
+prepareResources(system, renderer): Promise<void>;
+```
+
+Prepare optional rendering pipelines without advancing particle or simulation state.
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+##### renderer
+
+`WebGPURenderer`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`prepareResources`](Renderer.md#prepareresources)
+
+***
+
+<a id="refresh"></a>
+
+### refresh()
+
+```ts
+refresh(system): void;
+```
+
+Refresh a CPU/readback renderer from its displayed state, without requesting new particles.
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+#### Returns
+
+`void`
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`refresh`](Renderer.md#refresh)
 
 ***
 

@@ -12,6 +12,9 @@ import scenePresets from 'examples/scenes/index.js';
 import BenchmarkPage from './BenchmarkPage';
 import LandingLayout from '../components/LandingLayout';
 
+const GPU_FLUID_PRESETS = new Set(examples.filter(entry => entry.previewSettings?.backend === 'webgpu')
+  .map(entry => entry.title));
+
 function getPresetMetadata(presets, name) {
   const entry = presets[name];
   const factory = typeof entry === 'function' ? entry : entry?.create;
@@ -135,11 +138,17 @@ function DemoPage() {
   const demoRef = useRef(null);
   const [code, setCode] = useState('');
   const particleCountRef = useRef(null);
+  const systemCountsRef = useRef(null);
+  const gpuStatsRef = useRef(null);
+  const simulationStatsRef = useRef(null);
+  const rendererStatsRef = useRef(null);
   const [showCode, setShowCode] = useState(false);
   const [initialSelection] = useState(() =>
     resolveDemoSelection(new URL(window.location.href), examples, scenePresets),
   );
-  const [rendererMode, setRendererMode] = useState(initialSelection.backend);
+  const [rendererMode, setRendererMode] = useState(
+    GPU_FLUID_PRESETS.has(initialSelection.preset) ? 'webgpu' : initialSelection.backend,
+  );
   const [particlePreset, setParticlePreset] = useState(initialSelection.preset);
   const [scenePreset, setScenePreset] = useState(initialSelection.scene);
   const [metadata, setMetadata] = useState(() => ({
@@ -160,6 +169,10 @@ function DemoPage() {
       url.searchParams.delete('preset');
       window.history.replaceState({}, '', url);
     } else setQueryParam('preset', name);
+    if (GPU_FLUID_PRESETS.has(name)) {
+      setQueryParam('renderer', 'webgpu');
+      setRendererMode('webgpu');
+    }
     setParticlePreset(name);
   }, []);
 
@@ -190,21 +203,36 @@ function DemoPage() {
       const count = typeof stats === 'number' ? stats : stats.particles;
       const allocated = typeof stats === 'number' ? 0 : stats.allocated;
       const activeSlots = typeof stats === 'number' ? 0 : stats.activeSlots;
-      const usage = allocated > 0 ? (count / allocated) * 100 : 0;
-      const lines = [`${count.toLocaleString()} particles`];
+      const usage = typeof stats === 'number' ? 0 : stats.gpuUsage * 100;
       const children = typeof stats === 'number' ? 0 : stats.children;
+      particleCountRef.current.textContent = children > 0
+        ? `${count.toLocaleString()} simulated (${(count + children).toLocaleString()} rendered)`
+        : `${count.toLocaleString()} particles`;
 
-      if (children > 0) {
-        lines[0] = `${count.toLocaleString()} simulated (${(count + children).toLocaleString()} rendered)`;
-      }
+      const systems = typeof stats === 'number' ? [] : stats.systems ?? [];
+      systemCountsRef.current.textContent = systems.map(system =>
+        `${system.name}: ${system.particles.toLocaleString()} particles`
+        + (system.children > 0 ? ` (${(system.particles + system.children).toLocaleString()} rendered)` : ''))
+        .join('\n');
 
-      if (allocated > 0) {
-        lines.push(`${allocated.toLocaleString()} GPU slots, ${usage.toFixed(1)}% live`);
-      } else if (activeSlots > 0) {
-        lines.push(`${activeSlots.toLocaleString()} active slots`);
-      }
+      gpuStatsRef.current.textContent = allocated > 0
+        ? `${allocated.toLocaleString()} GPU slots · ${usage.toFixed(1)}% in use`
+        : activeSlots > 0 ? `${activeSlots.toLocaleString()} active GPU slots` : '';
 
-      particleCountRef.current.textContent = lines.join('\n');
+      // One compact quality summary per simulation, capped at two lines for composed systems.
+      const fluids = typeof stats === 'number' ? [] : stats.fluids ?? [];
+      const summaries = fluids.slice(0, 2).map(fluid => {
+        const timing = [fluid.pressureSubmissionMs != null ? `pressure ${fluid.pressureSubmissionMs.toFixed(1)}ms` : '',
+          fluid.surfaceSubmissionMs != null ? `surface ${fluid.surfaceSubmissionMs.toFixed(1)}ms` : '']
+          .filter(Boolean).join(' · ');
+        return `${fluid.name}: ${fluid.cellSize} units/cell`
+          + (fluid.residentPages != null ? ` · ${fluid.residentPages} bricks` : ` · ${fluid.dimensions} cells`)
+          + (timing ? ` · CPU submit: ${timing}` : '');
+      });
+      if (fluids.length > 2) summaries[1] += ` · +${fluids.length - 2} simulations`;
+      simulationStatsRef.current.textContent = summaries.join('\n');
+      rendererStatsRef.current.textContent = (typeof stats === 'number' ? [] : stats.renderers ?? [])
+        .map(renderer => `${renderer.name}: ${renderer.count.toLocaleString()}`).join('\n');
     }
   }, []);
 
@@ -232,8 +260,12 @@ function DemoPage() {
           />
         </Canvas>
 
-        <div ref={particleCountRef} className="particle-count-monitor">
-          0 particles
+        <div className="particle-count-monitor">
+          <div ref={particleCountRef}>0 particles</div>
+          <div ref={systemCountsRef} />
+          <div ref={gpuStatsRef} className="particle-count-monitor__gpu" />
+          <div ref={simulationStatsRef} className="particle-count-monitor__simulation" />
+          <div ref={rendererStatsRef} className="particle-count-monitor__renderers" />
         </div>
 
         <PresetAttribution metadata={metadata} />

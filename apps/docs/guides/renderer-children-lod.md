@@ -27,6 +27,19 @@ At quality 0.5, emission requests are halved before particles are allocated. Eac
 
 Increasing quality allows ordinary emission to restore density. Finite bursts may never recover their omitted particles. `simulationDistance` remains an independent hard cutoff, and `maxParticles` limits simulation capacity.
 
+## Renderer conditions
+
+`Renderer.condition` filters source particles before grouping, artistic children, compensation or renderer-specific
+work. Its callback receives `(particle, deltaTime, context)` using the shared particle-condition abstraction.
+Native GPU renderers use `conditionGPU` (or a reusable helper's `condition.gpu`) and compact the eligible population
+on GPU before downstream expansion. A CPU-only predicate cannot automatically become shader code: supply its GPU
+equivalent when using a native GPU renderer. Readback renderers can use CPU-only predicates, evaluated before their
+own expensive CPU processing. With neither predicate, renderer behavior is unchanged.
+
+Conditions do not change particle simulation. Persistent output, such as a decal already created by a source,
+retains its independent lifetime even when that particle later fails the condition. See [decals](./decals.md) for
+source eligibility versus persistent output, projective warps and shared batch storage.
+
 ## Spatial grouping
 
 `Renderer` can merge the eligible, tag-filtered simulation population into render-only
@@ -163,6 +176,25 @@ separate potential optimizations, not prerequisites for these aggregate director
 
 The base `Renderer` expands its visual population before passing it to a renderer implementation. Each child inherits its immediate parent's attributes; only its position, scale, and alpha receive artistic modifiers. Children never enter `system.particles`, run modules, collide, or cause lifecycle events.
 
+Set `generateChildren: false` in renderer options, or set the runtime property,
+to skip both artistic and LOD child generation on CPU and GPU. Disabled generation
+does not evaluate child counts, allocate child buffers, or dispatch child compute
+passes. Tag filtering and size compensation still apply. The default is true.
+
+`VolumeRenderer` implements children as deterministic displaced, rotated and scaled copies
+of its source fields. Copies add alpha-weighted density without normalization,
+reuse source textures, expand visible bounds, and never feed back into simulation.
+They do not generate particle buffers or obey fluid colliders. The same displacement
+stencil applies across each field; these are not independently simulated voxels.
+Volume child controls accept CPU-evaluable values/curves and numeric TSL
+constants/uniforms, not opaque GPU-only expressions. Volume diagnostics count
+additional field copies rather than particles. Rotation uses the same radial `rotation`, `randomizeRotation`,
+and `radialFalloff` controls as particle children. The rotation pivot is the source field center when
+that copy is first created; it remains fixed when allocation bounds move or grow. Density and color sample
+through the inverse rotation, sampled velocity rotates with the copy, and bounds, empty-space skipping
+and lighting follow that transform. LOD copies inherit artistic rotation without applying it again.
+Changing one nonzero angle to another updates uniforms; copies with no rotation keep the unrotated sampling path.
+
 `renderer.renderedChildCount` reports additional artistic and LOD children. CPU counts update each frame. Reading this property during native GPU processing requests asynchronous diagnostics from the small counters buffer, at most four times per second; it does not read particle data back. The demo adds rendered and child totals to its particle counter only when children are present.
 
 `count` is a timeless dynamic number: constants, ranges, and sets use deterministic per-parent selection. Counts are floored and clamped to nonnegative integers. They do not depend on age. A `[1, 3]` range normally produces one or two children. Zero is the default.
@@ -225,3 +257,40 @@ their parent's completed orientation without applying the artistic offset again.
 ```ts
 new MeshRenderer({ children: { count: 3, radius: 1, rotation: [-0.25, 0.25], randomizeRotation: 0.2 } });
 ```
+
+## Dynamic point lights
+
+`LightRenderer` takes `brightness`, `color`, `distance`, `decay` and optional `power` directly.
+All support the normal `DynamicValue` system, evaluated using each source particle's normalized
+lifetime and deterministic ID seed. CPU light/readback renderers support ordinary dynamic values,
+rather than TSL-only expressions.
+
+```ts
+new LightRenderer({
+  brightness: time => 4 * (1 - time) ** 2,
+  color: time => time < 0.5 ? '#ffbb55' : '#ff5522',
+  distance: [6, 10],
+  decay: 2,
+});
+```
+
+`brightness` sets point-light intensity in candela and defaults to one. Optional `power` is an
+alternative in lumens: when provided it replaces brightness using Three.js's conversion
+`intensity = power / (4 * PI)`. The editor displays the active emission control only.
+`alphaAffectsIntensity` multiplies the resulting intensity by particle alpha.
+Distance defaults to zero (unlimited) and includes `rangeMultiplier` and optional particle-size scaling.
+Color defaults to white and can multiply particle color through `inheritParticleColor`; decay defaults to two.
+Unused pooled lights have zero intensity; reusing a slot reevaluates every option for the new source.
+
+## Demo editor and code export
+
+The editor uses API property names with spaces for readability. Nested configuration stays in its matching folder:
+**Children**, **Lighting Grid Options**, **Spatial Grid Options**, **Collision Options**, **Allocation**,
+and **Material → Flow**. Volume sampling and density-noise controls remain directly on the renderer,
+matching their constructor options. **Generate Children** controls whether children are generated.
+Opening the editor does not populate optional settings or change exported configuration.
+
+Code export retains renderer grouping and child settings, fluid pressure and timestep controls, and system
+**Cubemap Settings**. Runtime grids, GPU storage, scene references and benchmark data are not tuning controls.
+Function-driven values remain visible as read-only controls; exporting callbacks that capture external variables
+still requires supplying those external dependencies in the consuming application.

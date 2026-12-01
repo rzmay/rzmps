@@ -32,6 +32,7 @@ import {
   Boids,
   SpriteRenderer,
   MeshRenderer,
+  SurfaceRenderer, VolumeRenderer,
   LightRenderer,
   TrailRenderer,
   Collision,
@@ -116,6 +117,8 @@ export const DEFAULT_MODULE_FACTORIES = {
 export const DEFAULT_RENDERER_FACTORIES = {
   Sprite: () => new SpriteRenderer(),
   Mesh: () => new MeshRenderer(),
+  Surface: () => new SurfaceRenderer(),
+  Volume: () => new VolumeRenderer(),
   Light: () => new LightRenderer(),
   Trail: () => new TrailRenderer(),
 };

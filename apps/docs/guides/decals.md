@@ -1,10 +1,16 @@
 # Surface Decals
 
 `DecalRenderer` clips persistent geometry onto rigid scene meshes with Three.js `DecalGeometry`. Pass a material or a nonempty list of materials first
-and an optional options object. Each mark owns a material clone and geometry; your material, textures, and target
-geometry remain caller-owned. Standard Three.js materials work with WebGL and WebGPU rendering.
+and an optional options object. Marks retain independent clipped geometry, warp, tint, alpha and lifetime,
+while compatible marks share renderer-owned material and `THREE.BatchedMesh` storage. Your material, textures
+and target geometry remain caller-owned. Standard Three.js materials work with WebGL and WebGPU rendering.
 Each decal copies the hit mesh's `receiveShadow` setting at creation, so lit decal materials receive the same
 scene shadows as their surface.
+
+Warped marks are clipped to their exact texture-square footprint, avoiding transparent projector corners
+without changing the material or trimming partially transparent texture detail. Receiver transforms are
+shared during each update; unchanged instances avoid redundant matrix and color uploads. Moving surfaces
+and lifetime fades still update normally.
 
 ```ts
 import * as THREE from 'three';
@@ -23,10 +29,10 @@ const decals = new DecalRenderer(material, {
 ```
 
 Pass `[impact1, impact2, impact3]` to choose a complete material randomly for each mark. Normal, roughness, alpha, and AO maps
-stay paired because selection happens once before cloning the material. Repeated hits from the same particle can
+stay paired because template selection happens once before placing each mark. Repeated hits from the same particle can
 choose different templates. `materialIndex` optionally selects a zero-based index (a dynamic number); it is rounded down
 and clamped to the available range. Existing marks retain their selected template when composition callbacks change.
-Templates and textures remain caller-owned. This uses `StrictMultiple<THREE.Material>` and adds no GPU storage buffers.
+Templates and textures remain caller-owned. Template selection uses `StrictMultiple<THREE.Material>` and itself adds no GPU storage buffers.
 Ready image textures on the supplied materials upload once per Three.js renderer during normal updates,
 before a collision needs a new variant. Pending images are retried when ready; render-target textures stay under
 their producer's control. This requires no separate atlas initialization or loading API.
@@ -193,15 +199,15 @@ nodes.
 `inheritColor`, `inheritScale`, and `inheritAlpha` default to 1 and follow subsystem math: base multiplied by `lerp(1,
 particleValue, amount)`, component-wise for color and nonuniform scale. Zero and negative amounts retain the base value,
 matching subsystem handling. Half blends halfway, and one inherits fully. The material color, configured color, and
-inherited particle color multiply together. Each decal's material fades independently.
+inherited particle color multiply together. Each decal's batch alpha fades independently.
 
 `distanceAffectsSize` and `distanceAffectsOpacity` default to zero. Their multiplier is `lerp(1, proximity, amount)`,
 where `proximity = 1 - clamp(hit.distance / maxDistance, 0, 1)`. Zero is neutral and one gives full distance
 attenuation.
 
 `maxHits` limits selection per trigger. `maxDecals` instead limits active persistent marks (default 256). Insertion at
-capacity evicts the oldest mark and disposes its geometry and cloned material. Expiry, `clear`, reset, removal from the
-scene, and destruction also release owned resources. Pause freezes decal age; stopping without clearing lets marks
+capacity evicts the oldest mark and recycles its geometry/instance slot. Expiry disposes the clipped source geometry;
+shared batch storage stays available until clear/reset/destruction. Pause freezes decal age; stopping without clearing lets marks
 continue fading. Destruction unregisters callbacks. Renderer update/count LOD does not skip lifetime updates or
 lifecycle placement; tag filters still apply. Normal system simulation LOD and culling affect the system clock as usual.
 
@@ -216,7 +222,7 @@ Fixed direction vectors request position, rotation, normalized age, and elapsed 
 inherited. Arbitrary direction callbacks may inspect every particle field, so those request complete snapshots. Decal
 lifetimes still advance on each simulation update while a readback is in flight. Marks may appear after readback
 latency. GPU contacts currently lack mesh identity and search opposite the collision normal. Follow-up work: preserve
-GPU collision target identity for exact contact projection. Geometry clipping and material allocation remain CPU work;
+GPU collision target identity for exact contact projection. Geometry clipping and batch allocation remain CPU work;
 batching and deforming mesh projection are deferred.
 
 The [Splatter example](../examples/splatter.md) uses matte paintballs and long-lived collision marks that inherit color
@@ -257,6 +263,8 @@ the selected target mesh.
 `rotation` is additional roll in radians, default zero. A range such as `[-Math.PI, Math.PI]` is
 sampled independently per mark, including entry and exit marks from the same particle. The registered
 source frame uses the same roll as the geometry. Source particles are never rotated.
+Base roll is applied before `warp`: randomizing the texture orientation does not rotate the direction
+of a subsequent ray/velocity deformation. Rectangular projector dimensions are included in this mapping.
 
 Built-in event names are `spawn`, `death` and `collision`. `marks.onEvent('collision', callback)`
 selects the same trigger as `onCollision: callback`; an explicit onEvent entry takes precedence,
@@ -296,3 +304,206 @@ keeps foreground particles in front of surface decals as the camera moves; opaqu
 behind them. Three.js sorts Points and instanced batches as objects, not individual particles. Interleaving particles
 with decals on transparent, non-depth-writing surfaces still requires a more general transparency solution. Custom
 render/group orders must preserve the surface-decal-before-particle ordering.
+
+## Conditions, Projective Warps and Batches
+
+`condition` rejects source particles before grouping, children, direction sampling, raycasts or geometry allocation.
+It controls current source participation: an existing mark keeps its configured lifetime after its source becomes
+ineligible or dies. Supply a CPU predicate and its `conditionGPU` equivalent for native GPU processing, following
+module conditions; reusable helpers can attach the equivalent as `condition.gpu`. GPU predicates run before a compact
+source snapshot is copied/read back. CPU-only renderers can evaluate a CPU-only predicate after ordinary readback;
+GPU-native renderers require the shader equivalent. Predicates use the shared `ParticleCondition`/
+`ParticleGPUCondition` types; their context supplies `system`, and CPU contexts also supply `events` and `deltaTime`.
+
+```ts
+new DecalRenderer(material, {
+  condition: particle => particle.alpha > 0.3,
+  conditionGPU: particle => particle.alpha.greaterThan(0.3),
+  direction: DecalRenderer.Direction.Forward(),
+  hitSelection: DecalRenderer.Selection.Nearest,
+  warp: DecalRenderer.Warp.Combine(
+    DecalRenderer.Warp.FromRay(),
+    DecalRenderer.Warp.Scale(new THREE.Vector2(1.5, 0.8)),
+  ),
+});
+```
+
+Direction helpers live at `DecalRenderer.Direction.Forward/Intersect/Radial`; selection functions at
+`DecalRenderer.Selection.Nearest/Farthest/All/Random`. Selection functions are passed directly, not called as factories.
+The original direct shortcuts remain available.
+
+`warp` accepts a fixed `DecalWarp` or `(particle, ray, hit) => DecalWarp`. The ray is the actual world-space placement
+ray, including bounded movement segments. `scale` defaults to `(1,1)`, `rotation` to zero radians, and `skew` and
+`perspective` to `(0,0)`. Skew components are dimensionless shear coefficients. Coordinates are centered unit
+projector UVs. The forward matrix is `rotation * shear * scale * perspective`.
+`Warp.Scale`, `Rotate`, `Skew`, `Perspective` create fixed warps;
+`FromRay()`, `FromVelocity()`, `FromPoints(...)` and `Combine(...)` create samplers.
+`Combine(A,B)` applies **A then B**, composing matrices as `B*A`; it does not merge individual settings.
+
+`FromVelocity(maxStretch = 4, factor = 1)` stretches along incoming velocity projected onto the receiver.
+It preserves world-space speed, including the particle's speed multiplier and local simulation transform.
+The total extent along motion scales by `min(maxStretch, 1 + factor * tangentialSpeed)`.
+A projective deformation fixes the impact point and rear extent while progressively stretching and flaring the front.
+The rear half stays close to its original shape rather than stretching equally in both directions.
+The visible footprint is therefore off-center; existing projector coverage includes that forward extension without
+moving the collision hit. Its diagonal-safe denominator remains finite at the maximum stretch.
+Faster particles leave longer marks until the cap is reached. `factor = 0` disables velocity stretching.
+Stationary and perpendicular impacts remain unstretched. For example, `FromVelocity(3, 0.3)` allows up to
+threefold stretch, adding 0.3 to the length multiplier per world unit/second of motion along the surface.
+This keeps exact collision placement independent of the placement ray. Neither source velocity nor speed is modified.
+
+`FromPoints(from, to, maxStretch = 4, overlap = 1, stretchThreshold = 1)` fits the decal between the two world-space points,
+projected onto the receiver's tangent plane. It centers the footprint halfway between the points and
+preserves crosswise width. The fitted length is at least the original footprint's length in that direction.
+`stretchThreshold` is a nonnegative cutoff in decal widths. Its default of one leaves points within a
+full decal width unstretched. Use 0.5 to begin stretching beyond half a width, or zero to disable the
+cutoff so every nonzero tangent segment can stretch. Negative and nonfinite values fall back to one.
+The cutoff controls when stretching starts; `overlap` independently controls growth beyond it.
+The original footprint never shrinks.
+
+With the default threshold, points already covered cause no stretch, even with a large overlap multiplier.
+`overlap: 1.2` adds 20% to the extra length needed beyond the original footprint, extending equally beyond
+both ends; its minimum is one. For example, a one-unit footprint spanning a two-unit gap becomes 2.2
+units long; a half-unit gap leaves it one unit long.
+`maxStretch` caps the final length multiplier relative to the original footprint, so a restrictive cap can
+prevent covering a very large gap. Coincident points or motion only along the surface normal leave the
+footprint unchanged. Both vectors are read at placement time and remain unmodified:
+
+```js
+const previousPoint = new THREE.Vector3();
+const currentPoint = new THREE.Vector3();
+const warp = DecalRenderer.Warp.FromPoints(previousPoint, currentPoint, 4, 1.2);
+// At each collision, copy currentPoint into previousPoint, then copy the hit point into currentPoint.
+// Set both to the hit point on first contact or when changing receiver to avoid bridging separate surfaces.
+```
+
+`FromRay(maxStretch = 4)` stretches along the projected incoming ray. Perpendicular incidence stays identity; grazing incidence
+is capped by the same factory-local maximum. Custom warp samplers are not limited by either factory.
+Warps act in the unrolled receiver tangent frame after the base texture rotation. This keeps directional
+deformation aligned to incoming motion even when each mark has a different random roll.
+Three.js still clips the rectangular projector against the receiver. RZMPS fits and offsets that rectangle to the
+actual warped footprint and applies inverse homogeneous UV lookup in TSL/WebGL. The UV origin is adjusted on
+the CPU so the impact stays anchored without an extra shader attribute. Transparent excess is
+expected; no clipped receiver vertex is warped. Singular matrices and transforms with a pole through the footprint
+reject the mark safely. Texture transforms and ordinary normal/roughness maps continue through the material path.
+No atlas variants, texture baking, warp quantization or geometry union is involved.
+
+Batches split for incompatible template/shader/environment resources. Tint, opacity/fading, placement and warp vary
+inside the shared batch. Ordinary expiration recycles instance and geometry IDs; storage grows geometrically and
+compacts reclaimed ranges only when another geometry needs the space. Receiver-local geometry stays unchanged under
+rigid motion: instance matrices follow the receiver. Arbitrary skinned/deforming receiver attachment is not supported.
+`decals` exposes each record's `geometry`, `receiver`, `slot`, shared `mesh`, `color` and `renderedOpacity`.
+`batchDiagnostics` and benchmark gauges expose live decals, batches, reserved slots, live/reserved geometry vertices,
+growths and repacks. Shared material/storage remains reserved after the last mark expires and is released on clear.
+
+Three.js WebGL uses multidraw when supported. Its current WebGPU BatchedMesh backend still submits one draw command
+per visible geometry range; batching reduces scene objects, material duplication and CPU object submission, but does
+not imply one native WebGPU draw. This backend limitation is reported separately in the focused internal benchmarks.
+Transparent overdraw remains proportional to the actual overlapping marks.
+
+These operations are distinct: **grouping** maps N particles to fewer visual representatives; **conditions** select
+an eligible subset; **batching** preserves the same N individually shaped decals with shared objects/materials.
+
+## Coverage and Receiver-local Materials
+
+`unionCoverage: true` shades each covered fragment once per render pass. It requires a stencil-enabled
+renderer and offscreen targets, and reserves stencil bit **0x80**. Other stencil bits, color and depth
+are preserved. A shared reset draw runs at render order **-2**, followed by union batches at **-1**;
+custom render passes must preserve that order. Ordinary decals default to `unionCoverage: false`.
+Union batches in the same scene share coverage, so use consistent material responses within that group.
+
+`inheritMaterial: false` allows source-less overlays without material-copy atlases. Material composition
+callbacks can use `context.receiverPositionLocal` for procedural detail attached to the receiving mesh,
+independently of decal UVs and warps. `perturbNormal(height, geometricNormal, strength)` provides bounded
+height-gradient normal detail using the same construction as the liquid material.
+
+Radial contact directions share one scene-membership collection per projection. Dense ordinary meshes
+use a cached indirect CPU BVH for contact rays; rigid movement reuses it and position edits refit it.
+Caller-owned geometry indices and custom raycast functions are preserved.
+
+Dense-receiver projection also uses that cached acceleration to select triangles near the projector before
+calling Three.js `DecalGeometry`. Three.js still performs projection and clipping; warp coordinates and
+normals follow the same path as ordinary decals. The conservative query includes the warped footprint,
+projector depth and receiver transform, including nonuniform scale. Source triangle order is preserved.
+Small receivers use the direct Three.js path without building a BVH.
+
+Acceleration is shared across decal renderers using the same geometry, including separate burn/scorch
+layers. Rigid movement does not rebuild it. Position edits refit the tree when the attribute is marked
+`needsUpdate`; index or attribute replacement rebuilds it, and geometry disposal drops the cached entry.
+As with other Three.js geometry updates, in-place array edits must set the attribute's `needsUpdate` flag.
+First use still builds the CPU acceleration structure, so this reduces repeated dense-mesh projection cost
+rather than making initial setup free. Projection retains Three.js's full-geometry behavior independently
+of material groups or `drawRange`; raycasts continue respecting those settings.
+
+## Surface loss
+
+`surfaceLossPolicy` controls what happens when a receiver leaves the particle system's scene. Checks
+run during decal updates; hiding or reparenting a receiver within that scene does not count as loss.
+
+- `SurfaceLossPolicy.Destroy` (default) removes the mark, its spatial-query entry and its emission source.
+- `SurfaceLossPolicy.Reproject` casts from the last applied placement pose behind the old surface,
+  using `maxDistance`. A successful hit rebuilds the clipped footprint on that receiver while retaining
+  the decal's age, lifetime, appearance, warp and registered source identity. Placement callbacks are
+  not fired again. Source transforms and surface metadata follow the new receiver. A miss destroys it.
+- `SurfaceLossPolicy.None` preserves the detached receiver's decal until ordinary lifetime expiry,
+  including any registered emission source; this can leave floating marks.
+
+```js
+new DecalRenderer(material, { surfaceLossPolicy: SurfaceLossPolicy.Reproject, maxDistance: 4 });
+```
+
+## Distance-based decal paths
+
+Set `rateOverDistance` to the desired number of decals per world unit; zero (the default) keeps ordinary
+per-candidate placement. The first eligible hit starts the path and places a mark. Subsequent candidates
+accumulate traveled distance, including turns, and long segments insert intermediate placements at the
+requested spacing. Intermediate points are projected back onto the receiver for correct surface normals,
+UVs and material groups. Missing surface is skipped rather than registering marks in empty space.
+
+One path is shared by the renderer's particles. Changing receiver, changing the rate, or calling `clear()`
+starts a fresh path. Receiver-local candidate storage avoids emitting just because a receiver moves.
+Call `renderer.resetDistanceEmission()` when contact is interrupted, such as a beam expiring without a
+collision. It clears distance credit/history while retaining existing decals and their emission sources.
+The next valid hit starts a new stroke instead of interpolating across the gap. Custom warp history
+should be broken at the same time if it also connects successive marks.
+Travel includes all eligible candidate movement, including contact jitter from noisy particles.
+Use separate renderer instances for independent paths. `maxHits` still limits selected input hits;
+interpolation may generate several placements from one selected hit.
+
+`minDistance` remains an optional independent rejection rule against existing decals. Cancellation,
+duplicate rejection and `minDistance` do not refund a scheduled sample's distance credit. Placement
+callbacks run for each generated mark; their parameters contain that placement's position and normal,
+while collision-event data still describes the original collision. Intermediate material-copy samples
+use the actual projected receiver hit. Work scales with the requested number of placements.
+
+`decals` retains insertion order. Each instance's `position` is its original receiver-local placement
+point before offset or warp; transform it through `decal.receiver.matrixWorld` to anchor a custom warp
+to the previous actual mark, including marks inserted during a long segment.
+
+```js
+new DecalRenderer(material, { rateOverDistance: 8, onSpawn: false, onCollision: true });
+```
+
+## Persistent spacing and overlap queries
+
+`minDistance` is a scalar world-space distance. Its default **-1 disables spacing**; zero also leaves
+placement unrestricted. Finite values below -1 are rejected. Positive values reject a candidate strictly
+closer than that distance to a compatible retained mark; exactly the threshold is accepted. This check
+runs before persistent geometry/source allocation and never changes an existing mark. `maxDecals`
+independently limits total population; size/warp controls coverage, and emission rate controls attempts.
+The recent-contact `duplicateDistance`/`duplicateInterval` filter remains a separate time-window control.
+
+```ts
+const burns = new DecalRenderer(material, { minDistance: 0.2, maxDecals: 48 });
+const nearby = burns.queryDecals(receiver, worldPoint, radius, worldNormal);
+```
+
+The query returns live decals nearest first within an inclusive radius. Receiver-local hash buckets
+survive rigid movement; final distances account for world scale, including nonuniform transforms.
+Passing a normal filters opposite-facing and separated-sheet contacts. Spacing always applies this
+surface compatibility test. It is a local tangent/curvature approximation, not exact geodesic distance
+across arbitrary disconnected coplanar islands. Expiration, eviction and clearing remove index entries.
+
+The [Heat Laser](../examples/heatLaser.md) uses collision events to extend an overlapping mark's
+`lifetime`, leaving `age` unchanged. Its normalized age decreases naturally, driving both emissive
+appearance and persistent source output. Spacing remains independent of this demo-side event response.

@@ -260,6 +260,8 @@ function summarize({
   rendererType,
   simulationNodeBuilds,
   benchmarkMode,
+  report: fluidReport,
+  reportKey = 'gas',
 }) {
   const report = benchmarks.report();
   const metric = name => report.metrics[`benchmark/${name}`];
@@ -316,6 +318,7 @@ function summarize({
     spatialGridDiagnostics: system.__gridDiagnostics,
     dynamicSpatialDiagnostics: system.__dynamicSpatialDiagnostics,
     emitterInstanceDiagnostics: system.__emitterInstanceDiagnostics,
+    ...(fluidReport ? { [reportKey]: fluidReport() } : {}),
   };
 }
 

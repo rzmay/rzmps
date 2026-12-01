@@ -22,7 +22,31 @@
 autoExpand: boolean;
 ```
 
-Expands GPU bounds when live particles leave the configured volume. Defaults to true.
+Expands GPU bounds when live particles approach the configured volume. Defaults to true.
+
+***
+
+<a id="autoshrink"></a>
+
+### autoShrink
+
+```ts
+autoShrink: boolean;
+```
+
+Shrinks an oversized power-of-two volume after a stable delay. Defaults to true.
+
+***
+
+<a id="autovolumequality"></a>
+
+### autoVolumeQuality
+
+```ts
+autoVolumeQuality: boolean;
+```
+
+Automatically request quality changes independently of physical domain growth. Defaults to true.
 
 ***
 
@@ -35,6 +59,10 @@ bounds: Box3;
 ```
 
 Simulation-space bounds used to map positions to cells.
+
+#### Overrides
+
+[`SpatialGridOptions`](SpatialGridOptions.md).[`bounds`](SpatialGridOptions.md#bounds)
 
 ***
 
@@ -59,6 +87,30 @@ cellSubdivisions: number;
 ```
 
 Fine cell subdivisions inside each brick, expressed as a power-of-two depth.
+
+***
+
+<a id="centeredatorigin"></a>
+
+### centeredAtOrigin
+
+```ts
+centeredAtOrigin: boolean;
+```
+
+Legacy explicit-domain normalization. Automatic domains follow support instead of the origin.
+
+***
+
+<a id="cubicbounds"></a>
+
+### cubicBounds
+
+```ts
+cubicBounds: boolean;
+```
+
+Expands each axis to a shared side length. Defaults to false.
 
 ***
 
@@ -88,6 +140,23 @@ optional levels?: SpatialLevelsInput;
 
 ***
 
+<a id="maxbounds"></a>
+
+### maxBounds
+
+```ts
+maxBounds: number | Vector3;
+```
+
+Maximum physical extent per axis; a number applies to every axis. Defaults to Infinity.
+Adaptive growth rejects excess bricks rather than moving an opposite retained face.
+
+#### Overrides
+
+[`SpatialGridOptions`](SpatialGridOptions.md).[`maxBounds`](SpatialGridOptions.md#maxbounds)
+
+***
+
 <a id="maxquerysteps"></a>
 
 ### maxQuerySteps
@@ -97,6 +166,54 @@ maxQuerySteps: number;
 ```
 
 Zero means exact, unbounded traversal. A positive value explicitly truncates each query.
+
+***
+
+<a id="maxvolumequality"></a>
+
+### maxVolumeQuality
+
+```ts
+maxVolumeQuality: number;
+```
+
+Maximum quality reference side. Defaults to Infinity.
+
+#### Overrides
+
+[`SpatialGridOptions`](SpatialGridOptions.md).[`maxVolumeQuality`](SpatialGridOptions.md#maxvolumequality)
+
+***
+
+<a id="minbounds"></a>
+
+### minBounds
+
+```ts
+minBounds: number | Vector3;
+```
+
+Minimum physical extent per axis. Defaults to zero.
+
+#### Overrides
+
+[`SpatialGridOptions`](SpatialGridOptions.md).[`minBounds`](SpatialGridOptions.md#minbounds)
+
+***
+
+<a id="minvolumequality"></a>
+
+### minVolumeQuality
+
+```ts
+minVolumeQuality: number;
+```
+
+Minimum quality reference side. Defaults to two.
+
+#### Overrides
+
+[`SpatialGridOptions`](SpatialGridOptions.md).[`minVolumeQuality`](SpatialGridOptions.md#minvolumequality)
 
 ***
 
@@ -112,6 +229,18 @@ Expands normalized bounds to stable powers of two. Defaults to true.
 
 ***
 
+<a id="shrinkdelay"></a>
+
+### shrinkDelay
+
+```ts
+shrinkDelay: number;
+```
+
+Stable time expressed in 60 Hz frames before per-face shrinking. Defaults to 600.
+
+***
+
 <a id="timequality"></a>
 
 ### timeQuality
@@ -121,3 +250,15 @@ timeQuality: number;
 ```
 
 Rebuild frequency from greater than zero through one. Defaults to one.
+
+***
+
+<a id="volumequality"></a>
+
+### volumeQuality
+
+```ts
+volumeQuality: number;
+```
+
+Static quality reference side; cell width is this value divided by the subdivision resolution.

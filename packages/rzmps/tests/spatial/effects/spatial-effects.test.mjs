@@ -289,7 +289,13 @@ assert.equal(typeof SpatialEffectHelper, 'function');
     modifyGPU() {},
     bakedFieldResolution: 3,
   }, 1, 0.25, 4, 4);
+  const indices = effect.geometry.index.array.slice();
   effect.syncGPUTransform(system);
+  assert.deepEqual(
+    effect.geometry.index.array,
+    indices,
+    'baking a spatial effect must preserve triangle order used by other collision BVHs',
+  );
   const texture = effect._bakedFieldTexture;
   assert.ok(texture, 'non-analytic geometry should create a baked GPU influence field');
   effect.position.x = 4;

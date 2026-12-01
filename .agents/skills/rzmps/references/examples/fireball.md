@@ -121,12 +121,9 @@ const fireballRenderers = [
     alphaAffectsIntensity: true,
     brightness: 5,
     rangeMultiplier: 3,
-    lightOptions: {
-      color: '#ffae97',
-      intensity: 1,
-      distance: 8,
-      decay: 2,
-    },
+    color: '#ffae97',
+    distance: 8,
+    decay: 2,
   }),
 
   new DecalRenderer(scorchMaterial, {
@@ -157,7 +154,7 @@ connects the wave to the source without forcing it to copy the whole flame motio
 envelope soften the expanding shape. Keep this layer subtle enough that the background remains readable through it.
 
 
-[Source: system:2](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireball.js#L153)
+[Source: system:2](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireball.js#L150)
 
 ```js
 import { Curve } from 'curves';
@@ -243,7 +240,7 @@ emitters, modules and renderers above define its individual layers. Add the retu
 that root once per frame.
 
 
-[Source: system:assembly](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireball.js#L116)
+[Source: system:assembly](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireball.js#L113)
 
 ```js
 import { ParticleSystem } from '@rzmps/rzmps';
@@ -265,7 +262,7 @@ Connect the secondary behavior to the root with the relationships below. The roo
 inheritance and event filters decide when each layer starts and which source it follows.
 
 
-[Source: system:connections](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireball.js#L130)
+[Source: system:connections](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireball.js#L127)
 
 ```js
 import { Textures } from '@rzmps/rzmps';

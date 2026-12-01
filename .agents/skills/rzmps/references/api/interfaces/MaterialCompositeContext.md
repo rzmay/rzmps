@@ -44,12 +44,90 @@ Unperturbed, normalized view-space surface normal.
 
 ***
 
+<a id="receiverpositionlocal"></a>
+
+### receiverPositionLocal?
+
+```ts
+optional receiverPositionLocal?: string;
+```
+
+Decal fragment position in the receiving mesh's local frame, before batch/instance transforms.
+
+***
+
 <a id="sourceuv"></a>
 
 ### sourceUV
 
 ```ts
 sourceUV: string;
+```
+
+***
+
+<a id="surfacedeformation"></a>
+
+### surfaceDeformation?
+
+```ts
+optional surfaceDeformation?: string;
+```
+
+Frobenius norm of the local symmetric velocity gradient, in inverse seconds.
+
+***
+
+<a id="surfacespeed"></a>
+
+### surfaceSpeed?
+
+```ts
+optional surfaceSpeed?: string;
+```
+
+***
+
+<a id="surfacesupport"></a>
+
+### surfaceSupport?
+
+```ts
+optional surfaceSupport?: string;
+```
+
+Smooth isolated-to-bulk support metric in [0, 1].
+
+***
+
+<a id="surfacevelocity"></a>
+
+### surfaceVelocity?
+
+```ts
+optional surfaceVelocity?: string;
+```
+
+Reconstructed visual flow in simulation coordinates; available on surface geometry.
+
+***
+
+<a id="surfacevorticity"></a>
+
+### surfaceVorticity?
+
+```ts
+optional surfaceVorticity?: string;
+```
+
+***
+
+<a id="surfacevorticitymagnitude"></a>
+
+### surfaceVorticityMagnitude?
+
+```ts
+optional surfaceVorticityMagnitude?: string;
 ```
 
 ## Methods

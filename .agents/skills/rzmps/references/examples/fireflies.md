@@ -215,11 +215,8 @@ const glowRenderers = [
     // Light readback uses stored state; evaluate the same pulse curve explicitly for light intensity.
     alphaAffectsIntensity: false,
     brightness: t => 0.52 * Math.pow(Math.max(0, Math.sin(Math.PI * t)), 1.5),
-    lightOptions: {
-      distance: 1.1,
-      intensity: 1,
-      decay: 2,
-    },
+    distance: 1.1,
+    decay: 2,
   }),
 ];
 
@@ -298,7 +295,7 @@ Connect the secondary behavior to the root with the relationships below. The roo
 inheritance and event filters decide when each layer starts and which source it follows.
 
 
-[Source: system:connections](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireflies.js#L226)
+[Source: system:connections](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireflies.js#L223)
 
 ```js
 fireflies.addSubSystem(glow, {

@@ -14,6 +14,17 @@ export type MaterialChannel = keyof MaterialChannels;
 export type GPUMaterialChannels = MaterialChannels<Node<'vec3'>, Node<'float'>>;
 
 export interface MaterialCompositeContext {
+  /** Decal fragment position in the receiving mesh's local frame, before batch/instance transforms. */
+  receiverPositionLocal?: string;
+  /** Reconstructed visual flow in simulation coordinates; available on surface geometry. */
+  surfaceVelocity?: string;
+  surfaceSpeed?: string;
+  surfaceVorticity?: string;
+  surfaceVorticityMagnitude?: string;
+  /** Frobenius norm of the local symmetric velocity gradient, in inverse seconds. */
+  surfaceDeformation?: string;
+  /** Smooth isolated-to-bulk support metric in [0, 1]. */
+  surfaceSupport?: string;
   /** Unperturbed, normalized view-space surface normal. */
   geometricNormal: string;
   /** Product of available destination normal/roughness/metalness map alpha channels. */
@@ -25,6 +36,17 @@ export interface MaterialCompositeContext {
   function(name: string, source: string): void;
 }
 export interface MaterialCompositeGPUContext {
+  /** Decal fragment position in the receiving mesh's local frame, independent of projector UVs. */
+  receiverPositionLocal?: Node<'vec3'>;
+  /** Reconstructed visual flow in simulation coordinates; available on surface geometry. */
+  surfaceVelocity?: Node<'vec3'>;
+  surfaceSpeed?: Node<'float'>;
+  surfaceVorticity?: Node<'vec3'>;
+  surfaceVorticityMagnitude?: Node<'float'>;
+  /** Frobenius norm of the local symmetric velocity gradient, in inverse seconds. */
+  surfaceDeformation?: Node<'float'>;
+  /** Smooth isolated-to-bulk support metric in [0, 1]. */
+  surfaceSupport?: Node<'float'>;
   geometricNormal: Node<'vec3'>;
   destMapAlpha: Node<'float'>;
   sourceUV: Node<'vec2'>;

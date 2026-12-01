@@ -227,6 +227,7 @@ code {
   z-index: 10;
   box-sizing: border-box;
   min-width: 80px;
+  max-width: min(440px, calc(100vw - 12px));
   padding: 3px 6px;
   color: #00ff00;
   background: rgba(0, 0, 0, 0.9);
@@ -235,6 +236,22 @@ code {
   font-weight: 700;
   line-height: 15px;
   white-space: pre-line;
+}
+
+.particle-count-monitor__gpu {
+  color: #ffc66d;
+}
+
+.particle-count-monitor__simulation {
+  color: #70d6ff;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.particle-count-monitor__renderers {
+  color: #d2a3ff;
 }
 
 .preset-attribution {
@@ -330,7 +347,8 @@ code {
   position: absolute;
   left: 16px;
   bottom: 16px;
-  z-index: 10;
+  /* Code is an overlay, including when the project sidebar is open. */
+  z-index: 2100;
   box-sizing: border-box;
   width: min(760px, calc(100% - 32px));
   max-height: min(58vh, 620px);

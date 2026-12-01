@@ -102,12 +102,9 @@ export default async function firePreset() {
       alphaAffectsIntensity: true,
       brightness: 1.8,
       rangeMultiplier: 3,
-      lightOptions: {
-        color: '#ffb570',
-        intensity: 1,
-        distance: 8,
-        decay: 2,
-      },
+      color: '#ffb570',
+      distance: 8,
+      decay: 2,
     }),
 
     new DecalRenderer(scorchMaterial, {
@@ -226,7 +223,7 @@ function createHeatDistortion(alphaMap, distortionMap, options) {
   const heatDistortionRenderers = [
     new SpriteRenderer(Textures.Default, {
       alphaMap,
-      softParticleDistance: 2.5,
+      softParticleDistance: options.softParticleDistance ?? 2.5,
       materialOptions: {
         transmission: 1,
         distortionMap,

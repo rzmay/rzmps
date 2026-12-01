@@ -32,6 +32,23 @@ export interface GPUStorageBufferRenderer {
   backend?: unknown;
 }
 
+const storageLifetimes = new WeakMap<StorageBufferAttribute, WeakSet<GPUStorageBufferRenderer>>();
+
+/** Compute-only attributes have no geometry owner to release their native buffer on disposal. */
+export function bindStorageAttributeLifetime(renderer: GPUStorageBufferRenderer,
+  attribute: StorageBufferAttribute): void {
+  let owners = storageLifetimes.get(attribute);
+  if (!owners) storageLifetimes.set(attribute, owners = new WeakSet());
+  if (owners.has(renderer)) return;
+  owners.add(renderer);
+  const dispose = () => {
+    destroyStorageAttribute(renderer, attribute);
+    owners!.delete(renderer);
+    attribute.removeEventListener('dispose', dispose);
+  };
+  attribute.addEventListener('dispose', dispose);
+}
+
 export interface GPUReadbackRenderer extends GPUStorageBufferRenderer {
   getArrayBufferAsync(
     attribute: StorageBufferAttribute,
@@ -78,7 +95,9 @@ export function readPackedVec4(
 export function initializeStorageAttribute(
   renderer: GPUStorageBufferRenderer,
   attribute: StorageBufferAttribute,
+  upload = true,
 ): boolean {
+  bindStorageAttributeLifetime(renderer, attribute);
   const backend = renderer.backend as {
     isWebGPUBackend?: boolean;
     device?: {
@@ -118,7 +137,8 @@ export function initializeStorageAttribute(
         mappedAtCreation: false,
       });
       const chunkSize = 256 * 1024;
-      for (let offset = 0; offset < array.byteLength; offset += chunkSize) {
+      // Fresh WebGPU buffers are zero-initialized. New zero-filled capacity storage needs no CPU upload.
+      for (let offset = 0; upload && offset < array.byteLength; offset += chunkSize) {
         const length = Math.min(chunkSize, array.byteLength - offset);
         backend.device.queue.writeBuffer(
           buffer,
@@ -149,6 +169,16 @@ export function destroyStorageAttribute(
   } | undefined;
   if (backend?.has && !backend.has(attribute)) return;
   if (backend?.get && !backend.get(attribute).buffer) return;
+  // Invalidate Three's version/accounting cache as well as its native handle. Otherwise a reused
+  // attribute can look initialized to Bindings after its backend buffer has already been destroyed.
+  const attributes = (renderer as { _attributes?: {
+    has(attribute: StorageBufferAttribute): boolean;
+    delete(attribute: StorageBufferAttribute): unknown;
+  } } | undefined)?._attributes;
+  if (attributes?.has(attribute)) {
+    attributes.delete(attribute);
+    return;
+  }
   backend?.destroyAttribute?.(attribute);
 }
 
@@ -159,4 +189,33 @@ export function bitcastFloatToUint(value: Node<'float'>): Node<'uint'> {
 
 export function bitcastUintToFloat(value: Node<'uint'>): Node<'float'> {
   return uintBitsToFloat(value) as unknown as Node<'float'>;
+}
+
+/** Queue byte copies between Three-owned GPU storage buffers, without compiling migration shaders. */
+export function copyStorageAttributes(
+  renderer: GPUStorageBufferRenderer,
+  copies: readonly { source: StorageBufferAttribute; target: StorageBufferAttribute;
+    sourceOffset?: number; targetOffset?: number; byteLength?: number }[],
+): void {
+  const backend = renderer.backend as {
+    get(attribute: StorageBufferAttribute): { buffer: unknown };
+    device: { createCommandEncoder(): {
+      copyBufferToBuffer(source: unknown, sourceOffset: number,
+        target: unknown, targetOffset: number, size: number): void;
+      finish(): unknown;
+    }; queue: { submit(commands: unknown[]): void } };
+  };
+  const encoder = backend.device.createCommandEncoder();
+  for (const copy of copies) {
+    initializeStorageAttribute(renderer, copy.source);
+    initializeStorageAttribute(renderer, copy.target);
+    const size = copy.byteLength ?? copy.source.array.byteLength;
+    const from = copy.sourceOffset ?? 0, to = copy.targetOffset ?? 0;
+    if ([size, from, to].some(value => value < 0 || value % 4 !== 0)
+      || from + size > copy.source.array.byteLength || to + size > copy.target.array.byteLength) {
+      throw new RangeError('Storage migration must use aligned ranges within both attributes.');
+    }
+    encoder.copyBufferToBuffer(backend.get(copy.source).buffer, from, backend.get(copy.target).buffer, to, size);
+  }
+  backend.device.queue.submit([encoder.finish()]);
 }

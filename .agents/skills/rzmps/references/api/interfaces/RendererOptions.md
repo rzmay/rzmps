@@ -14,10 +14,12 @@
 
 ## Extended by
 
-- [`LightRendererOptions`](../Supporting-Types/interfaces/LightRendererOptions.md)
+- [`LightRendererOptions`](LightRendererOptions.md)
+- [`TrailRendererOptions`](TrailRendererOptions.md)
+- [`SurfaceRendererOptions`](SurfaceRendererOptions.md)
+- [`VolumeRendererOptions`](VolumeRendererOptions.md)
 - [`MeshRendererOptions`](../Supporting-Types/interfaces/MeshRendererOptions.md)
 - [`SpriteRendererOptions`](../Supporting-Types/interfaces/SpriteRendererOptions.md)
-- [`TrailRendererOptions`](../Supporting-Types/interfaces/TrailRendererOptions.md)
 
 ## Properties
 
@@ -54,6 +56,30 @@ compensation: CompensationMode;
 ```
 
 Visual approximation for population removed by system LOD. Defaults to none.
+
+***
+
+<a id="condition"></a>
+
+### condition?
+
+```ts
+optional condition?: RendererCondition;
+```
+
+Filters sources before grouping/children/work; existing persistent output keeps its own lifetime.
+
+***
+
+<a id="conditiongpu"></a>
+
+### conditionGPU?
+
+```ts
+optional conditionGPU?: ParticleGPUCondition;
+```
+
+TSL equivalent of condition, following Module.conditionGPU conventions.
 
 ***
 
@@ -94,6 +120,18 @@ optional eventScope?: EventScope;
 #### Inherited from
 
 [`EventReceiverOptions`](EventReceiverOptions.md).[`eventScope`](EventReceiverOptions.md#eventscope)
+
+***
+
+<a id="generatechildren"></a>
+
+### generateChildren
+
+```ts
+generateChildren: boolean;
+```
+
+Enables artistic and LOD child generation. Defaults to true.
 
 ***
 

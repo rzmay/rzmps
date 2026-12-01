@@ -28,7 +28,7 @@ new TrailRenderer(options?): TrailRenderer;
 
 ##### options?
 
-`Partial`\<[`TrailRendererOptions`](../Supporting-Types/interfaces/TrailRendererOptions.md)\> = `{}`
+`Partial`\<[`TrailRendererOptions`](../interfaces/TrailRendererOptions.md)\> = `{}`
 
 #### Returns
 
@@ -76,6 +76,8 @@ readonly benchmarks: Benchmarks;
 castShadow: boolean = false;
 ```
 
+Cast scene shadows where supported. Defaults to false.
+
 ***
 
 <a id="children"></a>
@@ -100,6 +102,8 @@ children: RendererChildrenOptions;
 colorOverLifetime: DynamicValue<ColorRepresentation>;
 ```
 
+Color multiplier over particle age. Defaults to white.
+
 ***
 
 <a id="colorovertrail"></a>
@@ -109,6 +113,8 @@ colorOverLifetime: DynamicValue<ColorRepresentation>;
 ```ts
 colorOverTrail: DynamicValue<ColorRepresentation>;
 ```
+
+Color multiplier over normalized trail length. Defaults to white.
 
 ***
 
@@ -126,6 +132,34 @@ compensation: CompensationMode;
 
 ***
 
+<a id="condition"></a>
+
+### condition?
+
+```ts
+optional condition?: RendererCondition;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`condition`](Renderer.md#condition)
+
+***
+
+<a id="conditiongpu"></a>
+
+### conditionGPU?
+
+```ts
+optional conditionGPU?: ParticleGPUCondition;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`conditionGPU`](Renderer.md#conditiongpu)
+
+***
+
 <a id="diewithparticles"></a>
 
 ### dieWithParticles
@@ -133,6 +167,8 @@ compensation: CompensationMode;
 ```ts
 dieWithParticles: boolean = true;
 ```
+
+Remove particle histories when their source dies. Defaults to true; Particle mode only.
 
 ***
 
@@ -175,6 +211,20 @@ optional executionContext?: EventExecutionContext;
 #### Inherited from
 
 [`Renderer`](Renderer.md).[`executionContext`](Renderer.md#executioncontext)
+
+***
+
+<a id="generatechildren"></a>
+
+### generateChildren
+
+```ts
+generateChildren: boolean;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`generateChildren`](Renderer.md#generatechildren)
 
 ***
 
@@ -224,6 +274,8 @@ groupingRadius: number;
 inheritParticleColor: boolean = true;
 ```
 
+Multiply trail vertex color/alpha by particle color/alpha. Defaults to true.
+
 ***
 
 <a id="lifetime"></a>
@@ -234,6 +286,8 @@ inheritParticleColor: boolean = true;
 lifetime: DynamicValue<number> = 1;
 ```
 
+Particle-mode history lifetime multiplier. Defaults to one times the particle lifetime.
+
 ***
 
 <a id="material"></a>
@@ -243,6 +297,8 @@ lifetime: DynamicValue<number> = 1;
 ```ts
 material: Material<MaterialEventMap> | Material<MaterialEventMap>[];
 ```
+
+Supplied material(s), otherwise a transparent double-sided MeshStandardMaterial with depthWrite false.
 
 ***
 
@@ -292,6 +348,8 @@ mesh: Mesh;
 minimumVertexDistance: number = 0.1;
 ```
 
+Retained interior vertex spacing in either mode. Defaults to 0.1; live endpoints can be closer.
+
 ***
 
 <a id="mode"></a>
@@ -301,6 +359,8 @@ minimumVertexDistance: number = 0.1;
 ```ts
 mode: TrailMode = TrailMode.Particle;
 ```
+
+Particle histories or shared ribbons. Defaults to Particle.
 
 ***
 
@@ -326,6 +386,8 @@ ratio: number;
 receiveShadow: boolean = false;
 ```
 
+Receive scene shadows where supported. Defaults to false.
+
 ***
 
 <a id="ribboncount"></a>
@@ -335,6 +397,8 @@ receiveShadow: boolean = false;
 ```ts
 ribbonCount: number = 1;
 ```
+
+Number of strands in Ribbon mode. Defaults to one.
 
 ***
 
@@ -346,6 +410,8 @@ ribbonCount: number = 1;
 sizeAffectsLifetime: boolean = false;
 ```
 
+Multiply particle-mode history lifetime by particle size. Defaults to false.
+
 ***
 
 <a id="sizeaffectswidth"></a>
@@ -355,6 +421,8 @@ sizeAffectsLifetime: boolean = false;
 ```ts
 sizeAffectsWidth: boolean = false;
 ```
+
+Multiply width by particle size. Defaults to false.
 
 ***
 
@@ -380,6 +448,8 @@ optional tags?: string[];
 texture: Texture;
 ```
 
+Explicit texture, supplied material map, or the built-in sprite texture (in that order).
+
 ***
 
 <a id="texturecopyquality"></a>
@@ -404,6 +474,20 @@ readonly textureCopyQuality: number;
 textureMode: TrailTextureMode = TrailTextureMode.Stretch;
 ```
 
+Longitudinal UV distribution. Defaults to Stretch.
+
+***
+
+<a id="texturestretch"></a>
+
+### textureStretch
+
+```ts
+textureStretch: TrailTextureStretch = TrailRenderer.TextureStretch.Linear;
+```
+
+Remaps texture-mode U at trail vertices. Defaults to TextureStretch.Linear.
+
 ***
 
 <a id="width"></a>
@@ -414,6 +498,8 @@ textureMode: TrailTextureMode = TrailTextureMode.Stretch;
 width: DynamicValue<number> = 1;
 ```
 
+Base trail width. Defaults to one.
+
 ***
 
 <a id="widthovertrail"></a>
@@ -423,6 +509,8 @@ width: DynamicValue<number> = 1;
 ```ts
 widthOverTrail: DynamicValue<number> = 1;
 ```
+
+Width multiplier over normalized trail length. Defaults to one.
 
 ***
 
@@ -437,6 +525,56 @@ readonly static CAPACITY: 1024 = 1024;
 #### Inherited from
 
 [`Renderer`](Renderer.md).[`CAPACITY`](Renderer.md#capacity)
+
+***
+
+<a id="texturestretch-1"></a>
+
+### TextureStretch
+
+```ts
+readonly static TextureStretch: object;
+```
+
+Reusable longitudinal UV mappings, independent of the material and rendering backend.
+
+#### Linear
+
+```ts
+Linear: (x) => number;
+```
+
+Preserve the coordinates produced by textureMode.
+
+##### Parameters
+
+###### x
+
+`number`
+
+##### Returns
+
+`number`
+
+#### CapLength()
+
+```ts
+CapLength(capLength): TrailTextureStretch;
+```
+
+Hold the texture's center slice over the body, mapping its two halves onto world-space end caps.
+Caps are limited to half the trail length, so short trails map the full texture continuously.
+Zero samples the center slice everywhere. Uses worldX rather than the texture mode's U.
+
+##### Parameters
+
+###### capLength
+
+`number`
+
+##### Returns
+
+[`TrailTextureStretch`](../type-aliases/TrailTextureStretch.md)
 
 ## Accessors
 
@@ -500,7 +638,7 @@ set gpuNative(value): void;
 
 #### Inherited from
 
-[`MaterialCopy`](MaterialCopy.md).[`gpuNative`](MaterialCopy.md#gpunative)
+[`VolumeRenderer`](VolumeRenderer.md).[`gpuNative`](VolumeRenderer.md#gpunative)
 
 ***
 
@@ -1006,6 +1144,62 @@ Clears batches and unsubscribes when a component is removed or its system is des
 
 ***
 
+<a id="prepareresources"></a>
+
+### prepareResources()
+
+```ts
+prepareResources(system, renderer): Promise<void>;
+```
+
+Prepare optional rendering pipelines without advancing particle or simulation state.
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+##### renderer
+
+`WebGPURenderer`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`prepareResources`](Renderer.md#prepareresources)
+
+***
+
+<a id="refresh"></a>
+
+### refresh()
+
+```ts
+refresh(system): void;
+```
+
+Refresh a CPU/readback renderer from its displayed state, without requesting new particles.
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+#### Returns
+
+`void`
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`refresh`](Renderer.md#refresh)
+
+***
+
 <a id="reset"></a>
 
 ### reset()
@@ -1023,6 +1217,50 @@ Restores transient backend state while retaining reusable rendering resources.
 #### Inherited from
 
 [`Renderer`](Renderer.md).[`reset`](Renderer.md#reset)
+
+***
+
+<a id="ribboncondition"></a>
+
+### RibbonCondition()
+
+```ts
+RibbonCondition(index): ParticleCondition;
+```
+
+Shortcut using this renderer's ribbon count. Does not support renderer children or grouping.
+
+#### Parameters
+
+##### index
+
+`number`
+
+#### Returns
+
+[`ParticleCondition`](../type-aliases/ParticleCondition.md)
+
+***
+
+<a id="ribbonconditiongpu"></a>
+
+### RibbonConditionGPU()
+
+```ts
+RibbonConditionGPU(index): ParticleGPUCondition;
+```
+
+GPU shortcut using this renderer's ribbon count. Does not support renderer children or grouping.
+
+#### Parameters
+
+##### index
+
+`number`
+
+#### Returns
+
+[`ParticleGPUCondition`](../type-aliases/ParticleGPUCondition.md)
 
 ***
 
@@ -1176,3 +1414,64 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 #### Inherited from
 
 [`Renderer`](Renderer.md).[`visibleSystems`](Renderer.md#visiblesystems)
+
+***
+
+<a id="ribboncondition-1"></a>
+
+### RibbonCondition()
+
+```ts
+static RibbonCondition(ribbonCount, index): ParticleCondition;
+```
+
+Selects a zero-based ribbon using stable particle identity, independent of population ordering/deaths.
+
+#### Parameters
+
+##### ribbonCount
+
+`number`
+
+##### index
+
+`number`
+
+#### Returns
+
+[`ParticleCondition`](../type-aliases/ParticleCondition.md)
+
+#### Remarks
+
+GPU snapshots use slot/generation identity; CPU-only IDs use a stable hash. Renderer children
+and grouping change the rendered population, so this helper does not support either.
+
+***
+
+<a id="ribbonconditiongpu-1"></a>
+
+### RibbonConditionGPU()
+
+```ts
+static RibbonConditionGPU(ribbonCount, index): ParticleGPUCondition;
+```
+
+GPU counterpart of RibbonCondition, using the same slot/generation identity rule.
+
+#### Parameters
+
+##### ribbonCount
+
+`number`
+
+##### index
+
+`number`
+
+#### Returns
+
+[`ParticleGPUCondition`](../type-aliases/ParticleGPUCondition.md)
+
+#### Remarks
+
+Does not support renderer children or grouping. CPU trail geometry can still use GPU readback.

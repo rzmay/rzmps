@@ -40,12 +40,90 @@ geometricNormal: Node<"vec3">;
 
 ***
 
+<a id="receiverpositionlocal"></a>
+
+### receiverPositionLocal?
+
+```ts
+optional receiverPositionLocal?: Node<"vec3">;
+```
+
+Decal fragment position in the receiving mesh's local frame, independent of projector UVs.
+
+***
+
 <a id="sourceuv"></a>
 
 ### sourceUV
 
 ```ts
 sourceUV: Node<"vec2">;
+```
+
+***
+
+<a id="surfacedeformation"></a>
+
+### surfaceDeformation?
+
+```ts
+optional surfaceDeformation?: Node<"float">;
+```
+
+Frobenius norm of the local symmetric velocity gradient, in inverse seconds.
+
+***
+
+<a id="surfacespeed"></a>
+
+### surfaceSpeed?
+
+```ts
+optional surfaceSpeed?: Node<"float">;
+```
+
+***
+
+<a id="surfacesupport"></a>
+
+### surfaceSupport?
+
+```ts
+optional surfaceSupport?: Node<"float">;
+```
+
+Smooth isolated-to-bulk support metric in [0, 1].
+
+***
+
+<a id="surfacevelocity"></a>
+
+### surfaceVelocity?
+
+```ts
+optional surfaceVelocity?: Node<"vec3">;
+```
+
+Reconstructed visual flow in simulation coordinates; available on surface geometry.
+
+***
+
+<a id="surfacevorticity"></a>
+
+### surfaceVorticity?
+
+```ts
+optional surfaceVorticity?: Node<"vec3">;
+```
+
+***
+
+<a id="surfacevorticitymagnitude"></a>
+
+### surfaceVorticityMagnitude?
+
+```ts
+optional surfaceVorticityMagnitude?: Node<"float">;
 ```
 
 ## Methods

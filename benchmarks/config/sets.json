@@ -20,6 +20,8 @@
     "modules": { "include": [{ "feature": "^modules" }] },
     "collision": { "include": [{ "feature": "^collision" }] },
     "events": { "include": [{ "feature": "^(events|lifecycle)" }] },
-    "runtime": { "include": [{ "feature": "^runtime" }] }
+    "runtime": { "include": [{ "feature": "^runtime" }] },
+    "gas": { "include": [{ "feature": "^simulation/gas$" }] },
+    "liquid": { "include": [{ "feature": "^simulation/liquid$" }] }
   }
 }

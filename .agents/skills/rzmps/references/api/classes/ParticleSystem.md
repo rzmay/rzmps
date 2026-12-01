@@ -144,6 +144,18 @@ inheritVelocity: number;
 
 ***
 
+<a id="initialcapacity"></a>
+
+### initialCapacity
+
+```ts
+initialCapacity: number = GlobalSettings.GPU_INITIAL_BUFFER_SIZE;
+```
+
+Starting GPU slot reserve; rounded/capped on allocation without creating particles.
+
+***
+
 <a id="livecubemap"></a>
 
 ### liveCubemap
@@ -449,6 +461,40 @@ Squared camera distance used for component LOD; explicit advancement refreshes i
 ##### Returns
 
 `number`
+
+***
+
+<a id="capacitygrowththreshold"></a>
+
+### capacityGrowthThreshold
+
+#### Get Signature
+
+```ts
+get capacityGrowthThreshold(): number;
+```
+
+Estimated GPU population fraction that starts background capacity preparation; defaults to 1.
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set capacityGrowthThreshold(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
 
 ***
 
@@ -1063,12 +1109,12 @@ set simulationSpace(value): void;
 #### Get Signature
 
 ```ts
-get simulationSpaceTransform(): Matrix4 | Object3D<Object3DEventMap> | null;
+get simulationSpaceTransform(): Object3D<Object3DEventMap> | Matrix4 | null;
 ```
 
 ##### Returns
 
-`Matrix4` \| `Object3D`\<`Object3DEventMap`\> \| `null`
+`Object3D`\<`Object3DEventMap`\> \| `Matrix4` \| `null`
 
 #### Set Signature
 
@@ -1080,7 +1126,7 @@ set simulationSpaceTransform(value): void;
 
 ###### value
 
-`Matrix4` \| `Object3D`\<`Object3DEventMap`\> \| `null`
+`Object3D`\<`Object3DEventMap`\> \| `Matrix4` \| `null`
 
 ##### Returns
 
@@ -1346,21 +1392,7 @@ bindParticleSource(particle, source?): void;
 
 ##### source?
 
-`Readonly`\<`Pick`\<[`Particle`](Particle.md),
-  \| `"time"`
-  \| `"alpha"`
-  \| `"id"`
-  \| `"realtime"`
-  \| `"color"`
-  \| `"position"`
-  \| `"scale"`
-  \| `"rotation"`
-  \| `"velocity"`
-  \| `"mass"`
-  \| `"distortionStrength"`
-  \| `"tags"`
-  \| `"lifetime"`
-  \| `"alive"`\>\>
+[`SubSystemSource`](../type-aliases/SubSystemSource.md)
 
 #### Returns
 
@@ -1544,6 +1576,26 @@ Returns the stable parent-before-child GPU subsystem schedule.
 
 ***
 
+<a id="getgpufiltertagmask"></a>
+
+### getGPUFilterTagMask()
+
+```ts
+getGPUFilterTagMask(tags): number | undefined;
+```
+
+#### Parameters
+
+##### tags
+
+`string`[] \| `undefined`
+
+#### Returns
+
+`number` \| `undefined`
+
+***
+
 <a id="getgpurenderertagmask"></a>
 
 ### getGPURendererTagMask()
@@ -1561,6 +1613,80 @@ getGPURendererTagMask(tags): number | undefined;
 #### Returns
 
 `number` \| `undefined`
+
+***
+
+<a id="getmodules"></a>
+
+### getModules()
+
+#### Call Signature
+
+```ts
+getModules<T>(type, tags?): T[];
+```
+
+Finds modules by constructor (including subclasses) or the presence of all requested members.
+Includes dependents before their owners, preserves attachment order, and returns each instance once.
+Optional tags select overlapping modules; null/undefined tags on either side match all.
+Does not search subsystem particle systems. Structural queries check presence, not member types;
+supply the interface type and its identifying members explicitly because interfaces are erased.
+
+##### Type Parameters
+
+<a id="t"></a>
+
+###### T
+
+`T` *extends* [`Module`](Module.md)
+
+##### Parameters
+
+###### type
+
+(...`args`) => `T`
+
+###### tags?
+
+`string`[] \| `null`
+
+##### Returns
+
+`T`[]
+
+#### Call Signature
+
+```ts
+getModules<T>(type, tags?): (Module & T)[];
+```
+
+Finds modules by constructor (including subclasses) or the presence of all requested members.
+Includes dependents before their owners, preserves attachment order, and returns each instance once.
+Optional tags select overlapping modules; null/undefined tags on either side match all.
+Does not search subsystem particle systems. Structural queries check presence, not member types;
+supply the interface type and its identifying members explicitly because interfaces are erased.
+
+##### Type Parameters
+
+<a id="t-1"></a>
+
+###### T
+
+`T`
+
+##### Parameters
+
+###### type
+
+((...`args`) => `T`) \| readonly (keyof `T`)[]
+
+###### tags?
+
+`string`[] \| `null`
+
+##### Returns
+
+([`Module`](Module.md) & `T`)[]
 
 ***
 
@@ -1686,21 +1812,7 @@ getSourceEmissionFrame(source?): Matrix4 | undefined;
 
 ##### source?
 
-`Readonly`\<`Pick`\<[`Particle`](Particle.md),
-  \| `"time"`
-  \| `"alpha"`
-  \| `"id"`
-  \| `"realtime"`
-  \| `"color"`
-  \| `"position"`
-  \| `"scale"`
-  \| `"rotation"`
-  \| `"velocity"`
-  \| `"mass"`
-  \| `"distortionStrength"`
-  \| `"tags"`
-  \| `"lifetime"`
-  \| `"alive"`\>\>
+[`SubSystemSource`](../type-aliases/SubSystemSource.md)
 
 #### Returns
 
@@ -1868,6 +1980,29 @@ Freezes emission and simulation while playing; propagates to subsystems and opti
 
 ***
 
+<a id="prepare"></a>
+
+### prepare()
+
+```ts
+prepare(renderer?): Promise<void>;
+```
+
+Allocate/compile component resources without emitting, advancing time, or dispatching simulation work.
+The renderer must already be initialized. Ordinary update remains valid without this optional call.
+
+#### Parameters
+
+##### renderer?
+
+`WebGPURenderer` = `...`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
 <a id="registeremissionsource"></a>
 
 ### registerEmissionSource()
@@ -1997,6 +2132,28 @@ Detaches a renderer and destroys its owned rendering resources.
 #### Returns
 
 `this`
+
+***
+
+<a id="removerendererobject"></a>
+
+### removeRendererObject()
+
+```ts
+removeRendererObject(object): void;
+```
+
+Detaches a renderer-owned object from this particle system.
+
+#### Parameters
+
+##### object
+
+`Object3D`
+
+#### Returns
+
+`void`
 
 ***
 
@@ -2253,6 +2410,30 @@ updateBoundingBox(): void;
 ```
 
 Recomputes particle bounds used by spatial processing and renderer helpers.
+
+#### Returns
+
+`void`
+
+***
+
+<a id="updaterenderers"></a>
+
+### updateRenderers()
+
+```ts
+updateRenderers(children?): void;
+```
+
+Refresh renderer configuration against the last particle/field state, without advancing time.
+Rebuilds affected renderer pipelines as needed. Paused display updates call this automatically.
+Does not rerun simulation or transient modules, emit particles, or perform a scene render.
+
+#### Parameters
+
+##### children?
+
+`boolean` = `true`
 
 #### Returns
 

@@ -1,5 +1,6 @@
 import { BenchmarkMetricType } from '../../enums/BenchmarkMetricType';
 import Benchmarks from '../../core/Benchmarks';
+import { setParticleGPUIdentity } from '../../core/particleIdentity.utils';
 import type { GPUEventBatch } from '../../events/gpu/SharedGPUEventBatch';
 import type { GPUEventPayload } from '../../events/events.utils';
 import type { Tag } from '../../types/tag.types';
@@ -435,6 +436,8 @@ export class GPUParticleRenderContext {
 
 /** Accesses the compact particle attributes consumed by renderer compute/material nodes. */
 export class GPUParticleRenderStorage {
+  /** Optional original simulation identity for compact renderer selections. */
+  sourceIndex?: (index: Node<'uint'>) => Node<'uint'>;
   appearance(index: Node<'uint'>, row: number): Node<'vec4'> {
     return renderFloatElement(this.floatStorage, ParticleRenderFloatSlot.MaterialCopy + row, index);
   }
@@ -453,11 +456,11 @@ export class GPUParticleRenderStorage {
   }
 
   identity(index: Node<'uint'>): Node<'uvec2'> {
-    if (!this.hierarchy) return uvec2(index, this.createStateNode(index).z);
+    if (!this.hierarchy) return uvec2(this.sourceIndex?.(index) ?? index, this.createStateNode(index).z);
     const { mapping, originalCount, lodStart } = this.hierarchy;
     const parent = this.parentIndex(index);
     const root = this.parentIndex(parent);
-    const rootId = uvec2(root, this.createStateNode(root).z);
+    const rootId = uvec2(this.sourceIndex?.(root) ?? root, this.createStateNode(root).z);
     const derive = (id: Node<'uvec2'>, at: Node<'uint'>) => {
       const mappingIndex = at.greaterThanEqual(originalCount).select(at, originalCount).sub(originalCount);
       const ordinal = mapping.element(mappingIndex).y;
@@ -525,7 +528,7 @@ export class GPUParticleRenderStorage {
     vectors.rotation.assign(particle.rotation);
     vectors.scale.assign(particle.scale);
     vectors.color.assign(particle.color);
-    vectors.velocity.assign(particle.velocity);
+    vectors.velocity.assign(particle.velocity.mul(particle.speed));
     scalars.contribution.assign(float(1));
     scalars.alpha.assign(particle.alpha);
     scalars.distortionStrength.assign(particle.distortionStrength);
@@ -635,6 +638,20 @@ export class GPUParticleBufferState {
     this.count = Math.max(this.count, Math.min(Math.floor(count), this.capacity));
   }
 
+  /** Adopt prepared backing while preserving the live state identity used by modules to detect reset. */
+  adoptStorage(prepared: GPUParticleBufferState): void {
+    this.capacity = prepared.capacity;
+    this.count = prepared.count;
+    this.version = prepared.version;
+    this.floatData = prepared.floatData;
+    this.uintData = prepared.uintData;
+    this.attributes = prepared.attributes;
+    this.storage = prepared.storage;
+    this.particle = prepared.particle;
+    this.alive = prepared.alive;
+    this.tagMask = prepared.tagMask;
+  }
+
   grow(renderer: GPUStorageBufferRenderer, requestedCapacity: number): boolean {
     const nextCapacity = Math.max(this.capacity, Math.floor(requestedCapacity));
     if (nextCapacity <= this.capacity) return false;
@@ -703,9 +720,12 @@ export class GPUParticleBufferState {
 
   /** Full synchronization path; selective readback is pooled by ParticleSystem separately. */
   async readback(renderer: GPUReadbackRenderer, particles: Particle[]): Promise<void> {
+    const count = Math.min(this.count, particles.length);
+    if (!count) return;
+    // Compact render selections can be far smaller than their reserved storage capacity.
     const [floatBuffer, uintBuffer] = await Promise.all([
-      renderer.getArrayBufferAsync(this.attributes.floatData),
-      renderer.getArrayBufferAsync(this.attributes.uintData),
+      renderer.getArrayBufferAsync(this.attributes.floatData, null, 0, count * FLOAT_SLOT_COUNT * 16),
+      renderer.getArrayBufferAsync(this.attributes.uintData, null, 0, count * UINT_SLOT_COUNT * 16),
     ]);
 
     this.floatData.set(new Float32Array(floatBuffer).subarray(0, this.floatData.length));
@@ -738,6 +758,7 @@ export class GPUParticleBufferState {
       particle.time = readScalar(this.floatData, index, ParticleFloatSlot.AngularVelocityTime);
       particle.realtime = readScalar(this.floatData, index, ParticleFloatSlot.ScalarVelocityRealtime);
       particle.alive = this.uintData[stateOffset(index)] !== 0;
+      setParticleGPUIdentity(particle, index, this.uintData[stateOffset(index) + 2]);
       particle.lodPriority = this.uintData[stateOffset(index) + 3] / 4294967296;
       particle.materialCopy.fromArray(this.floatData, packedOffset(index, ParticleFloatSlot.MaterialCopy));
       particle.materialCopyU.fromArray(this.floatData, packedOffset(index, ParticleFloatSlot.MaterialCopyU));
@@ -813,12 +834,15 @@ export class GPUParticleBufferState {
     sourceWords.set(source ? [source.slot, source.generation, 2, 2] : [0, 0, 0, 0]);
     particle.writeMaterialCopy(this.floatData, packedOffset(index, ParticleFloatSlot.MaterialCopy));
 
+    const generation = generationForParticle?.(particle, index) ?? 0;
+    setParticleGPUIdentity(particle, index, generation);
+
     writeState(
       this.uintData,
       index,
       particle.alive ? 1 : 0,
       tagMaskForParticle?.(particle) ?? 0,
-      generationForParticle?.(particle, index) ?? 0,
+      generation,
       particle.lodPriority,
     );
   }

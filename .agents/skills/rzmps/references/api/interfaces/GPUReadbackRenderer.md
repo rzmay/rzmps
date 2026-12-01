@@ -12,6 +12,10 @@
 
 - [`GPUStorageBufferRenderer`](GPUStorageBufferRenderer.md)
 
+## Extended by
+
+- [`ParticleSpatialGridRenderer`](../Supporting-Types/interfaces/ParticleSpatialGridRenderer.md)
+
 ## Properties
 
 <a id="backend"></a>

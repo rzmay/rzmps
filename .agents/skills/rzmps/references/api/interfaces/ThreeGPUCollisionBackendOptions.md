@@ -164,6 +164,18 @@ Explicit static collision membership; supplying an empty list deliberately exclu
 
 ***
 
+<a id="sweptmotion"></a>
+
+### sweptMotion?
+
+```ts
+optional sweptMotion?: boolean;
+```
+
+Retains rigid transform history for explicit queryMovingCapsule calls. Defaults to false.
+
+***
+
 <a id="updatepolicy"></a>
 
 ### updatePolicy?

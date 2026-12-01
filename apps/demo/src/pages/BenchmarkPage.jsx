@@ -39,6 +39,7 @@ function BenchmarkScene({ onComplete, onProgress }) {
       try {
         await gl.backend.device.queue.onSubmittedWorkDone();
       } finally {
+        await active.current?.cleanup?.();
         active.current?.system.destroy();
         active.current?.sceneObjects?.forEach(object => object.removeFromParent());
         active.current = null;
@@ -106,6 +107,7 @@ function BenchmarkScene({ onComplete, onProgress }) {
     if (active.current?.system) {
       // Case transitions are outside measurement; reclaim storage only after queued work completes.
       await gl.backend.device.queue.onSubmittedWorkDone();
+      await active.current.cleanup?.();
       active.current.system.destroy();
       active.current.sceneObjects?.forEach(object => object.removeFromParent());
       active.current = null;
@@ -166,6 +168,16 @@ function BenchmarkScene({ onComplete, onProgress }) {
     };
 
     scene.add(system);
+    try {
+      await nextCase.prepare?.(system, gl, scene, camera);
+    } catch (error) {
+      await gl.backend.device.queue.onSubmittedWorkDone();
+      try { await nextCase.cleanup?.(); } finally {
+        system.destroy();
+        sceneObjects.forEach(object => object.removeFromParent());
+      }
+      throw error;
+    }
     active.current = {
       ...nextCase,
       system,
@@ -209,12 +221,14 @@ function BenchmarkScene({ onComplete, onProgress }) {
         : (active.current.system.__rzmpsBenchmarkComputeDispatches ?? gl.__rzmpsBenchmarkComputeDispatches ?? 0);
     const simulationDispatchesBefore = active.current.system.__rzmpsBenchmarkSimulationDispatches ?? 0;
     const renderOutputDispatchesBefore = active.current.system.__rzmpsBenchmarkRenderOutputDispatches ?? 0;
-    active.current.beforeUpdate?.(active.current.system, frameStart - active.current.phaseStartedAt);
+    active.current.beforeUpdate?.(active.current.system, frameStart - active.current.phaseStartedAt,
+      active.current.phase);
     try {
       updateBenchmarkSystem(active.current.system, benchmarkOptions.simulationClock);
     } catch (error) {
       fail(error);
     }
+    active.current.afterUpdate?.();
     const simulationNode = active.current.system.gpuSimulation._gpuSimulationComputeCache?.node;
     if (simulationNode && !active.current.simulationNodes.has(simulationNode)) {
       active.current.simulationNodes.add(simulationNode);
@@ -292,25 +306,27 @@ function BenchmarkScene({ onComplete, onProgress }) {
           ),
         );
       }
-      try {
-        active.current.validate?.(active.current.system);
-        active.current.benchmarks.assert(active.current.assertions ?? []);
-      } catch (error) {
-        fail(error);
-      }
-      results.current.push(summarize(active.current));
-      active.current.benchmarks.stop();
-      window.__RZMPS_BENCHMARK_RESULTS__ = [...results.current];
-      gl.info.reset();
-      void startNextCase().catch(error => {
-        setTimeout(() => fail(error));
-      });
+      const completed = active.current;
+      completed.phase = 'finalizing';
+      setFrameloop('never');
+      // Finish this callback's scene render before checkpoint readbacks. They are not measured frames.
+      void Promise.resolve().then(async () => {
+        completed.benchmarks.stop();
+        await completed.validate?.(completed.system);
+        completed.benchmarks.assert(completed.assertions ?? []);
+        results.current.push(summarize(completed));
+        window.__RZMPS_BENCHMARK_RESULTS__ = [...results.current];
+        gl.info.reset();
+        await startNextCase();
+      }).catch(error => { setTimeout(() => fail(error)); });
     }
   });
 
   // R3F's default render follows the update callback; profiling preserves that ordering and timestep.
   useFrame((_state, delta) => {
-    profileRenderer(active.current?.benchmarks, gl, () => gl.render(scene, camera), delta * 1000);
+    const current = active.current;
+    profileRenderer(current?.benchmarks, gl, () => gl.render(scene, camera), delta * 1000);
+    current?.afterRender?.(current.system, gl);
   }, 1);
 
   return null;

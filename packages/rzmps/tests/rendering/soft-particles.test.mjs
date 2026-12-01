@@ -51,7 +51,7 @@ for (const material of ['unlit', 'lit']) {
       sprite.destroy();
       assert.equal(disposed, 0, 'destroying one sprite must not dispose the shared scene depth');
     } finally {
-      for (const data of captures) { data.target.dispose(); data.material.dispose(); }
+      for (const data of captures) { data.target.dispose(); }
     }
   });
 }
@@ -88,7 +88,6 @@ test('interrupted or minimized depth captures recover on the next update', () =>
   } finally {
     sprite.destroy();
     data.target.dispose();
-    data.material.dispose();
     previous.dispose();
     originalOverride.dispose();
   }

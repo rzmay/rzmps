@@ -51,6 +51,18 @@ assert.deepEqual(renderer.output.slice(1).map(p => p.position.toArray()), offset
 assert.deepEqual(root.scale.toArray(), [2, 3, 4]);
 assert.equal(root.alpha, 0.8);
 
+const disabled = new Capture({ generateChildren: false, children: { count: () => {
+  throw new Error('Disabled children must not evaluate counts');
+} }, compensation: CompensationMode.Children });
+s.quality = 0.5;
+disabled.update([root], s);
+assert.deepEqual(disabled.output, [root]);
+assert.equal(disabled.renderedChildCount, 0);
+disabled.compensation = CompensationMode.Size;
+disabled.update([root], s);
+assert.ok(Math.abs(disabled.output[0].scale.x - root.scale.x * Math.sqrt(2)) < 1e-12);
+s.quality = 1;
+
 // Radial curves use independent deterministic random streams and configurable easing.
 const radial = new Capture({ children: { count: 1, radius: 3, scale: [1, 0], alpha: [0, 1], radialFalloff: t => t * t } });
 radial.update([root], s);
@@ -256,6 +268,12 @@ trails.reset(); trails.destroy();
 // Known TSL constants use their real count; opaque expressions reserve the
 // device-bounded aggregate arena without assuming a per-parent count ceiling.
 class GPUCapture extends Capture { _updateGPU(buffers) { this.buffers = buffers; } }
+const noChildrenGPU = new GPUCapture({ generateChildren: false, children: { count: 1000 },
+  compensation: CompensationMode.Children });
+noChildrenGPU._gpuChildren.prepare = () => { throw new Error('Disabled children must skip GPU allocation'); };
+noChildrenGPU.updateGPU(buffers, s);
+assert.equal(noChildrenGPU.buffers, buffers);
+assert.equal(noChildrenGPU.renderedChildCount, 0);
 const gpuSystem = system();
 gpuSystem._renderer = { compute() {}, backend: { device: { limits: { maxStorageBufferBindingSize: 1048576 } } } };
 const inactiveCompensationGPU = new GPUCapture({ compensation: CompensationMode.Children });
@@ -275,6 +293,11 @@ assert.equal(constantGPU.renderedChildCount, 0, 'GPU count is asynchronous');
 await new Promise(resolve => setImmediate(resolve));
 assert.equal(constantGPU.renderedChildCount, 7, 'Count includes artistic and LOD children');
 assert.equal(childCounterReads, 1, 'Repeated reads reuse throttled diagnostics');
+constantGPU.generateChildren = false;
+constantGPU.updateGPU(buffers, gpuSystem);
+assert.equal(constantGPU.buffers, buffers, 'Runtime disable bypasses the cached expanded view');
+assert.equal(constantGPU.renderedChildCount, 0);
+constantGPU.generateChildren = true;
 constantGPU.children.count = 0;
 constantGPU.updateGPU(buffers, gpuSystem);
 assert.equal(constantGPU.renderedChildCount, 0, 'Disabling children hides the cached GPU count immediately');

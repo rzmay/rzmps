@@ -224,11 +224,8 @@ const sparklesRenderers = [
     alphaAffectsIntensity: true,
     brightness: 50,
     rangeMultiplier: 5,
-    lightOptions: {
-      intensity: 1,
-      distance: 8,
-      decay: 2,
-    },
+    distance: 8,
+    decay: 2,
   }),
 ];
 
@@ -278,7 +275,7 @@ Connect the secondary behavior to the root with the relationships below. The roo
 inheritance and event filters decide when each layer starts and which source it follows.
 
 
-[Source: system:connections](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireworks.js#L271)
+[Source: system:connections](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireworks.js#L268)
 
 ```js
 fireworks.addSubSystem(smoke, {
@@ -290,7 +287,7 @@ fireworks.addSubSystem(smoke, {
 ```
 
 
-[Source: system:connections](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireworks.js#L280)
+[Source: system:connections](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fireworks.js#L277)
 
 ```js
 fireworks.addSubSystem(sparkles, {

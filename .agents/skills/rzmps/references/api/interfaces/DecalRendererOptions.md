@@ -74,6 +74,38 @@ Visual approximation for population removed by system LOD. Defaults to none.
 
 ***
 
+<a id="condition"></a>
+
+### condition?
+
+```ts
+optional condition?: RendererCondition;
+```
+
+Filters sources before grouping/children/work; existing persistent output keeps its own lifetime.
+
+#### Inherited from
+
+[`RendererOptions`](RendererOptions.md).[`condition`](RendererOptions.md#condition)
+
+***
+
+<a id="conditiongpu"></a>
+
+### conditionGPU?
+
+```ts
+optional conditionGPU?: ParticleGPUCondition;
+```
+
+TSL equivalent of condition, following Module.conditionGPU conventions.
+
+#### Inherited from
+
+[`RendererOptions`](RendererOptions.md).[`conditionGPU`](RendererOptions.md#conditiongpu)
+
+***
+
 <a id="continuousrate"></a>
 
 ### continuousRate
@@ -150,6 +182,30 @@ distanceAffectsSize: number;
 
 ***
 
+<a id="duplicatedistance"></a>
+
+### duplicateDistance?
+
+```ts
+optional duplicateDistance?: number;
+```
+
+Optional surface-local near-duplicate rejection distance; zero disables it.
+
+***
+
+<a id="duplicateinterval"></a>
+
+### duplicateInterval?
+
+```ts
+optional duplicateInterval?: number;
+```
+
+Recent-contact window for duplicateDistance, in seconds. Defaults to 0.1.
+
+***
+
 <a id="emissiontags"></a>
 
 ### emissionTags?
@@ -187,6 +243,22 @@ optional eventScope?: EventScope;
 #### Inherited from
 
 [`EventReceiverOptions`](EventReceiverOptions.md).[`eventScope`](EventReceiverOptions.md#eventscope)
+
+***
+
+<a id="generatechildren"></a>
+
+### generateChildren?
+
+```ts
+optional generateChildren?: boolean;
+```
+
+Enables artistic and LOD child generation. Defaults to true.
+
+#### Inherited from
+
+[`RendererOptions`](RendererOptions.md).[`generateChildren`](RendererOptions.md#generatechildren)
 
 ***
 
@@ -279,6 +351,18 @@ inheritColor: number;
 ```
 
 Multiplicative subsystem inheritance amounts. Defaults to 1.
+
+***
+
+<a id="inheritmaterial"></a>
+
+### inheritMaterial?
+
+```ts
+optional inheritMaterial?: boolean;
+```
+
+Inherit source/scene material-copy bindings. False keeps a simple overlay. Defaults to true.
 
 ***
 
@@ -410,6 +494,19 @@ Optional selector count; negative is unlimited, zero disables creation.
 
 ***
 
+<a id="mindistance"></a>
+
+### minDistance?
+
+```ts
+optional minDistance?: number;
+```
+
+Minimum world-space distance between compatible live decals on one receiver.
+Defaults to -1 (disabled); zero is also unrestricted. Exact threshold distance is accepted.
+
+***
+
 <a id="offset"></a>
 
 ### offset
@@ -476,6 +573,21 @@ Evaluated at normalized decal age, independently of source lifetime. Default 1.
 
 ***
 
+<a id="rateoverdistance"></a>
+
+### rateOverDistance?
+
+```ts
+optional rateOverDistance?: number;
+```
+
+Decals per world unit along successive candidates on one receiver. Default 0 (disabled).
+Emits the first candidate, accumulates travel and interpolates long segments onto the receiver.
+The path is shared across particles; changing receiver, rate or clearing resets its distance credit.
+minDistance and duplicate rejection still apply to each scheduled placement.
+
+***
+
 <a id="ratio"></a>
 
 ### ratio
@@ -516,6 +628,20 @@ Width/height from X/Y before particle-scale inheritance; a number sets both. Def
 
 ***
 
+<a id="surfacelosspolicy"></a>
+
+### surfaceLossPolicy?
+
+```ts
+optional surfaceLossPolicy?: SurfaceLossPolicy;
+```
+
+Action when the receiver leaves the owning scene. Default Destroy.
+Reproject casts behind the old surface up to maxDistance and destroys the decal on a miss.
+Hiding an attached receiver is not surface loss.
+
+***
+
 <a id="tags"></a>
 
 ### tags?
@@ -545,3 +671,27 @@ Copied texture resolution multiplier before the atlas cap, in (0, 1]. Default 1.
 #### Inherited from
 
 [`RendererOptions`](RendererOptions.md).[`textureCopyQuality`](RendererOptions.md#texturecopyquality)
+
+***
+
+<a id="unioncoverage"></a>
+
+### unionCoverage?
+
+```ts
+optional unionCoverage?: boolean;
+```
+
+Shade covered fragments once per pass. Requires a stencil-enabled framebuffer; reserves stencil bit 0x80.
+
+***
+
+<a id="warp"></a>
+
+### warp?
+
+```ts
+optional warp?: DecalWarpInput;
+```
+
+Fixed or sampled projective footprint; Three.js still clips the receiving surface.

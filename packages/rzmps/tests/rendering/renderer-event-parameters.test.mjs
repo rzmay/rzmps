@@ -18,6 +18,18 @@ const particle = () => new Particle({ position: new THREE.Vector3(0, 1, 0), life
 const contact = floor => ({ object: floor, point: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0),
   impulse: new THREE.Vector3(0, 4, 0) });
 
+function assertDecalAppearance(decal, color, opacity) {
+  const expected = new THREE.Color(color);
+  assert.ok(decal.color.equals(expected));
+  assert.equal(decal.renderedOpacity, opacity);
+
+  // Shared materials stay neutral; each draw instance carries its own tint and alpha.
+  assert.ok(decal.mesh.material.color.equals(new THREE.Color('white')));
+  assert.equal(decal.mesh.material.opacity, 1);
+  const uploaded = decal.mesh.getColorAt(decal.slot.instance, new THREE.Vector4());
+  assert.ok(uploaded.sub(new THREE.Vector4(expected.r, expected.g, expected.b, opacity)).length() < 1e-6);
+}
+
 test('decal collision callbacks transform evaluated impulse defaults once and can cancel', () => {
   let calls = 0;
   const view = new DecalRenderer(new THREE.MeshBasicMaterial({ color: 'red' }), {
@@ -37,9 +49,8 @@ test('decal collision callbacks transform evaluated impulse defaults once and ca
   const p = particle();
   system.notifyCollision(p, contact(floor));
   assert.equal(view.count, 1);
-  assert.equal(view.decals[0].mesh.material.opacity, 0.4);
-  assert.ok(view.decals[0].mesh.material.color.equals(new THREE.Color('blue')));
-  const bounds = new THREE.Box3().setFromBufferAttribute(view.decals[0].mesh.geometry.getAttribute('position'));
+  assertDecalAppearance(view.decals[0], 'blue', 0.4);
+  const bounds = new THREE.Box3().setFromBufferAttribute(view.decals[0].geometry.getAttribute('position'));
   assert.ok(Math.abs(bounds.getSize(new THREE.Vector3()).x - 1) < 1e-5);
   view.update([], system, 0.1);
   assert.equal(calls, 1, 'the local event batch must not replay a synchronous collision hook');
@@ -69,7 +80,7 @@ test('decal custom events use registered sources and do not mutate source or tem
   assert.equal(view.decals[0].lifetime, 3);
   assert.ok(Math.abs(view.decals[0].source.metadata.surface.uv.x - 0.6) < 1e-6);
   assert.ok(Math.abs(view.decals[0].source.position.x - 2) < 1e-6);
-  assert.ok(view.decals[0].mesh.material.color.equals(new THREE.Color('green')));
+  assertDecalAppearance(view.decals[0], 'green', 1);
   assert.equal(view.size, 0.5);
   assert.ok(view.material.color.equals(new THREE.Color('red')));
   assert.deepEqual(source.position.toArray(), [0, 1, 0]);

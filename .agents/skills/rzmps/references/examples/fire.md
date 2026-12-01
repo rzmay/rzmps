@@ -107,7 +107,7 @@ const fireModules = [
 ```
 
 
-[Source: modules:2](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fire.js#L196)
+[Source: modules:2](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fire.js#L193)
 
 ```js
 import * as THREE from 'three';
@@ -176,12 +176,9 @@ const fireRenderers = [
     alphaAffectsIntensity: true,
     brightness: 1.8,
     rangeMultiplier: 3,
-    lightOptions: {
-      color: '#ffb570',
-      intensity: 1,
-      distance: 8,
-      decay: 2,
-    },
+    color: '#ffb570',
+    distance: 8,
+    decay: 2,
   }),
 
   new DecalRenderer(scorchMaterial, {
@@ -212,7 +209,7 @@ layer disperse, while its own motion keeps it from looking like another flame ca
 so flame color and lifetime changes do not collapse the shimmer. Update only the root system; it owns this child.
 
 
-[Source: system:2](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fire.js#L177)
+[Source: system:2](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fire.js#L174)
 
 ```js
 import * as THREE from 'three';
@@ -266,7 +263,7 @@ function createHeatDistortion(alphaMap, distortionMap, options) {
   const heatDistortionRenderers = [
     new SpriteRenderer(Textures.Default, {
       alphaMap,
-      softParticleDistance: 2.5,
+      softParticleDistance: options.softParticleDistance ?? 2.5,
       materialOptions: {
         transmission: 1,
         distortionMap,
@@ -297,7 +294,7 @@ emitters, modules and renderers above define its individual layers. Add the retu
 that root once per frame.
 
 
-[Source: system:assembly](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fire.js#L134)
+[Source: system:assembly](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fire.js#L131)
 
 ```js
 import { ParticleSystem } from '@rzmps/rzmps';
@@ -319,7 +316,7 @@ Connect the secondary behavior to the root with the relationships below. The roo
 inheritance and event filters decide when each layer starts and which source it follows.
 
 
-[Source: system:connections](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fire.js#L148)
+[Source: system:connections](https://github.com/rzmay/rzmps/blob/develop/examples/presets/fire.js#L145)
 
 ```js
 import { Textures } from '@rzmps/rzmps';

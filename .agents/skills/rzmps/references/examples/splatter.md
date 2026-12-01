@@ -88,6 +88,7 @@ const systemRenderers = [
   new DecalRenderer(paint, {
     onSpawn: false,
     onCollision: true,
+    warp: DecalRenderer.Warp.FromVelocity(3, 0.3),
     // Backends without mesh identity search opposite the collision normal, including on walls.
     maxDistance: 1,
     depth: 0.08,
@@ -112,7 +113,7 @@ emitters, modules and renderers above define its individual layers. Add the retu
 that root once per frame.
 
 
-[Source: system:assembly](https://github.com/rzmay/rzmps/blob/develop/examples/presets/splatter.js#L89)
+[Source: system:assembly](https://github.com/rzmay/rzmps/blob/develop/examples/presets/splatter.js#L90)
 
 ```js
 import { ParticleSystem } from '@rzmps/rzmps';
@@ -129,3 +130,6 @@ const system = new ParticleSystem({
   renderers: systemRenderers,
 });
 ```
+
+
+Incoming motion stretches each mark forward, making angled impacts read as splashes rather than circular stamps.

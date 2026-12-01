@@ -388,7 +388,7 @@ set gpuNative(value): void;
 
 #### Inherited from
 
-[`MaterialCopy`](MaterialCopy.md).[`gpuNative`](MaterialCopy.md#gpunative)
+[`VolumeRenderer`](VolumeRenderer.md).[`gpuNative`](VolumeRenderer.md#gpunative)
 
 ***
 

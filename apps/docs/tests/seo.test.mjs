@@ -25,7 +25,7 @@ test('all examples have canonical SEO, absolute social URLs and searchable visib
     assert.ok(text.includes('class="example-author"'));
     const live = resolveExample(`[View live example](https://rzmps.rzmay.com/example/${example.id})`, example);
     assert.ok(live.includes(`href="/example/${example.id}"`));
-    for (const origin of ['http://localhost:5173', 'https://rzmps.rzmay.com'])
+    for (const origin of ['http://localhost:3000', 'https://rzmps.rzmay.com'])
       assert.equal(new URL(`/example/${example.id}`, origin).origin, origin);
   }
   assert.equal(filterExamples(examples, 'a term no example contains 928347').length, 0);

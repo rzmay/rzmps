@@ -471,3 +471,7 @@ apps/docs/.vitepress/.temp/
 # Workspace-owned test and benchmark artifacts
 /benchmarks/output/
 /tests/output/
+
+# Local development evidence is not part of completed examples or releases.
+/.local/development-reports/
+/apps/demo/benchmarks/**/*-report.md

@@ -28,7 +28,7 @@ new LightRenderer(options?): LightRenderer;
 
 ##### options?
 
-`Partial`\<[`LightRendererOptions`](../Supporting-Types/interfaces/LightRendererOptions.md)\> = `{}`
+`Partial`\<[`LightRendererOptions`](../interfaces/LightRendererOptions.md)\> = `{}`
 
 #### Returns
 
@@ -112,6 +112,16 @@ children: RendererChildrenOptions;
 
 ***
 
+<a id="color"></a>
+
+### color
+
+```ts
+color: DynamicValue<ColorRepresentation>;
+```
+
+***
+
 <a id="compensation"></a>
 
 ### compensation
@@ -126,12 +136,74 @@ compensation: CompensationMode;
 
 ***
 
+<a id="condition"></a>
+
+### condition?
+
+```ts
+optional condition?: RendererCondition;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`condition`](Renderer.md#condition)
+
+***
+
+<a id="conditiongpu"></a>
+
+### conditionGPU?
+
+```ts
+optional conditionGPU?: ParticleGPUCondition;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`conditionGPU`](Renderer.md#conditiongpu)
+
+***
+
+<a id="configurelight"></a>
+
+### configureLight?
+
+```ts
+optional configureLight?: (particle, light) => void;
+```
+
+#### Parameters
+
+##### particle
+
+[`Particle`](Particle.md)
+
+##### light
+
+`PointLight`
+
+#### Returns
+
+`void`
+
+***
+
 <a id="decay"></a>
 
 ### decay
 
 ```ts
-decay: number;
+decay: DynamicValue<number>;
+```
+
+***
+
+<a id="distance"></a>
+
+### distance
+
+```ts
+distance: DynamicValue<number>;
 ```
 
 ***
@@ -178,6 +250,20 @@ optional executionContext?: EventExecutionContext;
 
 ***
 
+<a id="generatechildren"></a>
+
+### generateChildren
+
+```ts
+generateChildren: boolean;
+```
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`generateChildren`](Renderer.md#generatechildren)
+
+***
+
 <a id="gpuexecutioncontext"></a>
 
 ### gpuExecutionContext
@@ -212,16 +298,6 @@ groupingRadius: number;
 
 ```ts
 inheritParticleColor: boolean;
-```
-
-***
-
-<a id="lightoptions"></a>
-
-### lightOptions
-
-```ts
-lightOptions: PointLightOptions;
 ```
 
 ***
@@ -261,6 +337,16 @@ optional materialTarget?: MaterialTarget;
 #### Inherited from
 
 [`Renderer`](Renderer.md).[`materialTarget`](Renderer.md#materialtarget)
+
+***
+
+<a id="power"></a>
+
+### power?
+
+```ts
+optional power?: DynamicValue<number>;
+```
 
 ***
 
@@ -898,6 +984,62 @@ Clears batches and unsubscribes when a component is removed or its system is des
 
 ***
 
+<a id="prepareresources"></a>
+
+### prepareResources()
+
+```ts
+prepareResources(system, renderer): Promise<void>;
+```
+
+Prepare optional rendering pipelines without advancing particle or simulation state.
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+##### renderer
+
+`WebGPURenderer`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`prepareResources`](Renderer.md#prepareresources)
+
+***
+
+<a id="refresh"></a>
+
+### refresh()
+
+```ts
+refresh(system): void;
+```
+
+Refresh a CPU/readback renderer from its displayed state, without requesting new particles.
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+#### Returns
+
+`void`
+
+#### Overrides
+
+[`Renderer`](Renderer.md).[`refresh`](Renderer.md#refresh)
+
+***
+
 <a id="reset"></a>
 
 ### reset()
@@ -912,7 +1054,7 @@ Restores transient backend state while retaining reusable rendering resources.
 
 `void`
 
-#### Inherited from
+#### Overrides
 
 [`Renderer`](Renderer.md).[`reset`](Renderer.md#reset)
 

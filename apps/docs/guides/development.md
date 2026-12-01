@@ -15,10 +15,11 @@ npm run dev
 ```
 
 The command generates documentation sources and builds packages once, then runs package
-watchers and serves the demo at `http://localhost:5173/` with docs at `/docs/`. It does not
+watchers and serves the demo at `http://localhost:3000/` with docs at `/docs/`. It does not
 capture preview media. `npm run generate --workspace @rzmps/docs` generates source docs;
 `npm run generate:previews --workspace @rzmps/docs` separately captures missing or stale media.
 Preview files under `apps/docs/public/previews/` are ignored and reused while their hashes match.
+Standalone documentation development and previews use port 3001; combined site previews use port 3000.
 Deployment installs Chrome and FFmpeg, generates captures and validates them. Source CI needs
 neither media nor a GPU. See the [automation workspace](https://github.com/rzmay/rzmps/blob/HEAD/scripts/README.md)
 for individual processes and Linux capture diagnostics.

@@ -22,6 +22,8 @@ Base renderer that filters particles and applies renderer LOD before delegating 
 - [`AudioRenderer`](AudioRenderer.md)
 - [`DecalRenderer`](DecalRenderer.md)
 - [`TrailRenderer`](TrailRenderer.md)
+- [`SurfaceRenderer`](SurfaceRenderer.md)
+- [`VolumeRenderer`](VolumeRenderer.md)
 
 ## Constructors
 
@@ -95,6 +97,26 @@ compensation: CompensationMode;
 
 ***
 
+<a id="condition"></a>
+
+### condition?
+
+```ts
+optional condition?: RendererCondition;
+```
+
+***
+
+<a id="conditiongpu"></a>
+
+### conditionGPU?
+
+```ts
+optional conditionGPU?: ParticleGPUCondition;
+```
+
+***
+
 <a id="events"></a>
 
 ### events
@@ -134,6 +156,16 @@ optional executionContext?: EventExecutionContext;
 #### Inherited from
 
 [`EventReceiver`](EventReceiver.md).[`executionContext`](EventReceiver.md#executioncontext)
+
+***
+
+<a id="generatechildren"></a>
+
+### generateChildren
+
+```ts
+generateChildren: boolean;
+```
 
 ***
 
@@ -279,7 +311,7 @@ set gpuNative(value): void;
 
 #### Inherited from
 
-[`MaterialCopy`](MaterialCopy.md).[`gpuNative`](MaterialCopy.md#gpunative)
+[`VolumeRenderer`](VolumeRenderer.md).[`gpuNative`](VolumeRenderer.md#gpunative)
 
 ***
 
@@ -692,6 +724,54 @@ Clears batches and unsubscribes when a component is removed or its system is des
 #### Inherited from
 
 [`EventReceiver`](EventReceiver.md).[`dispose`](EventReceiver.md#dispose)
+
+***
+
+<a id="prepareresources"></a>
+
+### prepareResources()
+
+```ts
+prepareResources(system, renderer): Promise<void>;
+```
+
+Prepare optional rendering pipelines without advancing particle or simulation state.
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+##### renderer
+
+`WebGPURenderer`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+<a id="refresh"></a>
+
+### refresh()
+
+```ts
+refresh(system): void;
+```
+
+Refresh a CPU/readback renderer from its displayed state, without requesting new particles.
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+#### Returns
+
+`void`
 
 ***
 

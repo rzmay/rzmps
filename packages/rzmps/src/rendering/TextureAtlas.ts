@@ -373,4 +373,3 @@ export default class TextureAtlas {
     this.dirty.clear();
   }
 }
-

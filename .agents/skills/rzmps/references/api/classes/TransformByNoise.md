@@ -8,8 +8,7 @@
 
 # Class: TransformByNoise
 
-Adds three decorrelated noise channels to velocity using delta seconds; supply strength for the desired per-axis
-response.
+Applies three decorrelated noise channels to position, velocity or force. Velocity is the default.
 
 ## Extends
 
@@ -31,7 +30,7 @@ Creates the modifier with its built-in priority and optional filtering/LOD setti
 
 ##### options?
 
-`Partial`\<[`TransformByNoiseOptions`](../Supporting-Types/interfaces/TransformByNoiseOptions.md)\> = `{}`
+`Partial`\<[`TransformByNoiseOptions`](../interfaces/TransformByNoiseOptions.md)\> = `{}`
 
 #### Returns
 
@@ -370,7 +369,7 @@ priority: Priority = Priority.Permanent;
 ### requireSpatialEffects?
 
 ```ts
-optional requireSpatialEffects?: SpatialEffectConstructor<SpatialEffect>[];
+optional requireSpatialEffects?: SpatialEffectRequirement[];
 ```
 
 #### Inherited from
@@ -400,20 +399,6 @@ optional spatialEffectFilter?: (spatialEffect) => boolean;
 #### Inherited from
 
 [`NoiseModule`](NoiseModule.md).[`spatialEffectFilter`](NoiseModule.md#spatialeffectfilter)
-
-***
-
-<a id="spatialeffects"></a>
-
-### spatialEffects
-
-```ts
-spatialEffects: SpatialEffect[] = [];
-```
-
-#### Inherited from
-
-[`NoiseModule`](NoiseModule.md).[`spatialEffects`](NoiseModule.md#spatialeffects)
 
 ***
 
@@ -456,6 +441,22 @@ time: number = 0;
 #### Inherited from
 
 [`NoiseModule`](NoiseModule.md).[`time`](NoiseModule.md#time)
+
+***
+
+<a id="transformmode"></a>
+
+### transformMode
+
+```ts
+transformMode:
+  | "Position"
+  | "Velocity"
+  | "Force"
+  | TransformMode;
+```
+
+Particle property modified by the sampled noise. Defaults to Velocity.
 
 ***
 
@@ -589,6 +590,28 @@ get gpuParameterUploadCount(): number;
 
 ***
 
+<a id="modifiesparticles"></a>
+
+### modifiesParticles
+
+#### Get Signature
+
+```ts
+get modifiesParticles(): boolean;
+```
+
+Whether this module participates in ordinary per-particle modification.
+
+##### Returns
+
+`boolean`
+
+#### Inherited from
+
+[`NoiseModule`](NoiseModule.md).[`modifiesParticles`](NoiseModule.md#modifiesparticles)
+
+***
+
 <a id="needsupdate"></a>
 
 ### needsUpdate
@@ -656,6 +679,44 @@ readonly `string`[]
 #### Inherited from
 
 [`NoiseModule`](NoiseModule.md).[`selectedEventNames`](NoiseModule.md#selectedeventnames)
+
+***
+
+<a id="spatialeffects"></a>
+
+### spatialEffects
+
+#### Get Signature
+
+```ts
+get spatialEffects(): SpatialEffectCollection;
+```
+
+##### Returns
+
+[`SpatialEffectCollection`](SpatialEffectCollection.md)
+
+#### Set Signature
+
+```ts
+set spatialEffects(effects): void;
+```
+
+##### Parameters
+
+###### effects
+
+[`SpatialEffect`](SpatialEffect.md)[]
+
+##### Returns
+
+`void`
+
+#### Inherited from
+
+```ts
+NoiseModule.spatialEffects
+```
 
 ***
 
@@ -817,6 +878,44 @@ Releases managed CPU and GPU spatial acceleration references.
 
 ***
 
+<a id="computegpu"></a>
+
+### computeGPU()
+
+```ts
+computeGPU(
+   _context,
+   _renderer,
+   _grid?
+): void;
+```
+
+Optional GPU compute pass, scheduled after the spatial grid is built and before this module modifies particles.
+
+#### Parameters
+
+##### \_context
+
+[`ModuleGPUExecutionContext`](../interfaces/ModuleGPUExecutionContext.md)
+
+##### \_renderer
+
+[`ParticleSpatialGridRenderer`](../Supporting-Types/interfaces/ParticleSpatialGridRenderer.md)
+
+##### \_grid?
+
+[`ParticleSpatialGrid`](ParticleSpatialGrid.md)\<[`SpatialAggregateLayout`](../type-aliases/SpatialAggregateLayout.md)\>
+
+#### Returns
+
+`void`
+
+#### Inherited from
+
+[`NoiseModule`](NoiseModule.md).[`computeGPU`](NoiseModule.md#computegpu)
+
+***
+
 <a id="dispose"></a>
 
 ### dispose()
@@ -837,6 +936,88 @@ Clears batches and unsubscribes when a component is removed or its system is des
 
 ***
 
+<a id="finalize"></a>
+
+### finalize()
+
+```ts
+finalize(
+   _particle,
+   _deltaTime,
+   _context
+): void;
+```
+
+Persistent CPU motion constraint after integration, with the same tag/condition selection as modify().
+
+#### Parameters
+
+##### \_particle
+
+[`Particle`](Particle.md)
+
+##### \_deltaTime
+
+`number`
+
+##### \_context
+
+[`ModuleExecutionContext`](../interfaces/ModuleExecutionContext.md)
+
+#### Returns
+
+`void`
+
+#### Inherited from
+
+[`NoiseModule`](NoiseModule.md).[`finalize`](NoiseModule.md#finalize)
+
+***
+
+<a id="finalizegpu"></a>
+
+### finalizeGPU()
+
+```ts
+finalizeGPU(
+   _particle,
+   _deltaTime,
+   _context,
+   _grid?
+): void;
+```
+
+Persistent GPU constraint after integration and transient commit, before death events and allocation accounting.
+The system applies this module's tags and GPU condition to the final particle state.
+
+#### Parameters
+
+##### \_particle
+
+[`GPUParticleLike`](../interfaces/GPUParticleLike.md)
+
+##### \_deltaTime
+
+`Node`\<`"float"`\>
+
+##### \_context
+
+[`GPUParticleUpdateContext`](../interfaces/GPUParticleUpdateContext.md)
+
+##### \_grid?
+
+[`ParticleSpatialGrid`](ParticleSpatialGrid.md)\<[`SpatialAggregateLayout`](../type-aliases/SpatialAggregateLayout.md)\>
+
+#### Returns
+
+`void`
+
+#### Inherited from
+
+[`NoiseModule`](NoiseModule.md).[`finalizeGPU`](NoiseModule.md#finalizegpu)
+
+***
+
 <a id="generatenoise"></a>
 
 ### generateNoise()
@@ -853,7 +1034,7 @@ generateNoise(particle): ParticleNoiseValues;
 
 #### Returns
 
-[`ParticleNoiseValues`](../Supporting-Types/interfaces/ParticleNoiseValues-1.md)
+[`ParticleNoiseValues`](../interfaces/ParticleNoiseValues.md)
 
 #### Inherited from
 
@@ -881,7 +1062,7 @@ generateNoiseGPU(particle, time?): GPUParticleNoiseValues;
 
 #### Returns
 
-[`GPUParticleNoiseValues`](../Supporting-Types/interfaces/GPUParticleNoiseValues.md)
+[`GPUParticleNoiseValues`](../interfaces/GPUParticleNoiseValues.md)
 
 #### Inherited from
 
@@ -935,6 +1116,52 @@ Dependency hook used by function-defined and class-based GPU neighbor modules.
 #### Inherited from
 
 [`NoiseModule`](NoiseModule.md).[`getParticleSpatialGrid`](NoiseModule.md#getparticlespatialgrid)
+
+***
+
+<a id="getsimulationsubsteplimit"></a>
+
+### getSimulationSubstepLimit()
+
+```ts
+getSimulationSubstepLimit(): number;
+```
+
+Maximum solver steps recovered in one incoming interval. Infinity preserves normal catch-up behavior.
+
+#### Returns
+
+`number`
+
+#### Inherited from
+
+[`NoiseModule`](NoiseModule.md).[`getSimulationSubstepLimit`](NoiseModule.md#getsimulationsubsteplimit)
+
+***
+
+<a id="getsimulationtimestep"></a>
+
+### getSimulationTimestep()
+
+```ts
+getSimulationTimestep(_requestedDt): number;
+```
+
+Requests a maximum simulation step; Infinity leaves system timing unchanged.
+
+#### Parameters
+
+##### \_requestedDt
+
+`number`
+
+#### Returns
+
+`number`
+
+#### Inherited from
+
+[`NoiseModule`](NoiseModule.md).[`getSimulationTimestep`](NoiseModule.md#getsimulationtimestep)
 
 ***
 
@@ -1057,6 +1284,105 @@ Prepares shared work once per system update; the base implementation collects ma
 #### Inherited from
 
 [`NoiseModule`](NoiseModule.md).[`prepare`](NoiseModule.md#prepare)
+
+***
+
+<a id="prepareresources"></a>
+
+### prepareResources()
+
+```ts
+prepareResources(_system, _renderer): Promise<void>;
+```
+
+Optional non-advancing resource preparation. Does not run ordinary prepare/update callbacks.
+
+#### Parameters
+
+##### \_system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+##### \_renderer
+
+[`ParticleSpatialGridRenderer`](../Supporting-Types/interfaces/ParticleSpatialGridRenderer.md)
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Inherited from
+
+[`NoiseModule`](NoiseModule.md).[`prepareResources`](NoiseModule.md#prepareresources)
+
+***
+
+<a id="rendergpu"></a>
+
+### renderGPU()
+
+```ts
+renderGPU(
+   _context,
+   _renderBuffers,
+   _renderer,
+   _grid?
+): void;
+```
+
+Optional render-time GPU pass, after transient particle attributes have been evaluated.
+
+#### Parameters
+
+##### \_context
+
+[`ModuleGPUExecutionContext`](../interfaces/ModuleGPUExecutionContext.md)
+
+##### \_renderBuffers
+
+[`GPUParticleRenderBufferState`](../interfaces/GPUParticleRenderBufferState.md)
+
+##### \_renderer
+
+[`ParticleSpatialGridRenderer`](../Supporting-Types/interfaces/ParticleSpatialGridRenderer.md)
+
+##### \_grid?
+
+[`ParticleSpatialGrid`](ParticleSpatialGrid.md)\<[`SpatialAggregateLayout`](../type-aliases/SpatialAggregateLayout.md)\>
+
+#### Returns
+
+`void`
+
+#### Inherited from
+
+[`NoiseModule`](NoiseModule.md).[`renderGPU`](NoiseModule.md#rendergpu)
+
+***
+
+<a id="setspatialgridoptions"></a>
+
+### setSpatialGridOptions()
+
+```ts
+setSpatialGridOptions(options): this;
+```
+
+Updates managed-grid configuration. Subdivision changes acquire a newly sized grid.
+
+#### Parameters
+
+##### options
+
+`Partial`\<[`ParticleSpatialGridOptions`](../interfaces/ParticleSpatialGridOptions.md)\>
+
+#### Returns
+
+`this`
+
+#### Inherited from
+
+[`NoiseModule`](NoiseModule.md).[`setSpatialGridOptions`](NoiseModule.md#setspatialgridoptions)
 
 ***
 

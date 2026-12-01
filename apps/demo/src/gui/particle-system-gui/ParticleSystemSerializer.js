@@ -1,8 +1,17 @@
 import { serializeCurve } from '../serializeCurve';
 import * as THREE from 'three';
+import * as TSL from 'three/tsl';
 import {
   AudioRenderer,
+  Renderer,
+  GasSimulation,
+  GasModule,
+  FLIPSimulation,
+  VolumeRenderer,
+  SurfaceRenderer,
+  SurfaceAttachment,
   DecalRenderer,
+  SurfaceLossPolicy,
   Boids,
   Collision,
   EmissionSource,
@@ -12,7 +21,9 @@ import {
   LightRenderer,
   MeshRenderer,
   Module,
+  ParticleForceField,
   NoiseModule,
+  TransformByNoise,
   SpriteRenderer,
   Textures,
   TrailRenderer,
@@ -40,8 +51,26 @@ export class ParticleSystemSerializer {
     ]);
     this.collectImports(this.system, imports);
     this.usesEasing = false;
+    this.tslImports = new Set();
     this.usesCurves = false;
 
+    // Keep shared sampling owners as references, never serialize their live storage graphs.
+    this.surfaceReferences = new Map();
+    const surfaces = [];
+    const collectSurfaces = system => {
+      for (const module of system.modules) {
+        if (!(module instanceof SurfaceAttachment) || !(module.surface instanceof SurfaceRenderer)
+          || this.surfaceReferences.has(module.surface)) continue;
+        const name = `liquidSurface${surfaces.length + 1}`;
+        this.surfaceReferences.set(module.surface, name);
+        surfaces.push(module.surface);
+        imports.add('SurfaceRenderer');
+      }
+      system.subSystems?.forEach((_options, child) => collectSurfaces(child));
+    };
+    collectSurfaces(this.system);
+    const surfaceLines = surfaces.map(surface =>
+      `const ${this.surfaceReferences.get(surface)} = ${this.serializeRenderer(surface, false)};`);
     const counter = { value: 0 };
     const rootName = 'particleSystem';
     const systemLines = this.serializeParticleSystemTree(this.system, rootName, counter);
@@ -51,12 +80,14 @@ export class ParticleSystemSerializer {
       `import { ${Array.from(imports).sort().join(', ')} } from '@rzmps/rzmps';`,
     ];
 
+    if (this.tslImports.size) lines.push(`import { ${[...this.tslImports].sort().join(', ')} } from 'three/tsl';`);
+
     if (this.usesCurves) lines.push("import { Curve } from 'curves';");
     if (this.usesEasing) {
       lines.push("import { Easing } from 'eaz';");
     }
 
-    lines.push(...systemLines, '', `export default ${rootName};`, '');
+    lines.push(...surfaceLines, ...systemLines, '', `export default ${rootName};`, '');
     this.usesEasing = false;
     this.usesCurves = false;
     return lines.join('\n');
@@ -66,6 +97,7 @@ export class ParticleSystemSerializer {
     system.modules.forEach(module => imports.add(module.constructor.name));
     system.renderers.forEach(renderer => {
       imports.add(renderer.constructor.name);
+      if (renderer instanceof DecalRenderer) imports.add('SurfaceLossPolicy');
       if (this.rendererUsesBuiltInTexture(renderer)) {
         imports.add('Textures');
       }
@@ -111,19 +143,26 @@ export class ParticleSystemSerializer {
       `  useSpatialEffects: ${this.serializeValue(system.useSpatialEffects)},`,
       `  spatialEffectBoundsFiltering: ${this.serializeValue(system.spatialEffectBoundsFiltering)},`,
       `  simulationSpeed: ${this.serializeValue(system.simulationSpeed)},`,
+      `  substep: ${this.serializeValue(system.substep)},`,
+      `  substepDeltaTime: ${this.serializeValue(system.substepDeltaTime)},`,
+      `  maxCatchup: ${this.serializeValue(system.maxCatchup)},`,
+      `  gpuProcessing: ${this.serializeValue(system.gpuProcessing)},`,
+      `  gpuDebug: ${this.serializeValue(system.gpuDebug)},`,
+      `  gpuDebugInterval: ${this.serializeValue(system.gpuDebugInterval)},`,
       `  duration: ${this.serializeValue(system.duration)},`,
       `  prewarm: ${this.serializeValue(system.prewarm)},`,
       `  prewarmFPS: ${this.serializeValue(system.prewarmFPS)},`,
       `  looping: ${this.serializeValue(system.looping)},`,
       `  endBehavior: ${this.serializeEndBehavior(system.endBehavior)},`,
       `  maxParticles: ${this.serializeValue(system.maxParticles)},`,
+      `  initialCapacity: ${this.serializeValue(system.initialCapacity)},`,
+      `  capacityGrowthThreshold: ${this.serializeValue(system.capacityGrowthThreshold)},`,
       `  maxCullingMode: ${this.serializeValue(system.maxCullingMode)},`,
       `  simulationDistance: ${this.serializeValue(system.simulationDistance)},`,
       `  lod: ${this.serializeValue(system.lod)},`,
       `  useLiveCubemap: ${this.serializeValue(system.useLiveCubemap)},`,
-      `  liveCubemapFPS: ${this.serializeValue(system.liveCubemap.fps)},`,
-      `  liveCubemapResolutionScale: ${this.serializeValue(system.liveCubemap.resolutionScale)},`,
-      `  liveCubemapIntensity: ${this.serializeValue(system.liveCubemap.intensity)},`,
+      `  cubemapSettings: ${this.serializeValue({ fps: system.liveCubemap.fps,
+        resolutionScale: system.liveCubemap.resolutionScale, intensity: system.liveCubemap.intensity })},`,
       '  emitters: [',
       this.indent(emitters, 4),
       '  ],',
@@ -157,6 +196,7 @@ export class ParticleSystemSerializer {
     return this.serializeValue({
       eventScope: options.eventScope,
       shouldEmit: options.shouldEmit,
+      shouldEmitGPU: options.shouldEmitGPU,
       ratio: options.ratio,
       emitContinuous: options.emitContinuous,
       emitOnCollision: options.emitOnCollision,
@@ -248,6 +288,94 @@ export class ParticleSystemSerializer {
   }
 
   serializeModule(module) {
+    if (module instanceof SurfaceAttachment) {
+      const liquid = module.surface instanceof SurfaceRenderer;
+      const reference = this.surfaceReferences?.get(module.surface);
+      const surface = liquid ? this.rawCode(reference ?? 'surface') : module.surface instanceof THREE.Mesh
+        ? this.rawCode(this.serializeMesh(module.surface)) : undefined;
+      const samplerGPU = liquid && module.samplerGPU === module.surface.sampleSurfaceGPU
+        ? this.rawCode(`${reference ?? 'surface'}.sampleSurfaceGPU`) : module.samplerGPU;
+      const code = `new SurfaceAttachment(${this.serializeValue({
+        surface, sampler: module.sampler, samplerGPU,
+        offset: module.offset, adhesion: module.adhesion, tangentialDrag: module.tangentialDrag,
+        inheritSurfaceVelocity: module.inheritSurfaceVelocity, detachDistance: module.detachDistance,
+        killOnDetach: module.killOnDetach, priority: module.priority,
+        ...this.getLODOptions(module), tags: module.tags,
+      })})`;
+      return liquid && !reference
+        ? `(() => { const surface = ${this.serializeRenderer(module.surface)}; return ${code}; })()` : code;
+    }
+    if (module instanceof GasModule) {
+      return `new GasModule(${this.serializeValue({
+        ...module.options, priority: module.priority, tags: module.tags, enabled: module.enabled,
+      })})`;
+    }
+    if (module instanceof GasSimulation) {
+      return `new GasSimulation(${this.serializeValue({
+        temperatureRange: module.temperatureRange,
+        // Preserve the narrower opt-in independently of support implied by broad discovery.
+        supportForceFields: module.requireSpatialEffects?.includes(ParticleForceField) ?? false,
+        supportSpatialEffects: module.supportSpatialEffects,
+        densityRange: module.densityRange,
+        ...Object.fromEntries(['turbulenceNoiseStrength', 'vorticityStrength', 'densityDissipation',
+          'temperatureDissipation', 'velocityDissipation', 'colorDissipation', 'turbulenceNoiseFrequency']
+          .flatMap(name => ['Temperature', 'Density'].map(state => {
+            const key = `${name}By${state}`;
+            return [key, module[key]];
+          }))),
+        collisionOptions: module.collisionOptions,
+        maxActiveBricks: module.maxActiveBricks,
+        advectionMethod: module.advectionMethod,
+        boundsPolicy: module.boundsPolicy,
+        bounds: module.autoBounds ? undefined : module.bounds,
+        automaticPadding: module.automaticPadding,
+        showGridHelper: module.showGridHelper,
+        spatialGridOptions: module.spatialGridOptions,
+        ...this.getFluidPressureOptions(module),
+        externalForce: module.externalForce,
+        maxVelocity: module.maxVelocity,
+        colorDissipation: module.colorDissipation,
+        densityDissipation: module.densityDissipation,
+        densityCutoff: module.densityCutoff,
+        temperatureDissipation: module.temperatureDissipation,
+        velocityDissipation: module.velocityDissipation,
+        buoyancy: module.buoyancy,
+        weight: module.weight,
+        sourceStrength: module.sourceStrength,
+        velocitySourceStrength: module.velocitySourceStrength,
+        sourceTemperature: module.sourceTemperature,
+        temperatureOverLifetime: module.temperatureOverLifetime,
+        scalarDiffusion: module.scalarDiffusion,
+        vorticityStrength: module.vorticityStrength,
+        turbulenceNoiseStrength: module.turbulenceNoiseStrength,
+        turbulenceNoiseFrequency: module.turbulenceNoiseFrequency,
+        turbulenceNoiseSpeed: module.turbulenceNoiseSpeed,
+        turbulenceNoiseOctaves: module.turbulenceNoiseOctaves,
+        ...this.getLODOptions(module),
+        tags: module.tags,
+      })})`;
+    }
+    if (module instanceof FLIPSimulation) {
+      return `new FLIPSimulation(${this.serializeValue({
+        collisionOptions: module.collisionOptions,
+        bounds: module.autoBounds ? undefined : module.bounds,
+        boundsPolicy: module.boundsPolicy,
+        automaticPadding: module.automaticPadding,
+        showGridHelper: module.showGridHelper,
+        spatialGridOptions: module.spatialGridOptions,
+        ...this.getFluidPressureOptions(module),
+        externalForce: module.externalForce,
+        maxVelocity: module.maxVelocity,
+        picRatio: module.picRatio,
+        advectParticles: module.advectParticlesEnabled,
+        collisionIterations: module.collisionIterations,
+        particleSeparation: module.particleSeparation,
+        particleSpacing: module.particleSpacing,
+        ...this.getLODOptions(module),
+        tags: module.tags,
+      })})`;
+    }
+
     if (module instanceof Collision) {
       return `new Collision(${this.serializeValue({
         dampen: module.dampen,
@@ -255,8 +383,25 @@ export class ParticleSystemSerializer {
         lifetimeLoss: module.lifetimeLoss,
         applyImpulses: module.applyImpulses,
         radiusScale: module.radiusScale,
+        radiusOffset: module.radiusOffset,
         minKillSpeed: module.minKillSpeed,
         maxKillSpeed: module.maxKillSpeed,
+        ...this.getLODOptions(module),
+        tags: module.tags,
+      })})`;
+    }
+
+    // Serialize derived noise behavior before the generic base class.
+    if (module instanceof TransformByNoise) {
+      return `new TransformByNoise(${this.serializeValue({
+        ...module.options,
+        transformMode: module.transformMode,
+        octaves: module.octaves,
+        frequency: module.frequency,
+        lacunarity: module.lacunarity,
+        persistence: module.persistence,
+        time: module.time,
+        offset: module.offset,
         ...this.getLODOptions(module),
         tags: module.tags,
       })})`;
@@ -330,7 +475,112 @@ export class ParticleSystemSerializer {
     return `new ${module.constructor.name}(${args})`;
   }
 
-  serializeRenderer(renderer) {
+  serializeRenderer(renderer, useReference = true) {
+    if (useReference && this.surfaceReferences?.has(renderer)) return this.surfaceReferences.get(renderer);
+    if (renderer instanceof SurfaceRenderer) {
+      const materialOptions = this.serializeMaterialOptions(renderer.material, true);
+      const constructor = renderer.material instanceof SurfaceRenderer.LiquidMaterial
+        ? 'SurfaceRenderer.LiquidMaterial' : `THREE.${renderer.material.type}`;
+      const material = `new ${constructor}(${materialOptions})`;
+      return `new SurfaceRenderer(${this.serializeValue({
+        material: this.rawCode(material),
+        bounds: renderer.bounds,
+        voxelSize: renderer.voxelSize,
+        extraction: renderer.extraction,
+        particleRadius: renderer.particleRadius,
+        influenceRadius: renderer.influenceRadius,
+        anisotropy: renderer.anisotropy,
+        anisotropyMinNeighbors: renderer.anisotropyMinNeighbors,
+        anisotropyMaxStretch: renderer.anisotropyMaxStretch,
+        anisotropyRadius: renderer.anisotropyRadius,
+        dropletSupportMin: renderer.dropletSupportMin,
+        dropletSupportMax: renderer.dropletSupportMax,
+        fieldSmoothingIterations: renderer.fieldSmoothingIterations,
+        fieldSmoothing: renderer.fieldSmoothing,
+        fieldClosing: renderer.fieldClosing,
+        flowSmoothing: renderer.flowSmoothing,
+        velocityDetailRange: renderer.velocityDetailRange,
+        deformationDetailRange: renderer.deformationDetailRange,
+        vorticityDetailRange: renderer.vorticityDetailRange,
+        isoLevel: renderer.isoLevel,
+        maxActiveBricks: renderer.maxActiveBricks,
+        maxTriangles: renderer.maxTriangles,
+        smoothingIterations: renderer.smoothingIterations,
+        smoothingStrength: renderer.smoothingStrength,
+        spatialGridOptions: renderer.spatialGridOptions,
+        particleColors: renderer.particleColors,
+        castShadow: renderer.castShadow,
+        receiveShadow: renderer.receiveShadow,
+        ...this.getLODOptions(renderer, true, true),
+        tags: renderer.tags,
+      })})`;
+    }
+    if (renderer instanceof VolumeRenderer) {
+      return `new VolumeRenderer(${this.serializeValue({
+        lightingGridOptions: renderer.lightingGridOptions,
+        emissive: renderer.emissive,
+        emissiveByTemperature: renderer.emissiveByTemperature,
+        emissiveByDensity: renderer.emissiveByDensity,
+        emissiveBySpeed: renderer.emissiveBySpeed,
+        colorByTemperature: renderer.colorByTemperature,
+        opacityByTemperature: renderer.opacityByTemperature,
+        colorByDensity: renderer.colorByDensity,
+        colorBySpeed: renderer.colorBySpeed,
+        opacityBySpeed: renderer.opacityBySpeed,
+        colorByVorticity: renderer.colorByVorticity,
+        opacityByVorticity: renderer.opacityByVorticity,
+        temperatureRange: renderer.temperatureRange,
+        speedRange: renderer.speedRange,
+        vorticityRange: renderer.vorticityRange,
+        color: renderer.color,
+        opacity: renderer.opacity,
+        threshold: renderer.threshold,
+        range: renderer.range,
+        steps: renderer.steps,
+        renderOrder: renderer.renderOrder,
+        depthTest: renderer.depthTest,
+        emptySpaceSkipping: renderer.emptySpaceSkipping,
+        dynamicResolution: renderer.dynamicResolution,
+        downsample: renderer.downsample,
+        jitter: renderer.jitter,
+        stepSizeMultiplier: renderer.stepSizeMultiplier,
+        jitterStrength: renderer.jitterStrength,
+        jitterSeed: renderer.jitterSeed,
+        anisotropy: renderer.anisotropy,
+        shadowQuality: renderer.shadowQuality,
+        interpolation: renderer.interpolation,
+        samplesPerVoxel: renderer.samplesPerVoxel,
+        adaptiveStepping: renderer.adaptiveStepping,
+        adaptiveStepThreshold: renderer.adaptiveStepThreshold,
+        adaptiveStepFactor: renderer.adaptiveStepFactor,
+        transmittanceThreshold: renderer.transmittanceThreshold,
+        sceneDepthClipping: renderer.sceneDepthClipping,
+        sceneDepthBias: renderer.sceneDepthBias,
+        softParticles: renderer.softParticles,
+        softParticleDistance: renderer.softParticleDistance,
+        densityGain: renderer.densityGain,
+        densityMapping: renderer.densityMapping,
+        minDensity: renderer.minDensity,
+        maxDensity: renderer.maxDensity,
+        densityCurve: renderer.densityCurve,
+        densityNoiseStrengthByTemperature: renderer.densityNoiseStrengthByTemperature,
+        densityNoiseContrastByTemperature: renderer.densityNoiseContrastByTemperature,
+        densityNoiseFrequencyByTemperature: renderer.densityNoiseFrequencyByTemperature,
+        densityNoiseStrength: renderer.densityNoiseStrength,
+        densityNoiseContrast: renderer.densityNoiseContrast,
+        densityNoiseFrequency: renderer.densityNoiseFrequency,
+        densityNoiseSpeed: renderer.densityNoiseSpeed,
+        densityNoiseOctaves: renderer.densityNoiseOctaves,
+        densityNoiseCacheResolution: renderer.densityNoiseCacheResolution,
+        densityNoiseStretch: renderer.densityNoiseStretch,
+        densityNoiseStretchByTemperature: renderer.densityNoiseStretchByTemperature,
+        densityNoiseStretchByDensity: renderer.densityNoiseStretchByDensity,
+        densityNoiseStretchBySpeed: renderer.densityNoiseStretchBySpeed,
+        ...this.getLODOptions(renderer, true, true),
+        tags: renderer.tags,
+      })})`;
+    }
+
     if (renderer instanceof DecalRenderer) {
       // Serialize each complete template so correlated maps survive a preset round trip.
       const materials = [renderer.material]
@@ -339,6 +589,15 @@ export class ParticleSystemSerializer {
       const material = Array.isArray(renderer.material) ? `[${materials.join(', ')}]` : materials[0];
       const options = {
         materialIndex: renderer.materialIndex,
+        warp: renderer.warp,
+        inheritMaterial: renderer.inheritMaterial,
+        unionCoverage: renderer.unionCoverage,
+        minDistance: renderer.minDistance,
+        rateOverDistance: renderer.rateOverDistance,
+        surfaceLossPolicy: this.rawCode(`SurfaceLossPolicy.${Object.keys(SurfaceLossPolicy)
+          .find(key => SurfaceLossPolicy[key] === renderer.surfaceLossPolicy) ?? 'Destroy'}`),
+        duplicateDistance: renderer.duplicateDistance,
+        duplicateInterval: renderer.duplicateInterval,
         direction: renderer.direction,
         hitSelection: renderer.hitSelection,
         maxHits: renderer.maxHits,
@@ -390,6 +649,8 @@ export class ParticleSystemSerializer {
         events: renderer.events,
         eventScope: renderer.eventScope,
         maxClips: renderer.maxClips,
+        shouldPlay: renderer.shouldPlay,
+        gpuInterpolationRate: renderer.gpuInterpolationRate,
         ratio: renderer.ratio,
         collisionRatio: renderer.collisionRatio,
         pitch: renderer.pitch,
@@ -483,7 +744,9 @@ export class ParticleSystemSerializer {
         alphaAffectsIntensity: renderer.alphaAffectsIntensity,
         ...this.getLODOptions(renderer, true, true),
         tags: renderer.tags,
-        lightOptions: renderer.lightOptions,
+        color: renderer.color,
+        distance: renderer.distance,
+        power: renderer.power,
       })})`;
     }
     if (renderer instanceof MeshRenderer) {
@@ -515,6 +778,7 @@ export class ParticleSystemSerializer {
         `  dieWithParticles: ${this.serializeValue(renderer.dieWithParticles)},`,
         `  ribbonCount: ${this.serializeValue(renderer.ribbonCount)},`,
         `  textureMode: ${this.serializeValue(renderer.textureMode)},`,
+        `  textureStretch: ${this.serializeValue(renderer.textureStretch)},`,
         `  width: ${this.serializeValue(renderer.width)},`,
         `  widthOverTrail: ${this.serializeValue(renderer.widthOverTrail)},`,
         `  sizeAffectsWidth: ${this.serializeValue(renderer.sizeAffectsWidth)},`,
@@ -533,8 +797,23 @@ export class ParticleSystemSerializer {
     return `new ${renderer.constructor.name}(${this.serializeValue(this.getSerializableRuntimeOptions(renderer))})`;
   }
 
+  getFluidPressureOptions(module) {
+    return Object.fromEntries([
+      'pressureIterations', 'pressureSolver', 'multigrid', 'pressureMinIterations',
+      'pressureMaxIterations', 'pressureTolerance', 'pressureWarmStart',
+      'adaptiveTimestep', 'cfl', 'maxFluidSubsteps',
+    ].filter(key => key in module).map(key => [key, module[key]]));
+  }
+
   getLODOptions(target) {
     const options = {};
+    // Keep filtering/grouping controls when exporting any renderer, not just lights.
+    for (const key of ['count', 'ratio', 'groupingRadius', 'condition', 'conditionGPU']) {
+      if (key in target) options[key] = target[key];
+    }
+    if (target instanceof DecalRenderer) {
+      options.count = Object.getOwnPropertyDescriptor(Renderer.prototype, 'count').get.call(target);
+    }
     if ('materialComposite' in target) {
       options.materialComposite = target.materialComposite;
       options.materialCompositeGPU = target.materialCompositeGPU;
@@ -545,6 +824,7 @@ export class ParticleSystemSerializer {
     }
     if (target.lod) options.lod = target.lod;
     if (target.children) options.children = target.children;
+    if (target.generateChildren === false) options.generateChildren = false;
     if (target.compensation && target.compensation !== 'none') options.compensation = target.compensation;
     return options;
   }
@@ -634,6 +914,13 @@ export class ParticleSystemSerializer {
       options.metalness = material.metalness;
     }
 
+    if (material instanceof SurfaceRenderer.LiquidMaterial) options.flow = material.flow;
+
+    // Physical water controls must survive demo code export alongside base shading.
+    for (const key of ['transmission', 'thickness', 'ior', 'attenuationDistance', 'attenuationColor']) {
+      if (material[key] !== undefined) options[key] = material[key];
+    }
+
     if (material.emissive) {
       options.emissive = material.emissive;
     }
@@ -660,7 +947,7 @@ export class ParticleSystemSerializer {
       reference ??
       (source !== undefined
         ? JSON.stringify(source)
-        : `undefined /* texture ${JSON.stringify(texture?.name || texture?.uuid)} must be supplied manually */`)
+        : `undefined /* texture ${this.serializeComment(texture?.name || texture?.uuid)} must be supplied manually */`)
     );
   }
 
@@ -670,7 +957,8 @@ export class ParticleSystemSerializer {
 
       return source
         ? `await new THREE.AudioLoader().loadAsync(${JSON.stringify(source)})`
-        : `undefined /* audio clip ${JSON.stringify(this.audioBufferLabel(buffer))} must be supplied manually */`;
+        : `undefined /* audio clip ${this.serializeComment(this.audioBufferLabel(buffer))}` +
+          ' must be supplied manually */';
     });
 
     return values.length === 1 ? values[0] : `[\n${values.map(value => `  ${value},`).join('\n')}\n]`;
@@ -751,13 +1039,16 @@ export class ParticleSystemSerializer {
     if (typeof value === 'string') return JSON.stringify(value);
     if (typeof value === 'number' || typeof value === 'boolean') return String(value);
     if (typeof value === 'function') return this.serializeFunction(value);
-    if (value instanceof THREE.Matrix4) return `new THREE.Matrix4().fromArray(${JSON.stringify(value.elements)})`;
-    if (value instanceof THREE.Vector3) return `new THREE.Vector3(${value.x}, ${value.y}, ${value.z})`;
-    if (value instanceof THREE.Box3)
+    if (value instanceof THREE.Matrix4 || value?.isMatrix4)
+      return `new THREE.Matrix4().fromArray(${JSON.stringify(value.elements)})`;
+    if (value instanceof THREE.Vector3 || value?.isVector3)
+      return `new THREE.Vector3(${value.x}, ${value.y}, ${value.z})`;
+    if (value instanceof THREE.Box3 || value?.isBox3)
       return `new THREE.Box3(${this.serializeValue(value.min, seen)}, ${this.serializeValue(value.max, seen)})`;
-    if (value instanceof THREE.Vector2) return `new THREE.Vector2(${value.x}, ${value.y})`;
-    if (value instanceof THREE.Color) return `new THREE.Color(${JSON.stringify(`#${value.getHexString()}`)})`;
-    if (value instanceof THREE.Euler)
+    if (value instanceof THREE.Vector2 || value?.isVector2) return `new THREE.Vector2(${value.x}, ${value.y})`;
+    if (value instanceof THREE.Color || value?.isColor)
+      return `new THREE.Color(${JSON.stringify(`#${value.getHexString()}`)})`;
+    if (value instanceof THREE.Euler || value?.isEuler)
       return `new THREE.Euler(${value.x}, ${value.y}, ${value.z}, ${JSON.stringify(value.order)})`;
     if (Array.isArray(value)) {
       return `[${value.map(item => this.serializeValue(item, seen)).join(', ')}]`;
@@ -793,11 +1084,21 @@ export class ParticleSystemSerializer {
     if (/\bEasing\./.test(source)) {
       this.usesEasing = true;
     }
+    // Preserve standalone TSL references used by shader callbacks in generated demo code.
+    for (const name of Object.keys(TSL)) {
+      if (new RegExp(String.raw`(?<![.\w$])${name}\s*[.(]`).test(source)) this.tslImports?.add(name);
+    }
     return source;
   }
 
   serializeKey(key) {
+    if (key === '__proto__') return '["__proto__"]';
     return /^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key);
+  }
+
+  serializeComment(value) {
+    // JSON quotes protect string literals; block comments also need their closing delimiter neutralized.
+    return JSON.stringify(value)?.replaceAll('*/', '* /');
   }
 
   emissionSourceName(source) {

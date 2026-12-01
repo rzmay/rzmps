@@ -2,23 +2,14 @@ import { profileRenderer } from '@rzmps/rzmps';
 import { useEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { useFrame, useThree } from '@react-three/fiber';
+import { FluidSimulation } from '@rzmps/rzmps';
+import { readProfilerStats } from '../profiling/readProfilerStats';
 import { ParticleSystemGUI } from '../gui/ParticleSystemGUI';
 import particlePresets from 'examples/index.js';
 import scenePresets from 'examples/scenes/index.js';
 import { getSceneParticleRoot } from 'examples/utils/particleRoot.js';
 
 const RZMPS_VERSION = import.meta.env.VITE_RZMPS_VERSION;
-
-function collectSystemStats(system) {
-  const stats = { particles: 0, children: 0, allocated: 0, activeSlots: 0 };
-  const fields = { particleCount: 'particles', childrenCount: 'children',
-    allocatedSlots: 'allocated', usedSlots: 'activeSlots' };
-  for (const [path, value] of Object.entries(system?.benchmarks.snapshot() ?? {})) {
-    const match = path.match(/^(?:systems\/[^/]+\/)*system\/([^/]+)$/);
-    if (match && fields[match[1]]) stats[fields[match[1]]] += value ?? 0;
-  }
-  return stats;
-}
 
 function ParticleSystemDisplay({
   initialPreset,
@@ -34,6 +25,7 @@ function ParticleSystemDisplay({
 }) {
   const particleSystem = useRef(null);
   const guiRef = useRef(null);
+  const preparations = useRef(new WeakMap());
   const selectionRef = useRef(null);
   selectionRef.current = { preset: initialPreset, scene: initialScene };
   useEffect(() => {
@@ -104,8 +96,28 @@ function ParticleSystemDisplay({
   }, [onCodeChange, onMetadataChange, onPresetChange, onRendererChange, onSceneChange, onShowCodeChange, gl, scene]);
 
   useFrame((_state, delta) => {
-    particleSystem.current?.update();
-    onParticleCountChange(collectSystemStats(particleSystem.current));
+    const system = particleSystem.current;
+    const requiresGPU = system?.modules.some((module) => module instanceof FluidSimulation);
+    const rendererReady = !guiRef.current?.sceneLoading && system?.sceneRenderer === gl
+      && (!requiresGPU || (system.gpuProcessing && gl.backend?.isWebGPUBackend === true));
+    if (rendererReady && requiresGPU) {
+      let preparation = preparations.current.get(system);
+      if (!preparation) {
+        preparation = { ready: false, started: false };
+        preparations.current.set(system, preparation);
+      }
+      if (!preparation.promise) {
+        preparation.promise = system.prepare(gl).then(() => {
+          if (particleSystem.current !== system) return;
+          // Rebase the initial emission clock after non-advancing preparation.
+          if (!preparation.started && system.playing && !system.paused) system.start(false);
+          preparation.started = true;
+          preparation.ready = true;
+        }).catch(error => { console.error('Fluid resource preparation failed:', error); });
+      }
+      if (preparation.ready) system.update();
+    } else if (rendererReady) system.update();
+    onParticleCountChange(readProfilerStats(particleSystem.current?.benchmarks));
     guiRef.current?.update(delta);
   });
 

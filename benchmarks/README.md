@@ -96,3 +96,47 @@ Renderer metrics have `scope: 'renderer'` and explicit sources. They include unr
 must not be summed across systems. Draw counts are deltas for the profiled render callback, accounting for classic
 WebGL's automatic reset; provider statistics are sampled after rendering. Explicit GPU timestamp resolution uses Three.js's
 public common-renderer API. Classic WebGLRenderer has no such public API; unavailable measurements remain `null`.
+
+Gas stage and lifecycle workloads live in `apps/demo/benchmarks/gas.benchmark.js`
+and can be selected with `npm run benchmarks -- --set gas`. They stay out of
+the reported and PR selections. Historical opt-in investigations remain under
+`apps/demo/benchmarks/fluids/diagnostics/`; run those files directly when needed.
+Fluid browser fixtures and regression tests live in `apps/demo/tests/fluids/`
+and are discovered by the browser test selection, not the default Node tests.
+
+## Liquid/FLIP profiling
+
+`npm run benchmarks -- --set liquid` selects eleven fixed GPU-only liquid cases: 2k/8k/16k steady
+populations, pressure, colliders, surface/spray, surface foam, startup, quality transitions, resident/domain growth,
+and a 60-second sustained 24k population. The same selection is available at `/benchmark.html?suite=liquid`.
+Gas and liquid reports share interval-union GPU timing and separate CPU submission/fenced wall times.
+`result.liquid` contains workload, quality, lifecycle and stage diagnostics; `result.gas` retains its
+existing format. Neither suite changes the reported README table or the normal PR selection.
+
+Checkpoint readbacks run outside measured frames. Source-free fixtures report particle/mass retention,
+world momentum/displacement, post-projection divergence, wall penetration, settling energy/height,
+and surface triangles, clipping/overflow, finite vertices and bounds coverage. Surface bounds coverage
+is a proxy: it cannot detect every hole inside the mesh. Raw momentum conservation applies only to
+force-free fixtures; gravity and wall impulses are identified on the other cases. Surface rendering
+uses scene-pass timestamps, and fused collision/integration cost is explicitly identified in reports.
+Do not add stage medians to estimate frame cost; use the per-frame GPU interval unions.
+
+`npm test -- --skip-build --set browser --path liquid-quality-transition` runs the deterministic
+source-free 2x coarsening/refinement invariant against an unchanged-grid control. It records requested,
+executed and skipped time separately. The fixture deliberately uses a small grid to bound test cost;
+the ordinary quality lifecycle case uses the suite's normal resolution.
+
+For internal traces only, run:
+
+```sh
+LIQUID_CASE=sustained LIQUID_FRAMES=3600 node apps/demo/benchmarks/fluids/diagnostics/liquid-stages.mjs
+```
+
+This explicit runner writes detailed checkpoints to `/tmp/rzmps-liquid-sustained.json` by default.
+`LIQUID_CASE`, `LIQUID_FRAMES` and `LIQUID_OUTPUT` select another case, run length or output path.
+These traces are not consumed by PR or documented benchmark reports.
+
+The foam case adds `foam.particleCount`, `surfaceQueryGPUms`, `surfaceAttachmentGPUms`, and
+`foamRenderingGPUms`. Query and attachment are frozen-state scratch microbenchmarks outside measured
+frames; full attachment includes its query and is not an additive stage. Production attachment is
+fused with foam integration and is labeled separately as `foam/simulation-and-attachment`.

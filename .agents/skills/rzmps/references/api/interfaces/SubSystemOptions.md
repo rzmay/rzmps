@@ -272,6 +272,20 @@ Predicate or switch selecting whether a parent particle may trigger child emissi
 
 ***
 
+<a id="shouldemitgpu"></a>
+
+### shouldEmitGPU
+
+```ts
+shouldEmitGPU:
+  | SubSystemGPUCondition
+  | null;
+```
+
+GPU counterpart of shouldEmit; false still disables emission on both backends.
+
+***
+
 <a id="tags"></a>
 
 ### tags?

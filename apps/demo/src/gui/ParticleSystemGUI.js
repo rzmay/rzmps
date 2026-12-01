@@ -6,8 +6,8 @@ import { GitFork, Package } from 'lucide-react';
 import * as THREE from 'three';
 
 import { createDefaultSceneBackground } from 'examples/utils/background.js';
-import { getSceneParticleRoot } from 'examples/utils/particleRoot.js';
-import { Collision, EndBehavior, MaxCulling, SimulationSpace, SourceLossBehavior } from '@rzmps/rzmps';
+import { getSceneParticleRoot, retainSceneParticleRoot } from 'examples/utils/particleRoot.js';
+import { Collision, EndBehavior, MaxCulling, FluidSimulation, SimulationSpace, SourceLossBehavior } from '@rzmps/rzmps';
 
 import { EmitterGUI } from './particle-system-gui/EmitterGUI';
 import { ModuleGUI } from './particle-system-gui/ModuleGUI';
@@ -48,6 +48,8 @@ export class ParticleSystemGUI {
     this.onRendererChange = options.onRendererChange;
     this.onSceneChange = options.onSceneChange;
     this.onMetadataChange = options.onMetadataChange;
+    this.beforeSceneChange = options.beforeSceneChange;
+    this.sceneLoading = false;
     this.onCodeChange = options.onCodeChange;
     this.onShowCodeChange = options.onShowCodeChange;
     this.currentPresetName = options.initialPreset;
@@ -81,7 +83,15 @@ export class ParticleSystemGUI {
     });
     this.addResourceLinks();
     if (this.onRendererChange) {
-      this.gui.add(this.viewState, 'renderer', RENDERER_MODE_OPTIONS).name('Renderer').onChange(this.onRendererChange);
+      const controller = this.gui.add(this.viewState, 'renderer', RENDERER_MODE_OPTIONS).name('Renderer');
+      controller.onChange(mode => {
+        if (mode === 'webgl' && this.system.getModules(FluidSimulation).length) {
+          this.viewState.renderer = 'webgpu';
+          controller.updateDisplay();
+          return;
+        }
+        this.onRendererChange(mode);
+      });
     }
     if (this.onShowCodeChange) {
       this.gui.add(this.viewState, 'showCode').name('Show code').onChange(this.onShowCodeChange);
@@ -153,6 +163,10 @@ export class ParticleSystemGUI {
 
   addObject(...args) {
     return this.valueEditor.addObject(...args);
+  }
+
+  addValue(...args) {
+    return this.valueEditor.addValue(...args);
   }
 
   addDynamicValue(...args) {
@@ -255,6 +269,7 @@ export class ParticleSystemGUI {
     const folder = root.addFolder('Demo');
     folder.domElement.classList.add('psgui-section', 'psgui-demo');
     folder.open();
+
     const presetNames = Object.keys(this.presets);
     if (presetNames.length > 0) {
       const state = { preset: this.currentPresetName ?? '(current)' };
@@ -276,6 +291,18 @@ export class ParticleSystemGUI {
         .onChange(name => {
           if (name !== '(current)') void this.setScene(name);
         });
+    }
+
+    // Preset and scene settings share the same object/callback editor contract.
+    const presetFactory = this.getPresetFactory(this.presets[this.currentPresetName]);
+    const presetGUI = this.system.userData.controls ?? presetFactory?.gui;
+    if (presetGUI) {
+      const settingsFolder = folder.addFolder('Preset Settings');
+      settingsFolder.close();
+      this.buildSettings(settingsFolder, presetGUI);
+    }
+
+    if (sceneNames.length > 0 && this.scene) {
       const settingsFolder = folder.addFolder('Scene Settings');
       settingsFolder.close();
       this.buildSceneBackgroundControl(settingsFolder);
@@ -286,33 +313,43 @@ export class ParticleSystemGUI {
   async setScene(name) {
     if (!this.scene || !this.scenes[name]) return;
     const version = ++this.sceneLoadVersion;
-    this.sceneCleanup?.();
-    this.sceneCleanup = undefined;
-    this.sceneUpdate = undefined;
-    this.configureCollisionBackend(this.system);
-    this.currentSceneName = name;
-    this.onSceneChange?.(name);
-    this.applyDefaultSceneState();
-    const sceneBuilder = this.getPresetFactory(this.scenes[name]);
-    if (!sceneBuilder) return;
-    const sceneLifecycle = await sceneBuilder(this.scene, this.renderer);
-    if (version !== this.sceneLoadVersion) {
-      if (typeof sceneLifecycle === 'function') sceneLifecycle();
-      else sceneLifecycle?.cleanup?.();
-      return;
+    this.sceneLoading = true;
+    const releaseRoot = retainSceneParticleRoot(this.scene);
+    try {
+      // Applications may finish their own pending work before replacing scene geometry.
+      await this.beforeSceneChange?.();
+      this.sceneCleanup?.();
+      this.sceneCleanup = undefined;
+      this.sceneUpdate = undefined;
+      this.configureCollisionBackend(this.system);
+      this.currentSceneName = name;
+      this.onSceneChange?.(name);
+      this.applyDefaultSceneState();
+      const sceneBuilder = this.getPresetFactory(this.scenes[name]);
+      if (!sceneBuilder) return;
+      const sceneLifecycle = await sceneBuilder(this.scene, this.renderer);
+      if (version !== this.sceneLoadVersion) {
+        if (typeof sceneLifecycle === 'function') sceneLifecycle();
+        else sceneLifecycle?.cleanup?.();
+        return;
+      }
+      if (typeof sceneLifecycle === 'function') {
+        this.sceneCleanup = sceneLifecycle;
+      } else {
+        this.sceneCleanup = sceneLifecycle?.cleanup;
+        this.sceneUpdate = sceneLifecycle?.update;
+      }
+      this.sceneGUI = sceneLifecycle?.gui ?? sceneBuilder.gui;
+      this.syncRendererBackground();
+      const particleRoot = getSceneParticleRoot(this.scene);
+      if (this.system.parent !== particleRoot) particleRoot.add(this.system);
+      this.configureSystemForScene(this.system);
+      this.rebuild();
+      this.emitCode();
+    } finally {
+      releaseRoot();
+      if (version === this.sceneLoadVersion) this.sceneLoading = false;
     }
-    if (typeof sceneLifecycle === 'function') {
-      this.sceneCleanup = sceneLifecycle;
-    } else {
-      this.sceneCleanup = sceneLifecycle?.cleanup;
-      this.sceneUpdate = sceneLifecycle?.update;
-    }
-    this.sceneGUI = sceneLifecycle?.gui ?? sceneBuilder.gui;
-    this.syncRendererBackground();
-    getSceneParticleRoot(this.scene).add(this.system);
-    this.configureSystemForScene(this.system);
-    this.rebuild();
-    this.emitCode();
   }
 
   applyDefaultSceneState() {
@@ -327,18 +364,17 @@ export class ParticleSystemGUI {
 
   buildSceneSettings(folder) {
     const sceneBuilder = this.getPresetFactory(this.scenes[this.currentSceneName]);
-    const sceneGUI = this.sceneGUI ?? sceneBuilder?.gui;
-    if (!sceneGUI) {
+    this.buildSettings(folder, this.sceneGUI ?? sceneBuilder?.gui);
+  }
+
+  buildSettings(folder, settings) {
+    if (typeof settings === 'function') {
+      settings(folder, this.scene, this.renderer);
       return;
     }
 
-    if (typeof sceneGUI === 'function') {
-      sceneGUI(folder, this.scene, this.renderer);
-      return;
-    }
-
-    if (typeof sceneGUI === 'object') {
-      this.addObject(folder, sceneGUI);
+    if (settings && typeof settings === 'object') {
+      this.addObject(folder, settings);
     }
   }
 
@@ -397,7 +433,7 @@ export class ParticleSystemGUI {
   }
 
   configureSystemForRenderer(system = this.system) {
-    if (this.viewState.renderer === 'webgl') system.gpuProcessing = false;
+    if (this.viewState.renderer === 'webgl' && !system.getModules(FluidSimulation).length) system.gpuProcessing = false;
   }
 
   getPresetFactory(entry) {
@@ -429,14 +465,17 @@ export class ParticleSystemGUI {
     folder.open();
     const destroyed = this.isSystemDestroyed(system);
     folder.add(system, 'simulationSpace', SimulationSpace).name('Simulation Space');
-    folder.add(system, 'sourceLossBehavior', SourceLossBehavior).name('Source Loss Mode');
-    folder.add(system, 'useSpatialEffects').name('Spatial Effects');
-    folder.add(system, 'spatialEffectBoundsFiltering').name('Spatial Bounds Filter');
+    folder.add(system, 'sourceLossBehavior', SourceLossBehavior).name('Source Loss Behavior');
+    folder.add(system, 'useSpatialEffects').name('Use Spatial Effects');
+    folder.add(system, 'spatialEffectBoundsFiltering').name('Spatial Effect Bounds Filtering');
     const gravityFolder = folder.addFolder('Gravity');
     gravityFolder.close();
     this.addVector3(gravityFolder, system.gravity, 'Gravity');
     this.addDynamicValue(folder, system, 'gravityModifier', 'Gravity Modifier');
     folder.add(system, 'simulationSpeed', 0, 4, 0.01).name('Simulation Speed');
+    folder.add(system, 'substep').name('Substep');
+    folder.add(system, 'substepDeltaTime', 0.001, 1, 0.001).name('Substep Delta Time');
+    this.addValue(folder, system, 'maxCatchup', 'Max Catchup');
     folder.add(system, 'inheritVelocity', 0, 4, 0.01).name('Inherit Velocity');
     folder.add(system, 'duration', 0.01).name('Duration');
     folder.add(system, 'prewarm').name('Prewarm');
@@ -444,12 +483,14 @@ export class ParticleSystemGUI {
     folder.add(system, 'looping').name('Looping');
     folder.add(system, 'endBehavior', END_BEHAVIOR_OPTIONS).name('End Behavior');
     folder.add(system, 'maxParticles', 0, 100000, 1).name('Max Particles');
-    folder.add(system, 'maxCullingMode', MAX_CULLING_OPTIONS).name('Max Culling');
+    folder.add(system, 'initialCapacity', 0, 100000, 1).name('Initial Capacity');
+    folder.add(system, 'capacityGrowthThreshold', 0.05, 1, 0.05).name('Capacity Growth Threshold');
+    folder.add(system, 'maxCullingMode', MAX_CULLING_OPTIONS).name('Max Culling Mode');
     folder.add(system, 'simulationDistance', 0, 1000, 0.1).name('Simulation Distance');
     const gpuProcessing = folder.add(system, 'gpuProcessing').name('GPU Processing');
     if (this.viewState.renderer === 'webgl') gpuProcessing.disable();
-    folder.add(system, 'gpuDebug').name('GPU Debug Logs');
-    folder.add(system, 'gpuDebugInterval', 1, 120, 1).name('GPU Debug Every');
+    folder.add(system, 'gpuDebug').name('GPU Debug');
+    folder.add(system, 'gpuDebugInterval', 1, 120, 1).name('GPU Debug Interval');
     const rendererMode = this.viewState.renderer;
     const gpuStatus = {
       get active() {
@@ -461,10 +502,11 @@ export class ParticleSystemGUI {
     const lodFolder = folder.addFolder('LOD');
     lodFolder.close();
     this.buildLOD(lodFolder, system);
-    folder.add(system, 'useLiveCubemap').name('Live Cubemap');
-    folder.add(system.liveCubemap, 'fps', 1, 120, 1).name('Live Cubemap FPS');
-    folder.add(system.liveCubemap, 'resolutionScale', 0.05, 1, 0.01).name('Live Cubemap Scale');
-    folder.add(system.liveCubemap, 'intensity', 0, 10, 0.01).name('Live Cubemap Intensity');
+    folder.add(system, 'useLiveCubemap').name('Use Live Cubemap');
+    const cubemap = folder.addFolder('Cubemap Settings');
+    cubemap.add(system.liveCubemap, 'fps', 1, 120, 1).name('FPS');
+    cubemap.add(system.liveCubemap, 'resolutionScale', 0.05, 1, 0.01).name('Resolution Scale');
+    cubemap.add(system.liveCubemap, 'intensity', 0, 10, 0.01).name('Intensity');
     const controlOptions = {
       children: true,
     };

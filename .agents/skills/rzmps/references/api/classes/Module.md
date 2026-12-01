@@ -47,6 +47,9 @@ Per-particle modifier with priority phases, tag filtering, and a once-per-update
 - [`Boids`](Boids.md)
 - [`Collision`](Collision.md)
 - [`MaterialCopy`](MaterialCopy.md)
+- [`FluidSimulation`](FluidSimulation.md)
+- [`GasModule`](GasModule.md)
+- [`SurfaceAttachment`](SurfaceAttachment.md)
 
 ## Constructors
 
@@ -267,7 +270,7 @@ priority: Priority = Priority.Permanent;
 ### requireSpatialEffects?
 
 ```ts
-optional requireSpatialEffects?: SpatialEffectConstructor<SpatialEffect>[];
+optional requireSpatialEffects?: SpatialEffectRequirement[];
 ```
 
 ***
@@ -289,16 +292,6 @@ optional spatialEffectFilter?: (spatialEffect) => boolean;
 #### Returns
 
 `boolean`
-
-***
-
-<a id="spatialeffects"></a>
-
-### spatialEffects
-
-```ts
-spatialEffects: SpatialEffect[] = [];
-```
 
 ***
 
@@ -408,7 +401,7 @@ set gpuNative(value): void;
 
 #### Inherited from
 
-[`MaterialCopy`](MaterialCopy.md).[`gpuNative`](MaterialCopy.md#gpunative)
+[`VolumeRenderer`](VolumeRenderer.md).[`gpuNative`](VolumeRenderer.md#gpunative)
 
 ***
 
@@ -425,6 +418,24 @@ get gpuParameterUploadCount(): number;
 ##### Returns
 
 `number`
+
+***
+
+<a id="modifiesparticles"></a>
+
+### modifiesParticles
+
+#### Get Signature
+
+```ts
+get modifiesParticles(): boolean;
+```
+
+Whether this module participates in ordinary per-particle modification.
+
+##### Returns
+
+`boolean`
 
 ***
 
@@ -491,6 +502,38 @@ readonly `string`[]
 #### Inherited from
 
 [`EventReceiver`](EventReceiver.md).[`selectedEventNames`](EventReceiver.md#selectedeventnames)
+
+***
+
+<a id="spatialeffects"></a>
+
+### spatialEffects
+
+#### Get Signature
+
+```ts
+get spatialEffects(): SpatialEffectCollection;
+```
+
+##### Returns
+
+[`SpatialEffectCollection`](SpatialEffectCollection.md)
+
+#### Set Signature
+
+```ts
+set spatialEffects(effects): void;
+```
+
+##### Parameters
+
+###### effects
+
+[`SpatialEffect`](SpatialEffect.md)[]
+
+##### Returns
+
+`void`
 
 ***
 
@@ -640,6 +683,40 @@ Releases managed CPU and GPU spatial acceleration references.
 
 ***
 
+<a id="computegpu"></a>
+
+### computeGPU()
+
+```ts
+computeGPU(
+   _context,
+   _renderer,
+   _grid?
+): void;
+```
+
+Optional GPU compute pass, scheduled after the spatial grid is built and before this module modifies particles.
+
+#### Parameters
+
+##### \_context
+
+[`ModuleGPUExecutionContext`](../interfaces/ModuleGPUExecutionContext.md)
+
+##### \_renderer
+
+[`ParticleSpatialGridRenderer`](../Supporting-Types/interfaces/ParticleSpatialGridRenderer.md)
+
+##### \_grid?
+
+[`ParticleSpatialGrid`](ParticleSpatialGrid.md)\<[`SpatialAggregateLayout`](../type-aliases/SpatialAggregateLayout.md)\>
+
+#### Returns
+
+`void`
+
+***
+
 <a id="dispose"></a>
 
 ### dispose()
@@ -657,6 +734,80 @@ Clears batches and unsubscribes when a component is removed or its system is des
 #### Inherited from
 
 [`EventReceiver`](EventReceiver.md).[`dispose`](EventReceiver.md#dispose)
+
+***
+
+<a id="finalize"></a>
+
+### finalize()
+
+```ts
+finalize(
+   _particle,
+   _deltaTime,
+   _context
+): void;
+```
+
+Persistent CPU motion constraint after integration, with the same tag/condition selection as modify().
+
+#### Parameters
+
+##### \_particle
+
+[`Particle`](Particle.md)
+
+##### \_deltaTime
+
+`number`
+
+##### \_context
+
+[`ModuleExecutionContext`](../interfaces/ModuleExecutionContext.md)
+
+#### Returns
+
+`void`
+
+***
+
+<a id="finalizegpu"></a>
+
+### finalizeGPU()
+
+```ts
+finalizeGPU(
+   _particle,
+   _deltaTime,
+   _context,
+   _grid?
+): void;
+```
+
+Persistent GPU constraint after integration and transient commit, before death events and allocation accounting.
+The system applies this module's tags and GPU condition to the final particle state.
+
+#### Parameters
+
+##### \_particle
+
+[`GPUParticleLike`](../interfaces/GPUParticleLike.md)
+
+##### \_deltaTime
+
+`Node`\<`"float"`\>
+
+##### \_context
+
+[`GPUParticleUpdateContext`](../interfaces/GPUParticleUpdateContext.md)
+
+##### \_grid?
+
+[`ParticleSpatialGrid`](ParticleSpatialGrid.md)\<[`SpatialAggregateLayout`](../type-aliases/SpatialAggregateLayout.md)\>
+
+#### Returns
+
+`void`
 
 ***
 
@@ -698,6 +849,44 @@ Dependency hook used by function-defined and class-based GPU neighbor modules.
 
   \| [`ParticleSpatialGrid`](ParticleSpatialGrid.md)\<[`SpatialAggregateLayout`](../type-aliases/SpatialAggregateLayout.md)\>
   \| `undefined`
+
+***
+
+<a id="getsimulationsubsteplimit"></a>
+
+### getSimulationSubstepLimit()
+
+```ts
+getSimulationSubstepLimit(): number;
+```
+
+Maximum solver steps recovered in one incoming interval. Infinity preserves normal catch-up behavior.
+
+#### Returns
+
+`number`
+
+***
+
+<a id="getsimulationtimestep"></a>
+
+### getSimulationTimestep()
+
+```ts
+getSimulationTimestep(_requestedDt): number;
+```
+
+Requests a maximum simulation step; Infinity leaves system timing unchanged.
+
+#### Parameters
+
+##### \_requestedDt
+
+`number`
+
+#### Returns
+
+`number`
 
 ***
 
@@ -804,6 +993,93 @@ Prepares shared work once per system update; the base implementation collects ma
 #### Returns
 
 `void`
+
+***
+
+<a id="prepareresources"></a>
+
+### prepareResources()
+
+```ts
+prepareResources(_system, _renderer): Promise<void>;
+```
+
+Optional non-advancing resource preparation. Does not run ordinary prepare/update callbacks.
+
+#### Parameters
+
+##### \_system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+##### \_renderer
+
+[`ParticleSpatialGridRenderer`](../Supporting-Types/interfaces/ParticleSpatialGridRenderer.md)
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+<a id="rendergpu"></a>
+
+### renderGPU()
+
+```ts
+renderGPU(
+   _context,
+   _renderBuffers,
+   _renderer,
+   _grid?
+): void;
+```
+
+Optional render-time GPU pass, after transient particle attributes have been evaluated.
+
+#### Parameters
+
+##### \_context
+
+[`ModuleGPUExecutionContext`](../interfaces/ModuleGPUExecutionContext.md)
+
+##### \_renderBuffers
+
+[`GPUParticleRenderBufferState`](../interfaces/GPUParticleRenderBufferState.md)
+
+##### \_renderer
+
+[`ParticleSpatialGridRenderer`](../Supporting-Types/interfaces/ParticleSpatialGridRenderer.md)
+
+##### \_grid?
+
+[`ParticleSpatialGrid`](ParticleSpatialGrid.md)\<[`SpatialAggregateLayout`](../type-aliases/SpatialAggregateLayout.md)\>
+
+#### Returns
+
+`void`
+
+***
+
+<a id="setspatialgridoptions"></a>
+
+### setSpatialGridOptions()
+
+```ts
+setSpatialGridOptions(options): this;
+```
+
+Updates managed-grid configuration. Subdivision changes acquire a newly sized grid.
+
+#### Parameters
+
+##### options
+
+`Partial`\<[`ParticleSpatialGridOptions`](../interfaces/ParticleSpatialGridOptions.md)\>
+
+#### Returns
+
+`this`
 
 ***
 

@@ -11,6 +11,10 @@
 Sparse GPU particle spatial hash. The logical brick/cell resolution is fixed;
 storage scales with particle capacity rather than world volume.
 
+## Extends
+
+- [`SpatialGrid`](SpatialGrid.md)
+
 ## Type Parameters
 
 <a id="l"></a>
@@ -59,6 +63,10 @@ Creates a sparse grid whose storage grows with particle capacity, not world volu
 
 `ParticleSpatialGrid`\<`L`\>
 
+#### Overrides
+
+[`SpatialGrid`](SpatialGrid.md).[`constructor`](SpatialGrid.md#constructor)
+
 ## Properties
 
 <a id="autoexpand"></a>
@@ -66,7 +74,37 @@ Creates a sparse grid whose storage grows with particle capacity, not world volu
 ### autoExpand
 
 ```ts
-readonly autoExpand: boolean;
+autoExpand: boolean;
+```
+
+***
+
+<a id="automaticbounds"></a>
+
+### automaticBounds
+
+```ts
+readonly automaticBounds: boolean;
+```
+
+***
+
+<a id="autoshrink"></a>
+
+### autoShrink
+
+```ts
+autoShrink: boolean;
+```
+
+***
+
+<a id="autovolumequality"></a>
+
+### autoVolumeQuality
+
+```ts
+autoVolumeQuality: boolean = true;
 ```
 
 ***
@@ -79,35 +117,131 @@ readonly autoExpand: boolean;
 readonly bounds: Box3;
 ```
 
+#### Overrides
+
+[`SpatialGrid`](SpatialGrid.md).[`bounds`](SpatialGrid.md#bounds)
+
 ***
 
-<a id="bricksubdivisions"></a>
+<a id="brickdimensions"></a>
 
-### brickSubdivisions
+### brickDimensions
 
 ```ts
-readonly brickSubdivisions: number;
+readonly brickDimensions: Vector3;
+```
+
+Whole cubic brick counts along each domain axis.
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`brickDimensions`](SpatialGrid.md#brickdimensions)
+
+***
+
+<a id="bricksize"></a>
+
+### brickSize
+
+```ts
+brickSize: number = 0;
+```
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`brickSize`](SpatialGrid.md#bricksize)
+
+***
+
+<a id="cellsize"></a>
+
+### cellSize
+
+```ts
+cellSize: number = 0;
+```
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`cellSize`](SpatialGrid.md#cellsize)
+
+***
+
+<a id="centeredatorigin"></a>
+
+### centeredAtOrigin
+
+```ts
+centeredAtOrigin: boolean;
 ```
 
 ***
 
-<a id="cellsperaxis"></a>
+<a id="cubicbounds"></a>
 
-### cellsPerAxis
+### cubicBounds
 
 ```ts
-readonly cellsPerAxis: number;
+cubicBounds: boolean;
 ```
 
 ***
 
-<a id="cellsubdivisions"></a>
+<a id="domaindiagnostics"></a>
 
-### cellSubdivisions
+### domainDiagnostics
 
 ```ts
-readonly cellSubdivisions: number;
+readonly domainDiagnostics: object;
 ```
+
+#### growth
+
+```ts
+growth: number[];
+```
+
+#### hardCapBreaches
+
+```ts
+hardCapBreaches: number = 0;
+```
+
+#### qualityTierChanges
+
+```ts
+qualityTierChanges: number = 0;
+```
+
+#### shift
+
+```ts
+shift: number[];
+```
+
+#### shrink
+
+```ts
+shrink: number[];
+```
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`domainDiagnostics`](SpatialGrid.md#domaindiagnostics)
+
+***
+
+<a id="equivalentvolumeside"></a>
+
+### equivalentVolumeSide
+
+```ts
+equivalentVolumeSide: number = 0;
+```
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`equivalentVolumeSide`](SpatialGrid.md#equivalentvolumeside)
 
 ***
 
@@ -116,30 +250,24 @@ readonly cellSubdivisions: number;
 ### expansionHysteresis
 
 ```ts
-readonly expansionHysteresis: number;
+expansionHysteresis: number;
 ```
 
 ***
 
-<a id="levels"></a>
+<a id="griddimensions"></a>
 
-### levels
-
-```ts
-readonly levels: readonly number[];
-```
-
-Maintained depths, normalized and including the mandatory finest neighbor index.
-
-***
-
-<a id="maxdepth"></a>
-
-### maxDepth
+### gridDimensions
 
 ```ts
-readonly maxDepth: number;
+readonly gridDimensions: Vector3;
 ```
+
+Actual per-axis cell counts; cells remain cubic.
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`gridDimensions`](SpatialGrid.md#griddimensions)
 
 ***
 
@@ -148,7 +276,37 @@ readonly maxDepth: number;
 ### maxQuerySteps
 
 ```ts
-readonly maxQuerySteps: number;
+maxQuerySteps: number;
+```
+
+***
+
+<a id="maxvolumequality"></a>
+
+### maxVolumeQuality
+
+```ts
+maxVolumeQuality: number = Infinity;
+```
+
+***
+
+<a id="minbounds"></a>
+
+### minBounds
+
+```ts
+readonly minBounds: Vector3;
+```
+
+***
+
+<a id="minvolumequality"></a>
+
+### minVolumeQuality
+
+```ts
+minVolumeQuality: number = 2;
 ```
 
 ***
@@ -158,7 +316,17 @@ readonly maxQuerySteps: number;
 ### powerOfTwoBounds
 
 ```ts
-readonly powerOfTwoBounds: boolean;
+powerOfTwoBounds: boolean;
+```
+
+***
+
+<a id="shrinkdelay"></a>
+
+### shrinkDelay
+
+```ts
+shrinkDelay: number;
 ```
 
 ***
@@ -168,8 +336,214 @@ readonly powerOfTwoBounds: boolean;
 ### timeQuality
 
 ```ts
-readonly timeQuality: number;
+timeQuality: number;
 ```
+
+***
+
+<a id="volumequality"></a>
+
+### volumeQuality
+
+```ts
+volumeQuality: number = 2;
+```
+
+***
+
+<a id="volumequalitytier"></a>
+
+### volumeQualityTier
+
+```ts
+volumeQualityTier: number = 0;
+```
+
+Quality reference side controlling cell width; physical coverage remains rectangular.
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`volumeQualityTier`](SpatialGrid.md#volumequalitytier)
+
+## Accessors
+
+<a id="bricksubdivisions"></a>
+
+### brickSubdivisions
+
+#### Get Signature
+
+```ts
+get brickSubdivisions(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set brickSubdivisions(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
+
+#### Inherited from
+
+```ts
+SpatialGrid.brickSubdivisions
+```
+
+***
+
+<a id="cellsperaxis"></a>
+
+### cellsPerAxis
+
+#### Get Signature
+
+```ts
+get cellsPerAxis(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`cellsPerAxis`](SpatialGrid.md#cellsperaxis)
+
+***
+
+<a id="cellsubdivisions"></a>
+
+### cellSubdivisions
+
+#### Get Signature
+
+```ts
+get cellSubdivisions(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set cellSubdivisions(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
+
+#### Inherited from
+
+```ts
+SpatialGrid.cellSubdivisions
+```
+
+***
+
+<a id="levels"></a>
+
+### levels
+
+#### Get Signature
+
+```ts
+get levels(): readonly number[];
+```
+
+##### Returns
+
+readonly `number`[]
+
+***
+
+<a id="maxbounds"></a>
+
+### maxBounds
+
+#### Get Signature
+
+```ts
+get maxBounds(): Vector3;
+```
+
+##### Returns
+
+`Vector3`
+
+#### Set Signature
+
+```ts
+set maxBounds(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number` \| `Vector3`
+
+##### Returns
+
+`void`
+
+***
+
+<a id="maxdepth"></a>
+
+### maxDepth
+
+#### Get Signature
+
+```ts
+get maxDepth(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`maxDepth`](SpatialGrid.md#maxdepth)
+
+***
+
+<a id="resourceversion"></a>
+
+### resourceVersion
+
+#### Get Signature
+
+```ts
+get resourceVersion(): number;
+```
+
+##### Returns
+
+`number`
 
 ## Methods
 
@@ -457,6 +831,36 @@ getChildren(region): GPUSpatialRegionRange;
 
 ***
 
+<a id="getdimensionsnode"></a>
+
+### getDimensionsNode()
+
+```ts
+getDimensionsNode(): Node<"vec3">;
+```
+
+#### Returns
+
+`Node`\<`"vec3"`\>
+
+***
+
+<a id="getmaxparticleradiusnode"></a>
+
+### getMaxParticleRadiusNode()
+
+```ts
+getMaxParticleRadiusNode(): Node<"float">;
+```
+
+Largest live particle radius from the current GPU reduction.
+
+#### Returns
+
+`Node`\<`"float"`\>
+
+***
+
 <a id="getparticleindices"></a>
 
 ### getParticleIndices()
@@ -547,6 +951,10 @@ Returns the logical cell coordinate using the currently configured CPU-side boun
 
 `Vector3`
 
+#### Overrides
+
+[`SpatialGrid`](SpatialGrid.md).[`locate`](SpatialGrid.md#locate)
+
 ***
 
 <a id="locatenode"></a>
@@ -601,6 +1009,28 @@ Use a coarse grid for small representative populations. No per-query traversal c
 
 ***
 
+<a id="readbounds"></a>
+
+### readBounds()
+
+```ts
+readBounds(renderer): Promise<Box3>;
+```
+
+Reads only the eight floats needed by a dense GPU field following this grid.
+
+#### Parameters
+
+##### renderer
+
+[`GPUReadbackRenderer`](../interfaces/GPUReadbackRenderer.md)
+
+#### Returns
+
+`Promise`\<`Box3`\>
+
+***
+
 <a id="readdiagnostics"></a>
 
 ### readDiagnostics()
@@ -620,6 +1050,72 @@ Reads hash metadata for validation and profiling without reading particle state.
 #### Returns
 
 `Promise`\<[`ParticleSpatialGridDiagnostics`](../interfaces/ParticleSpatialGridDiagnostics.md)\>
+
+***
+
+<a id="readmaxparticlespeed"></a>
+
+### readMaxParticleSpeed()
+
+```ts
+readMaxParticleSpeed(renderer): Promise<number>;
+```
+
+Largest speed among live particles from the current GPU reduction.
+
+#### Parameters
+
+##### renderer
+
+[`GPUReadbackRenderer`](../interfaces/GPUReadbackRenderer.md)
+
+#### Returns
+
+`Promise`\<`number`\>
+
+***
+
+<a id="readparticlebounds"></a>
+
+### readParticleBounds()
+
+```ts
+readParticleBounds(renderer): Promise<Box3>;
+```
+
+Reads the live GPU particle bounds, expanded by the largest particle radius.
+
+#### Parameters
+
+##### renderer
+
+[`GPUReadbackRenderer`](../interfaces/GPUReadbackRenderer.md)
+
+#### Returns
+
+`Promise`\<`Box3`\>
+
+***
+
+<a id="readparticlemetrics"></a>
+
+### readParticleMetrics()
+
+```ts
+readParticleMetrics(renderer): Promise<ParticleSpatialGridMetrics>;
+```
+
+Reads live particle bounds and motion metrics with one GPU transfer.
+
+#### Parameters
+
+##### renderer
+
+[`GPUReadbackRenderer`](../interfaces/GPUReadbackRenderer.md)
+
+#### Returns
+
+`Promise`\<[`ParticleSpatialGridMetrics`](../interfaces/ParticleSpatialGridMetrics.md)\>
 
 ***
 
@@ -659,6 +1155,88 @@ Alias matching the CPU utility's rebuild terminology.
 #### Returns
 
 `boolean`
+
+***
+
+<a id="resolvebounds"></a>
+
+### resolveBounds()
+
+```ts
+resolveBounds(bounds): Box3;
+```
+
+Resolve the final normalized, capped domain for externally supplied support bounds.
+
+#### Parameters
+
+##### bounds
+
+`Box3`
+
+#### Returns
+
+`Box3`
+
+***
+
+<a id="resolvedeferredquality"></a>
+
+### resolveDeferredQuality()
+
+```ts
+resolveDeferredQuality(now?, ready?): Box3 | undefined;
+```
+
+Consume a stable quality request separately, after urgent domain coverage has been applied.
+
+#### Parameters
+
+##### now?
+
+`number` = `...`
+
+##### ready?
+
+(`domain`) => `boolean`
+
+#### Returns
+
+`Box3` \| `undefined`
+
+***
+
+<a id="resolveoccupiedbounds"></a>
+
+### resolveOccupiedBounds()
+
+```ts
+resolveOccupiedBounds(
+   occupied,
+   now?,
+   guards?
+): Box3;
+```
+
+Restore empty guard bricks from actual support; removal waits independently on each face.
+
+#### Parameters
+
+##### occupied
+
+`Box3`
+
+##### now?
+
+`number` = `...`
+
+##### guards?
+
+[`SpatialGuardDepth`](../Supporting-Types/type-aliases/SpatialGuardDepth.md)
+
+#### Returns
+
+`Box3`
 
 ***
 
@@ -712,6 +1290,28 @@ Set autoExpand to false when supplying fresh bounds this way each frame.
 
 ***
 
+<a id="setoptions"></a>
+
+### setOptions()
+
+```ts
+setOptions(options): this;
+```
+
+Applies grid options and rebuilds structural GPU work on the next update.
+
+#### Parameters
+
+##### options
+
+`Partial`\<`Omit`\<[`ParticleSpatialGridOptions`](../interfaces/ParticleSpatialGridOptions.md), `"bounds"`\>\>
+
+#### Returns
+
+`this`
+
+***
+
 <a id="hashcoordinate"></a>
 
 ### hashCoordinate()
@@ -760,11 +1360,15 @@ static locate(
 
 ##### cellsPerAxis
 
-`number`
+`number` \| `Vector3`
 
 #### Returns
 
 `Vector3`
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`locate`](SpatialGrid.md#locate-1)
 
 ***
 
@@ -773,7 +1377,13 @@ static locate(
 ### normalizeBounds()
 
 ```ts
-static normalizeBounds(bounds, powerOfTwo): Box3;
+static normalizeBounds(
+   bounds,
+   powerOfTwo,
+   cubic?,
+   centeredAtOrigin?,
+   maxBounds?
+): Box3;
 ```
 
 #### Parameters
@@ -786,6 +1396,22 @@ static normalizeBounds(bounds, powerOfTwo): Box3;
 
 `boolean`
 
+##### cubic?
+
+`boolean` = `false`
+
+##### centeredAtOrigin?
+
+`boolean` = `false`
+
+##### maxBounds?
+
+`number` \| `Vector3` = `Infinity`
+
 #### Returns
 
 `Box3`
+
+#### Inherited from
+
+[`SpatialGrid`](SpatialGrid.md).[`normalizeBounds`](SpatialGrid.md#normalizebounds)

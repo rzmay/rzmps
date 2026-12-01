@@ -1,3 +1,4 @@
+import type { ParticleCondition, ParticleGPUCondition } from './particleCondition.types';
 import EventReceiver, { type EventExecutionContext, type EventReceiverOptions } from '../events/EventReceiver';
 import Particle, {
   type ParticleInitializer, type GPUParticleInitializer,
@@ -9,12 +10,18 @@ import type { StrictMultiple } from '../types/multiple.types';
 import acceptMultiple from '../utils/acceptMultiple';
 import tagsIntersect from './tags/tagsIntersect';
 import SpatialEffect from '../spatial/effects/SpatialEffect';
+import SpatialEffectCollection, { type SpatialEffectRequirement } from '../spatial/effects/SpatialEffectCollection';
+export type { SpatialEffectConstructor, SpatialEffectRequirement } from '../spatial/effects/SpatialEffectCollection';
 import Priority from '../enums/Priority';
 import type { GPUEventBatch } from '../events/gpu/SharedGPUEventBatch';
-import type { GPUParticleLike, GPUParticleUpdateContext } from '../simulation/gpu/Particle';
+import type {
+  GPUParticleLike, GPUParticleRenderBufferState, GPUParticleUpdateContext,
+} from '../simulation/gpu/Particle';
 import type { Node } from 'three/webgpu';
 import { GPUDynamicParameterStore } from '../values/GPUDynamicParameterStore';
-import ParticleSpatialGrid, { type ParticleSpatialGridOptions } from '../spatial/structures/ParticleSpatialGrid';
+import ParticleSpatialGrid, {
+  type ParticleSpatialGridOptions, type ParticleSpatialGridRenderer,
+} from '../spatial/structures/ParticleSpatialGrid';
 import ParticleOctree, {
   type OctreeAggregator,
   type OctreeConfig,
@@ -24,12 +31,14 @@ export interface ModuleExecutionContext extends EventExecutionContext {
   /** Owning module; available to functional callbacks without a `this` binding. */
   readonly module: Module;
   readonly octree?: ParticleOctree<unknown>;
+  readonly spatialEffects: SpatialEffectCollection;
 }
 export interface ModuleGPUExecutionContext extends GPUParticleUpdateContext {
   /** Owning module, including its cached dynamic GPU value evaluator. */
   readonly module: Module;
   readonly events: GPUEventBatch;
   readonly spatialGrid?: ParticleSpatialGrid;
+  readonly spatialEffects: SpatialEffectCollection;
 }
 
 export type ModuleUpdate = (
@@ -38,11 +47,7 @@ export type ModuleUpdate = (
   context: ModuleExecutionContext,
 ) => void;
 
-export type ModuleCondition = (
-  particle: Particle,
-  deltaTime: number,
-  context: ModuleExecutionContext,
-) => boolean;
+export type ModuleCondition = ParticleCondition<ModuleExecutionContext>;
 
 export type ModuleGPUUpdate = (
   /** Shader-node particle view; mutate fields through TSL assignment methods. */
@@ -51,15 +56,7 @@ export type ModuleGPUUpdate = (
   context: ModuleGPUExecutionContext,
 ) => void;
 
-export type ModuleGPUCondition = (
-  particle: GPUParticleLike,
-  deltaTime: Node<'float'>,
-  context: ModuleGPUExecutionContext,
-) => Node<'bool'>;
-
-export type SpatialEffectConstructor<T extends SpatialEffect = SpatialEffect> = {
-  new (...args: never[]): T;
-};
+export type ModuleGPUCondition = ParticleGPUCondition<ModuleGPUExecutionContext>;
 
 export interface ModuleOptions extends EventReceiverOptions {
   initializeParticle?: ParticleInitializer;
@@ -88,7 +85,8 @@ export interface ModuleOptions extends EventReceiverOptions {
   /** Filters effects collected by this module. */
   spatialEffectFilter: (spatialEffect: SpatialEffect) => boolean;
   /** Constructors selecting scene effects for this module during prepare. */
-  requireSpatialEffects: SpatialEffectConstructor | SpatialEffectConstructor[];
+  /** Constructors discover scene matches; instances include that exact effect directly. */
+  requireSpatialEffects: SpatialEffectRequirement | SpatialEffectRequirement[];
   /** Enables a managed CPU ParticleOctree with default options. */
   useOctree: boolean;
   /** Configures and implicitly enables the managed CPU ParticleOctree. */
@@ -104,6 +102,9 @@ export interface ModuleOptions extends EventReceiverOptions {
 /** Per-particle modifier with priority phases, tag filtering, and a once-per-update preparation hook. */
 export default class Module extends EventReceiver {
   public static readonly Priority = Priority;
+
+  /** Whether this module participates in ordinary per-particle modification. */
+  get modifiesParticles(): boolean { return true; }
 
   static CPU_UNSUPPORTED: ModuleUpdate = () => {
     throw new Error('This particle module does not support CPU processing.');
@@ -126,10 +127,16 @@ export default class Module extends EventReceiver {
   condition: ModuleCondition;
   conditionGPU?: ModuleGPUCondition;
   private readonly _hasCustomCondition: boolean;
-  spatialEffects: SpatialEffect[] = [];
+  private readonly collectedSpatialEffects = new SpatialEffectCollection();
+
+  get spatialEffects(): SpatialEffectCollection { return this.collectedSpatialEffects; }
+  set spatialEffects(effects: SpatialEffect[]) {
+    this.collectedSpatialEffects.replace(effects, this.requireSpatialEffects);
+  }
+
   explicitSpatialEffects?: SpatialEffect[];
   spatialEffectFilter?: (spatialEffect: SpatialEffect) => boolean;
-  requireSpatialEffects?: SpatialEffectConstructor[];
+  requireSpatialEffects?: SpatialEffectRequirement[];
   octree?: ParticleOctree<unknown>;
   readonly useOctree: boolean;
   readonly octreeOptions: Partial<OctreeConfig>;
@@ -227,7 +234,8 @@ export default class Module extends EventReceiver {
   /** @internal Freezes one event batch for preparation, conditions, and all particle callbacks. */
   protected override createExecutionContext(context: EventExecutionContext): ModuleExecutionContext {
     // Preparation can create the managed tree; keep the shared context's octree access live.
-    return Object.freeze(Object.defineProperty({ ...context, module: this }, 'octree', {
+    const extended = { ...context, module: this, spatialEffects: this.spatialEffects };
+    return Object.freeze(Object.defineProperty(extended, 'octree', {
       enumerable: true,
       get: () => this.octree,
     }));
@@ -241,6 +249,21 @@ export default class Module extends EventReceiver {
       this,
     ]
   }
+
+  /** Optional non-advancing resource preparation. Does not run ordinary prepare/update callbacks. */
+  public async prepareResources(_system: ParticleSystem, _renderer: ParticleSpatialGridRenderer): Promise<void> {
+    void _system;
+    void _renderer;
+  }
+
+  /** Requests a maximum simulation step; Infinity leaves system timing unchanged. */
+  public getSimulationTimestep(_requestedDt: number): number {
+    void _requestedDt;
+    return Infinity;
+  }
+
+  /** Maximum solver steps recovered in one incoming interval. Infinity preserves normal catch-up behavior. */
+  public getSimulationSubstepLimit(): number { return Infinity; }
 
   /** Prepares shared work once per system update; the base implementation collects matching spatial effects. */
   public prepare(context: ModuleExecutionContext): void {
@@ -284,6 +307,62 @@ export default class Module extends EventReceiver {
     return this.spatialGrid;
   }
 
+  /** Updates managed-grid configuration. Subdivision changes acquire a newly sized grid. */
+  public setSpatialGridOptions(options: Partial<ParticleSpatialGridOptions>): this {
+    this.spatialGridOptions ??= {};
+    const structural = options.brickSubdivisions !== undefined
+      || options.cellSubdivisions !== undefined;
+    Object.assign(this.spatialGridOptions, options);
+    if (structural) this.spatialGrid = undefined;
+    else this.spatialGrid?.setOptions(options);
+    this.needsUpdate = true;
+    return this;
+  }
+
+  /** Optional GPU compute pass, scheduled after the spatial grid is built and before this module modifies particles. */
+  public computeGPU(
+    _context: ModuleGPUExecutionContext,
+    _renderer: ParticleSpatialGridRenderer,
+    _grid?: ParticleSpatialGrid,
+  ): void {
+    void _context;
+    void _renderer;
+    void _grid;
+  }
+
+  /** Optional render-time GPU pass, after transient particle attributes have been evaluated. */
+  public renderGPU(
+    _context: ModuleGPUExecutionContext,
+    _renderBuffers: GPUParticleRenderBufferState,
+    _renderer: ParticleSpatialGridRenderer,
+    _grid?: ParticleSpatialGrid,
+  ): void {
+    void _context;
+    void _renderBuffers;
+    void _renderer;
+    void _grid;
+  }
+
+  /** Persistent CPU motion constraint after integration, with the same tag/condition selection as modify(). */
+  public finalize(_particle: Particle, _deltaTime: number, _context: ModuleExecutionContext): void {
+    void _particle; void _deltaTime; void _context;
+  }
+
+  /** Persistent GPU constraint after integration and transient commit, before death events and allocation accounting.
+   * The system applies this module's tags and GPU condition to the final particle state. */
+  public finalizeGPU(
+    _particle: GPUParticleLike,
+    _deltaTime: Node<'float'>,
+    _context: GPUParticleUpdateContext,
+    _grid?: ParticleSpatialGrid,
+  ): void {
+    void _particle;
+    void _deltaTime;
+    void _context;
+    void _grid;
+  }
+
+  // Optional clean up hook for modules that require it
   /** Releases managed CPU and GPU spatial acceleration references. */
   public cleanup() {
     this.octree = undefined;
@@ -291,28 +370,24 @@ export default class Module extends EventReceiver {
   }
 
   protected prepareSpatialEffects(particleSystem: ParticleSystem): void {
+    const requirements = this.requireSpatialEffects ?? [];
+    const matches = (effect: SpatialEffect) => !requirements.length || requirements.some(entry =>
+      typeof entry === 'function' ? effect instanceof entry : effect === entry);
+    const effects = new Set<SpatialEffect>();
+    const include = (effect: SpatialEffect) => {
+      if (!this.spatialEffectFilter || this.spatialEffectFilter(effect)) effects.add(effect);
+    };
+
+    // Direct requirements need no scene membership. Explicit lists still suppress scene traversal.
+    for (const entry of requirements) if (entry instanceof SpatialEffect) include(entry);
     if (Array.isArray(this.explicitSpatialEffects)) {
-      this.spatialEffects = this.explicitSpatialEffects
-        .filter((effect) => (
-          (!this.requireSpatialEffects?.length
-            || this.requireSpatialEffects.some((constructor) => effect instanceof constructor))
-          && (!this.spatialEffectFilter || this.spatialEffectFilter(effect))
-        ));
-      return;
+      for (const effect of this.explicitSpatialEffects) if (matches(effect)) include(effect);
+    } else if (requirements.length) {
+      particleSystem.scene?.traverse(object => {
+        if (object instanceof SpatialEffect && matches(object)) include(object);
+      });
     }
-
-    this.spatialEffects = [];
-
-    if (!this.requireSpatialEffects?.length) return;
-
-    particleSystem.scene?.traverse((object) => {
-      if (
-        object instanceof SpatialEffect
-        && (!this.requireSpatialEffects?.length
-          || this.requireSpatialEffects.some((constructor) => object instanceof constructor))
-        && (!this.spatialEffectFilter || this.spatialEffectFilter(object))
-      ) this.spatialEffects.push(object);
-    });
+    this.collectedSpatialEffects.replace(effects, requirements);
   }
 
   // Recursively describe GPU option structure; numeric values stay in dynamic parameter storage.

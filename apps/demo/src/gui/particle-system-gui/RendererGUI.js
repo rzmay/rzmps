@@ -1,8 +1,16 @@
 import * as THREE from 'three';
 import {
   AudioRenderer,
+  Renderer,
+  VolumeRenderer,
+  SurfaceRenderer,
+  SurfaceExtraction,
+  VolumeInterpolation,
+  VolumeDensityMapping,
   CompensationMode,
+
   DecalRenderer,
+  SurfaceLossPolicy,
   SpriteRenderer,
   LightRenderer,
   MeshRenderer,
@@ -39,9 +47,19 @@ export class RendererGUI extends GUIEditorBase {
 
   buildRenderer(folder, renderer, system = this.system) {
     this.addTags(folder, renderer);
-    folder.add(renderer, 'compensation', CompensationMode).name('LOD Compensation');
-    const children = folder.addFolder('Renderer Children');
-    renderer.children ??= {};
+
+    // DecalRenderer.count reports live decals; its constructor count still controls source grouping.
+    const countAccess = Object.getOwnPropertyDescriptor(Renderer.prototype, 'count');
+    const grouping = renderer instanceof DecalRenderer ? {
+      get count() { return countAccess.get.call(renderer); },
+      set count(value) { countAccess.set.call(renderer, value); },
+    } : renderer;
+    folder.add(grouping, 'count', -1).step(1).name('Count');
+    folder.add(renderer, 'ratio', 0, 1).name('Ratio');
+    folder.add(renderer, 'groupingRadius', -1).name('Grouping Radius');
+    folder.add(renderer, 'compensation', CompensationMode).name('Compensation');
+    folder.add(renderer, 'generateChildren').name('Generate Children');
+    const children = folder.addFolder('Children');
     const defaults = {
       count: 0,
       radius: 0,
@@ -52,10 +70,16 @@ export class RendererGUI extends GUIEditorBase {
       randomizeScale: 0,
       randomizeAlpha: 0,
     };
-    for (const [key, value] of Object.entries(defaults)) renderer.children[key] ??= value;
-    this.addObject(children, renderer.children);
+    // Display defaults without changing the renderer merely by opening its editor.
+    const childOptions = { ...defaults, ...renderer.children };
+    children.onChange(() => { renderer.children = { ...childOptions }; });
+    this.addObject(children, childOptions);
 
-    if (renderer instanceof SpriteRenderer) {
+    if (renderer instanceof VolumeRenderer) {
+      this.buildVolumeRenderer(folder, renderer);
+    } else if (renderer instanceof SurfaceRenderer) {
+      this.buildSurfaceRenderer(folder, renderer);
+    } else if (renderer instanceof SpriteRenderer) {
       this.buildSpriteRenderer(folder, renderer);
     } else if (renderer instanceof LightRenderer) {
       this.buildLightRenderer(folder, renderer);
@@ -64,9 +88,17 @@ export class RendererGUI extends GUIEditorBase {
     } else if (renderer instanceof TrailRenderer) {
       this.buildTrailRenderer(folder, renderer);
     } else if (renderer instanceof DecalRenderer) {
+      folder.add(renderer, 'surfaceLossPolicy', SurfaceLossPolicy).name('Surface Loss Policy');
       // Only edit configuration. Renderer internals include the owning system/scene.
       for (const key of [
         'materialIndex',
+        'warp',
+        'inheritMaterial',
+        'unionCoverage',
+        'minDistance',
+        'rateOverDistance',
+        'duplicateDistance',
+        'duplicateInterval',
         'direction',
         'hitSelection',
         'maxHits',
@@ -89,7 +121,6 @@ export class RendererGUI extends GUIEditorBase {
         'impulseThreshold',
         'onDeath',
         'continuousRate',
-        'ratio',
         'impulseAffectsSize',
         'impulseAffectsOpacity',
         'impulseAffectsLifetime',
@@ -105,6 +136,9 @@ export class RendererGUI extends GUIEditorBase {
         new Set([
           'setup',
           'executionContext',
+          'gpuExecutionContext',
+          'benchmarks',
+          'evaluateDynamicGPU',
           'gpuExecutionContext',
           'update',
           'destroy',
@@ -125,6 +159,158 @@ export class RendererGUI extends GUIEditorBase {
       },
     };
     folder.add(actions, 'remove').name('Remove Renderer');
+  }
+
+  buildVolumeRenderer(folder, renderer) {
+    folder.add(renderer, 'interpolation', Object.values(VolumeInterpolation)).name('Interpolation');
+    folder.add(renderer, 'densityMapping', Object.values(VolumeDensityMapping)).name('Density Mapping');
+    folder.add(renderer, 'samplesPerVoxel', 0.25, 8, 0.25).name('Samples Per Voxel');
+    folder.add(renderer, 'jitterStrength', 0, 1, 0.01).name('Jitter Strength');
+    folder.add(renderer, 'anisotropy', -0.9, 0.9, 0.01).name('Anisotropy');
+    folder.add(renderer, 'shadowQuality', 0, 8, 0.25).name('Shadow Quality');
+    if (renderer.lightingGridOptions) {
+      const lighting = folder.addFolder('Lighting Grid Options');
+      const grid = {
+        levels: 2, directions: 4, samplesPerInterval: 4, scatteringIterations: 1,
+        environmentIntensity: 1, includeSceneLights: true, levelScale: 2,
+        ...renderer.lightingGridOptions,
+      };
+      lighting.onChange(() => { renderer.lightingGridOptions = { ...grid }; });
+      lighting.add(grid, 'levelScale', 1, 4, 0.1).name('Level Scale');
+      lighting.add(grid, 'levels', 1, 6, 1).name('Levels');
+      if (typeof grid.directions === 'number') lighting.add(grid, 'directions', 2, 16, 1).name('Directions');
+      lighting.add(grid, 'samplesPerInterval', 1, 16, 1).name('Samples Per Interval');
+      lighting.add(grid, 'scatteringIterations', 0, 4, 1).name('Scattering Iterations');
+      lighting.add(grid, 'environmentIntensity', 0, 4, 0.05).name('Environment Intensity');
+      lighting.add(grid, 'includeSceneLights').name('Include Scene Lights');
+      for (const key of ['maxDistance', 'margin', 'ambient']) {
+        if (grid[key] !== undefined) this.addValue(lighting, grid, key, this.prettyName(key));
+      }
+      if (grid.cellSize !== undefined) lighting.add(grid, 'cellSize', 0.01, 4, 0.01).name('Cell Size');
+    }
+
+    folder.add(renderer, 'steps', 1, 512, 1).name('Steps');
+
+    // These controls are root VolumeRenderer options, not a nested marching object.
+    this.addValue(folder, renderer, 'dynamicResolution', 'Dynamic Resolution');
+    folder.add(renderer, 'downsample', 1, 8, 1).name('Downsample');
+    folder.add(renderer, 'emptySpaceSkipping').name('Empty Space Skipping');
+    folder.add(renderer, 'adaptiveStepping').name('Adaptive Stepping');
+    folder.add(renderer, 'adaptiveStepThreshold', 0, 0.99, 0.01).name('Adaptive Step Threshold');
+    folder.add(renderer, 'adaptiveStepFactor', 1, 16, 0.25).name('Adaptive Step Factor');
+    folder.add(renderer, 'transmittanceThreshold', 0, 0.1, 0.001).name('Transmittance Threshold');
+    folder.add(renderer, 'sceneDepthClipping').name('Scene Depth Clipping');
+    folder.add(renderer, 'sceneDepthBias', 0, 0.1, 0.001).name('Scene Depth Bias');
+    folder.add(renderer, 'softParticles').name('Soft Particles');
+    folder.add(renderer, 'softParticleDistance', 0).name('Soft Particle Distance');
+    folder.add(renderer, 'densityGain', 0, 10, 0.05).name('Density Gain');
+    folder.add(renderer, 'emissive', 0, 1, 0.01).name('Emissive');
+    for (const parameter of ['Temperature', 'Density', 'Speed', 'Vorticity']) {
+      for (const kind of ['color', 'opacity', 'emissive']) {
+        if (kind === 'emissive' && parameter === 'Vorticity') continue;
+        if (parameter === 'Density' && kind === 'opacity') continue;
+        const key = `${kind}By${parameter}`;
+        this.addValue(folder, renderer, key, this.prettyName(key));
+      }
+      if (parameter !== 'Density') {
+        const key = `${parameter.toLowerCase()}Range`;
+        this.addValue(folder, renderer, key, this.prettyName(key));
+      }
+    }
+    folder.add(renderer, 'densityNoiseStrength', 0, 8, 0.01).name('Density Noise Strength');
+    folder.add(renderer, 'densityNoiseContrast', 0, 8, 0.01).name('Density Noise Contrast');
+    folder.add(renderer, 'densityNoiseFrequency', 0, 20, 0.1).name('Density Noise Frequency');
+    folder.add(renderer, 'densityNoiseSpeed', -2, 2, 0.01).name('Density Noise Speed');
+    folder.add(renderer, 'densityNoiseOctaves', 1, 4, 1).name('Density Noise Octaves');
+    folder.add(renderer, 'densityNoiseCacheResolution', { Disabled: 0, 16: 16, 32: 32, 64: 64, 128: 128 })
+      .name('Density Noise Cache Resolution');
+    folder.add(renderer, 'densityNoiseStretch', 0, 0.95, 0.01).name('Density Noise Stretch');
+    for (const key of [
+      'densityNoiseStrengthByTemperature', 'densityNoiseContrastByTemperature', 'densityNoiseFrequencyByTemperature',
+      'densityNoiseStretchByTemperature', 'densityNoiseStretchByDensity', 'densityNoiseStretchBySpeed',
+    ]) {
+      this.addValue(folder, renderer, key, this.prettyName(key));
+    }
+    for (const key of [
+      'color',
+      'opacity',
+      'threshold',
+      'range',
+      'minDensity',
+      'maxDensity',
+      'densityCurve',
+      'depthTest',
+      'jitter',
+      'jitterSeed',
+      'stepSizeMultiplier',
+      'renderOrder',
+    ]) {
+      this.addValue(folder, renderer, key, this.prettyName(key));
+    }
+  }
+
+  buildSurfaceRenderer(folder, renderer) {
+    if (typeof renderer.extraction !== 'function') {
+      folder.add(renderer, 'extraction', SurfaceExtraction).name('Extraction');
+    }
+    folder.add(renderer, 'smoothingIterations', 0, 16, 1).name('Smoothing Iterations');
+    folder.add(renderer, 'smoothingStrength', 0, 1, 0.01).name('Smoothing Strength');
+    for (const key of [
+      'voxelSize',
+      'particleRadius',
+      'influenceRadius',
+      'anisotropy',
+      'anisotropyMinNeighbors',
+      'anisotropyMaxStretch',
+      'anisotropyRadius',
+      'dropletSupportMin',
+      'dropletSupportMax',
+      'fieldSmoothingIterations',
+      'fieldSmoothing',
+      'fieldClosing',
+      'flowSmoothing',
+      'deformationDetailRange',
+      'velocityDetailRange',
+      'vorticityDetailRange',
+      'isoLevel',
+      'bounds',
+      'particleColors',
+      'castShadow',
+      'receiveShadow',
+    ]) {
+      this.addValue(folder, renderer, key, this.prettyName(key));
+    }
+    const grid = folder.addFolder('Spatial Grid Options');
+    for (const key of ['brickSubdivisions', 'cellSubdivisions', 'maxQuerySteps']) {
+      this.addValue(grid, renderer.spatialGridOptions, key, this.prettyName(key));
+    }
+    const material = folder.addFolder('Material');
+    if (renderer.material instanceof SurfaceRenderer.LiquidMaterial) {
+      const flow = material.addFolder('Flow');
+      // Rebuild only the material graph when an appearance curve changes.
+      const settings = { ...renderer.material.flow };
+      flow.onChange(() => renderer.material.setFlow(settings));
+      for (const key of Object.keys(settings)) {
+        if (key !== 'velocityRange') this.addValue(flow, settings, key, this.prettyName(key));
+      }
+    }
+    for (const key of [
+      'color',
+      'roughness',
+      'metalness',
+      'clearcoat',
+      'transmission',
+      'thickness',
+      'ior',
+      'attenuationColor',
+      'attenuationDistance',
+      'opacity',
+      'transparent',
+      'wireframe',
+    ]) {
+      if (key === 'roughness' && renderer.material instanceof SurfaceRenderer.LiquidMaterial) continue;
+      if (key in renderer.material) this.addValue(material, renderer.material, key, this.prettyName(key));
+    }
   }
 
   buildSpriteRenderer(folder, renderer) {
@@ -252,57 +438,26 @@ export class RendererGUI extends GUIEditorBase {
   }
 
   buildLightRenderer(folder, renderer) {
-    this.addDynamicValue(folder, renderer, 'brightness', 'Brightness');
+    if (renderer.power === undefined) this.addDynamicValue(folder, renderer, 'brightness', 'Brightness');
     this.addDynamicValue(folder, renderer, 'rangeMultiplier', 'Range Multiplier');
-    folder.add(renderer, 'groupingRadius', -1).name('Grouping Radius');
-    folder.add(renderer, 'decay', 0).name('Decay');
-    folder.add(renderer, 'count').min(0).step(1).name('Max Lights');
-    folder.add(renderer, 'ratio', 0, 1).name('Particle Ratio');
-    const allocation = folder.addFolder('Light Allocation');
+    this.addDynamicValue(folder, renderer, 'color', 'Color');
+    this.addDynamicValue(folder, renderer, 'distance', 'Distance');
+    this.addDynamicValue(folder, renderer, 'decay', 'Decay');
+    const allocation = folder.addFolder('Allocation');
     allocation.add(renderer.allocation, 'shrinkThreshold', 0, 1).name('Shrink Threshold');
-    allocation.add(renderer.allocation, 'shrinkDelay', 0).name('Shrink Delay (s)');
+    allocation.add(renderer.allocation, 'shrinkDelay', 0).name('Shrink Delay');
     folder.add(renderer, 'inheritParticleColor').name('Inherit Particle Color');
     folder.add(renderer, 'sizeAffectsRange').name('Size Affects Range');
     folder.add(renderer, 'alphaAffectsIntensity').name('Alpha Affects Intensity');
-    const lightOptions = folder.addFolder('Point Light');
-    lightOptions.open();
-    const lightState = {
-      color: `#${new THREE.Color(renderer.lightOptions.color ?? 0xffffff).getHexString()}`,
-      intensity: renderer.lightOptions.intensity ?? 1,
-      distance: renderer.lightOptions.distance ?? 0,
-      decay: renderer.lightOptions.decay ?? renderer.decay,
-      power: renderer.lightOptions.power ?? 0,
-    };
-    lightOptions
-      .addColor(lightState, 'color')
-      .name('Color')
-      .onChange(value => {
-        renderer.lightOptions.color = value;
-      });
-    lightOptions
-      .add(lightState, 'intensity', 0)
-      .name('Intensity')
-      .onChange(value => {
-        renderer.lightOptions.intensity = value;
-      });
-    lightOptions
-      .add(lightState, 'distance', 0)
-      .name('Distance')
-      .onChange(value => {
-        renderer.lightOptions.distance = value;
-      });
-    lightOptions
-      .add(lightState, 'decay', 0)
-      .name('Decay')
-      .onChange(value => {
-        renderer.lightOptions.decay = value;
-      });
-    lightOptions
-      .add(lightState, 'power', 0)
-      .name('Power')
-      .onChange(value => {
-        renderer.lightOptions.power = value;
-      });
+    // Power is an alternative unit for emission, not a second brightness multiplier.
+    const power = { enabled: renderer.power !== undefined };
+    folder.add(power, 'enabled').name('Use Power').onChange(enabled => {
+      if (enabled) renderer.power = 4 * Math.PI;
+      else renderer.power = undefined;
+      this.rebuild();
+      this.emitCode();
+    });
+    if (power.enabled) this.addDynamicValue(folder, renderer, 'power', 'Power');
   }
 
   buildMeshRenderer(folder, renderer) {
@@ -337,11 +492,10 @@ export class RendererGUI extends GUIEditorBase {
       })
       .name('Mode')
       .onChange(value => {
-        renderer.mode = Number(value);
+        renderer.mode = value;
         this.rebuild();
       });
 
-    folder.add(renderer, 'ratio', 0, 1).name('Ratio');
 
     this.addDynamicValue(folder, renderer, 'lifetime', 'Lifetime');
 
@@ -366,8 +520,10 @@ export class RendererGUI extends GUIEditorBase {
       })
       .name('Texture Mode')
       .onChange(value => {
-        renderer.textureMode = Number(value);
+        renderer.textureMode = value;
       });
+
+    this.addDynamicValue(folder, renderer, 'textureStretch', 'Texture Stretch');
 
     this.addDynamicValue(folder, renderer, 'width', 'Width');
 
@@ -396,28 +552,19 @@ export class RendererGUI extends GUIEditorBase {
   }
 
   buildAudioRenderer(folder, renderer) {
-    const hidden = new Set([
-      'executionContext',
-      'gpuExecutionContext',
-      'listener',
-      'sound',
-      'onCollisionSound',
-      'onSpawnSound',
-      'onDeathSound',
-      'tags',
-      ...LOD_GUI_KEYS,
-    ]);
-
-    Object.keys(renderer)
-      .filter(key => !key.startsWith('_') && !hidden.has(key))
-      .forEach(key => this.addValue(folder, renderer, key, this.prettyName(key)));
-
-    const clipsFolder = folder.addFolder('Clips');
-    clipsFolder.close();
-    this.addAudioUpload(clipsFolder, renderer, 'sound', 'Loop Sound');
-    this.addAudioUpload(clipsFolder, renderer, 'onCollisionSound', 'Collision Sound');
-    this.addAudioUpload(clipsFolder, renderer, 'onSpawnSound', 'Spawn Sound');
-    this.addAudioUpload(clipsFolder, renderer, 'onDeathSound', 'Death Sound');
+    // Audio output owns scene nodes and benchmark storage; edit only its public behavior options.
+    for (const key of [
+      'loop', 'maxClips', 'collisionRatio', 'pitch', 'volume', 'highPass', 'lowPass',
+      'onSpawn', 'onCollision', 'onDeath', 'shouldPlay', 'dopplerEffect', 'impulseThreshold',
+      'gpuInterpolationRate',
+      ...['size', 'alpha', 'speed', 'depth', 'impulse'].flatMap(parameter =>
+        ['Pitch', 'Volume', 'HighPass', 'LowPass'].map(property => `${parameter}Affects${property}`)),
+    ]) {
+      this.addDynamicValue(folder, renderer, key, this.prettyName(key));
+    }
+    for (const key of ['sound', 'onCollisionSound', 'onSpawnSound', 'onDeathSound']) {
+      this.addAudioUpload(folder, renderer, key, this.prettyName(key));
+    }
   }
 
   buildMaterialFolder(folder, materialOrMaterials) {

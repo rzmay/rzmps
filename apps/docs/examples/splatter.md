@@ -48,3 +48,5 @@ emitters, modules and renderers above define its individual layers. Add the retu
 that root once per frame.
 
 <ExampleCode region="system:assembly" />
+
+Incoming motion stretches each mark forward, making angled impacts read as splashes rather than circular stamps.

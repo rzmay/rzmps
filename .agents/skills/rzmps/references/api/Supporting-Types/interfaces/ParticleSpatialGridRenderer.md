@@ -11,6 +11,7 @@
 ## Extends
 
 - [`GPUStorageBufferRenderer`](../../interfaces/GPUStorageBufferRenderer.md)
+- [`GPUReadbackRenderer`](../../interfaces/GPUReadbackRenderer.md)
 
 ## Properties
 
@@ -45,3 +46,44 @@ compute(node): void;
 #### Returns
 
 `void`
+
+***
+
+<a id="getarraybufferasync"></a>
+
+### getArrayBufferAsync()
+
+```ts
+getArrayBufferAsync(
+   attribute,
+   target?,
+   offset?,
+   count?
+): Promise<ArrayBuffer>;
+```
+
+#### Parameters
+
+##### attribute
+
+`StorageBufferAttribute`
+
+##### target?
+
+`ArrayBuffer` \| `null`
+
+##### offset?
+
+`number`
+
+##### count?
+
+`number`
+
+#### Returns
+
+`Promise`\<`ArrayBuffer`\>
+
+#### Inherited from
+
+[`GPUReadbackRenderer`](../../interfaces/GPUReadbackRenderer.md).[`getArrayBufferAsync`](../../interfaces/GPUReadbackRenderer.md#getarraybufferasync)

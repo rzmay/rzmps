@@ -20,6 +20,7 @@ export default function overrideEmitterOptions(
     emitOnDeath: value.emitOnDeath ?? false,
     emitOnCollision: value.emitOnCollision ?? false,
     shouldEmit: value.shouldEmit ?? true,
+    shouldEmitGPU: value.shouldEmitGPU ?? null,
     ratio: value.ratio ?? 1,
     inheritScale: value.inheritScale ?? (subsystem ? 1 : 0),
     inheritColor: value.inheritColor ?? (subsystem ? 1 : 0),

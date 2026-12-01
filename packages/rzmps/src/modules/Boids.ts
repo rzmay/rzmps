@@ -114,6 +114,14 @@ class Boids extends Module {
   /** Creates the modifier with its built-in priority and optional filtering/LOD settings. */
   constructor(options: Partial<BoidsOptions> = {}) {
     const affectorFilter = options.affectorFilter;
+    const spatialGridOptions = options.spatialGridOptions ?? {
+      brickSubdivisions: 2,
+      cellSubdivisions: 2,
+    };
+    const moduleOptions = { ...options };
+    for (const key of ['octreeOptions', 'spatialGridOptions', 'useOctree', 'useSpatialGrid'] as const) {
+      delete moduleOptions[key];
+    }
 
     super((particle, deltaTime) => {
       if (!this.octree) return;
@@ -171,7 +179,7 @@ class Boids extends Module {
       );
       particle.velocity.copy(this.currentDirection.normalize().multiplyScalar(speed));
     }, {
-      ...options,
+      ...moduleOptions,
       useOctree: true,
       octreeOptions: {
         ...options.octreeOptions,
@@ -182,11 +190,6 @@ class Boids extends Module {
           1,
         ),
       },
-      useSpatialGrid: true,
-      spatialGridOptions: options.spatialGridOptions ?? {
-        brickSubdivisions: 2,
-        cellSubdivisions: 2,
-      },
       priority: options.priority ?? Module.Priority.Permanent,
       modifyGPU: (particle, deltaTime, context) => this.modifyBoidGPU(
         particle,
@@ -194,6 +197,8 @@ class Boids extends Module {
         context,
       ),
       requireSpatialEffects: BoidAffector,
+      useSpatialGrid: true,
+      spatialGridOptions,
       spatialEffects: options.affectors,
       spatialEffectFilter: affectorFilter
         ? (spatialEffect) => (
@@ -228,7 +233,7 @@ class Boids extends Module {
     this.particleSystem = particleSystem;
 
     // BoidAffectors are sampled per particle, so keep their matrices fresh once per frame.
-    this.spatialEffects.forEach((effect) => {
+    this.spatialEffects.get(BoidAffector).forEach((effect) => {
       effect.updateWorldMatrix(true, false);
       if (particleSystem.isGPUProcessingActive) effect.syncGPUTransform(particleSystem);
     });
@@ -400,8 +405,8 @@ class Boids extends Module {
     const system = context.system;
     const worldPosition = transformPointGPU(particle.position, context.simulationToWorldNode);
 
-    this.spatialEffects.forEach((effect) => {
-      if (!(effect instanceof BoidAffector) || !effect.geometry) return;
+    this.spatialEffects.get(BoidAffector).forEach((effect) => {
+      if (!effect.geometry) return;
       const tagMask = system.getGPURendererTagMask(effect.tags);
       const apply = () => {
         If(worldPosition.sub(effect.getGPUWorldPosition()).lengthSq().lessThanEqual(effect.range ** 2), () => {
@@ -672,8 +677,7 @@ class Boids extends Module {
     }
 
     // Scene BoidAffectors may have custom tests, so they are sampled directly per particle.
-    return this.spatialEffects.reduce((sum, affector) => {
-      if (!(affector instanceof BoidAffector)) return sum;
+    return this.spatialEffects.get(BoidAffector).reduce((sum, affector) => {
       if (!particleSystem || !affector.test(particle, particleSystem)) return sum;
 
       affector.getInfluenceDirection(
