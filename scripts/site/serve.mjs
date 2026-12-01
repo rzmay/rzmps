@@ -57,7 +57,7 @@ export function createSiteServer(directory = path.resolve(import.meta.dirname, '
   });
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.PORT ?? 4173);
+  const port = Number(process.env.PORT ?? 3000);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT must be a valid TCP port');
   const server = createSiteServer();
   server.listen(port, process.env.RENDER ? '0.0.0.0' : '127.0.0.1', () =>

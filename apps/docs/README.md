@@ -29,6 +29,8 @@ Generation updates API pages, discovery data, the published agent skill and READ
 It preserves authored example explanations. Check source regions, metadata and explanatory prose before
 regenerating; a source link alone cannot teach a design decision. Run `npm run lint` for maintained code.
 `npm run scripts pr:prepare` owns the full PR pipeline; see the root contributor guide for its prerequisites.
+VitePress integration tests use the generated test category because its configuration imports generated
+navigation. Run them after generation with `npm test -- --skip-build --set generated`.
 
 ## Media and generated files
 

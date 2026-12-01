@@ -35,6 +35,7 @@ export default defineConfig({
     alias: localPackageAliases,
   },
   server: {
+    port: 3000,
     watch: {
       ignored: [
         '!**/packages/rzmps/build/**',
@@ -44,6 +45,7 @@ export default defineConfig({
       ],
     },
   },
+  preview: { port: 3000 },
   optimizeDeps: {
     include: [
       'three/addons/lighting/LightProbeGrid.js',

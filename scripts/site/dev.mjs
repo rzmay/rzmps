@@ -19,7 +19,7 @@ async function reservePort() {
 }
 
 export async function startSiteDev({
-  port: requestedPort = 5173,
+  port: requestedPort = 3000,
   host = '0.0.0.0',
   docsDirectory = path.join(root, 'apps/docs'),
   prebundle = true,

@@ -7,7 +7,7 @@ import MiniSearch from 'minisearch';
 const root = path.resolve(import.meta.dirname, '../../..');
 
 test('VitePress transforms the bubbles page with its real preset watch dependency', { timeout: 15000 }, async () => {
-  // Transform one authored page without building the site or generating documentation.
+  // Generated navigation must exist; transform an authored page without building the site.
   const server = await createServer(path.join(root, 'apps/docs'), {
     host: '127.0.0.1',
     hmr: false,

@@ -7,6 +7,8 @@ import { setTimeout } from 'node:timers/promises';
 import { startSiteDev } from '../../scripts/site/dev.mjs';
 import { createServer } from 'node:net';
 
+// The real VitePress configuration imports navigation produced by documentation generation.
+
 test(
   'an occupied demo port selects another port and keeps docs HMR on the public port',
   { timeout: 60000 },

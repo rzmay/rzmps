@@ -214,7 +214,7 @@ npm start --workspace apps/demo
 Vite prints the local URL, usually:
 
 ```txt
-http://localhost:5173
+http://localhost:3000
 ```
 
 ## Building
@@ -322,4 +322,4 @@ contains canvas PNGs, a contact sheet, and diagnostic metadata. `--scene` select
 
 Run `npm run scripts build:site` from the repository root to produce one `dist` containing
 the demo at `/` and VitePress at `/docs/`. `npm run scripts serve:site` serves both on port
-4173 and accepts `/docs` and `/docs/`.
+3000 and accepts `/docs` and `/docs/`.

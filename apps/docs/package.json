@@ -4,9 +4,9 @@
   "scripts": {
     "generate": "node scripts/generate.mjs",
     "check": "node ../../scripts/processes.mjs check:docs",
-    "dev": "vitepress dev . --port 5174 --strictPort",
+    "dev": "vitepress dev . --port 3001 --strictPort",
     "build": "vitepress build .",
-    "preview": "vitepress preview .",
+    "preview": "vitepress preview . --port 3001",
     "test": "node ../../tests/run.mjs --workspace apps/docs",
     "generate:previews": "node scripts/generate-previews.mjs",
     "restore:previews": "node scripts/restore-previews.mjs",
