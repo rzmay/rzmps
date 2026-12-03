@@ -3,8 +3,9 @@ services:
   - type: web
     runtime: static
     name: rzmps
-    branch: develop
-    # Omit rootDir: Render must use the repository root for npm workspace linking.
+    branch: release
+    # Build all npm workspaces and publish the combined demo/documentation site.
+    rootDir: .
     buildCommand: npm ci && npx puppeteer browsers install chrome && npm run scripts deploy:site
     staticPublishPath: dist
     envVars:
