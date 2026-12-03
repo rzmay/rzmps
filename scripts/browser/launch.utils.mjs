@@ -3,7 +3,7 @@ import config from '../config/browser.json' with { type: 'json' };
 /** Baseline launch flags live in JSON; measurement-specific pacing remains explicit. */
 export function browserArguments({
   platform = process.platform,
-  ci = process.env.CI === 'true',
+  ci = process.env.CI === 'true' || process.env.RENDER === 'true',
   profile = 'preview',
   vsync = true,
 } = {}) {

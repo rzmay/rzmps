@@ -22,6 +22,28 @@ test('software flags are limited to Linux CI; native previews keep their graphic
   }
 });
 
+test('Render uses Linux software rendering even when CI is not set', () => {
+  const previousCI = process.env.CI;
+  const previousRender = process.env.RENDER;
+  try {
+    delete process.env.CI;
+    process.env.RENDER = 'true';
+    const flags = browserArguments({ platform: 'linux' });
+    assert.ok(flags.includes('--use-angle=swiftshader'));
+    assert.ok(flags.includes('--enable-unsafe-swiftshader'));
+    assert.ok(flags.includes('--use-webgpu-adapter=swiftshader'));
+    assert.ok(!flags.includes('--use-angle=default'));
+    assert.ok(browserArguments({ platform: 'linux', ci: false }).includes('--use-angle=default'));
+    delete process.env.RENDER;
+    assert.ok(browserArguments({ platform: 'linux' }).includes('--use-angle=default'));
+  } finally {
+    if (previousCI === undefined) delete process.env.CI;
+    else process.env.CI = previousCI;
+    if (previousRender === undefined) delete process.env.RENDER;
+    else process.env.RENDER = previousRender;
+  }
+});
+
 test('RGBA readback removes padded rows and rejects incomplete output', () => {
   const padded = new Uint8Array(264);
   padded.set([1, 2, 3, 4, 5, 6, 7, 8]);

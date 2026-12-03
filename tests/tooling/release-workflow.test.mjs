@@ -18,3 +18,16 @@ test('publishing uses runner-local version synchronization without writing to th
   assert.doesNotMatch(steps.map(step => step.run ?? '').join('\n'), /git\s+(?:add|commit|push)\b/);
   assert.ok(steps.some(step => step.run?.includes('npm stage publish --access public')));
 });
+
+
+test('release installs the declared npm version rather than an unbounded latest major', () => {
+  const workflow = parse(fs.readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.match(manifest.packageManager, /^npm@\d+\.\d+\.\d+$/);
+  const steps = workflow.jobs.publish.steps;
+  const npmIndex = steps.findIndex(step => step.name === 'Use project npm version');
+  assert.ok(npmIndex >= 0 && npmIndex < steps.findIndex(step => step.run === 'npm ci'));
+  assert.equal(steps[npmIndex].run,
+    'npm install --global "$(node --print \'require("./package.json").packageManager\')"');
+  assert.doesNotMatch(steps.map(step => step.run ?? '').join('\n'), /npm@latest/);
+});

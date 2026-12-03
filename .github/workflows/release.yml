@@ -29,8 +29,8 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      - name: Update npm
-        run: npm install -g npm@latest
+      - name: Use project npm version
+        run: npm install --global "$(node --print 'require("./package.json").packageManager')"
 
       - name: Sync demo package versions for this build
         run: |
