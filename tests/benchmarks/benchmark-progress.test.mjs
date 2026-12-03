@@ -10,6 +10,7 @@ import { BENCHMARK_ORDER, formatProgressReport } from '../../benchmarks/lib/benc
 import PR_BENCHMARK_GROUPS from './fixtures/pr-groups.json' with { type: 'json' };
 import {
   reportBenchmarkProgress,
+  compareCheckpoint,
   reportWouldGoBackwards,
   validateCheckpoint,
 } from '../../benchmarks/lib/report-benchmark-progress.mjs';
@@ -100,6 +101,7 @@ function apiFixture(states, { existing, failCreateAfterSaving = false, wrongIden
   const comments = existing ? [{ id: 1, user: { type: 'Bot' }, body: existing }] : [];
   const bodies = [];
   const warnings = [];
+  const failures = [];
   const run = {
     id: 100,
     run_attempt: 1,
@@ -159,12 +161,16 @@ function apiFixture(states, { existing, failCreateAfterSaving = false, wrongIden
     pr,
     bodies,
     warnings,
+    failures,
     counts: () => ({ created, updated }),
     options: {
       github,
       context: { repo: { owner: 'owner', repo: 'repo' }, payload: { workflow_run: run } },
       core: {
         info() {},
+        setFailed(message) {
+          failures.push(message);
+        },
         warning(message) {
           warnings.push(message);
         },
@@ -218,6 +224,32 @@ test(
   },
 );
 
+test('legacy release comparisons publish the shared subset rather than requiring 16 cases', async () => {
+  const fixture = apiFixture([{ status: 'completed', conclusion: 'success', stage: 3 }]);
+  fixture.options.download = async () => {
+    const value = checkpoint(3);
+    for (const revision of ['base', 'head']) {
+      const excluded = value[revision].results.slice(5).map(row => row.name);
+      value[revision].results = value[revision].results.slice(0, 5);
+      value[revision].metadata.caseIntersection = {
+        compared: value[revision].results.map(row => row.name),
+        baseOnly: [],
+        headOnly: excluded,
+      };
+    }
+    return value;
+  };
+  fixture.options.compare = compareCheckpoint;
+
+  await reportBenchmarkProgress(fixture.options);
+
+  assert.deepEqual(fixture.counts(), { created: 1, updated: 0 });
+  assert.deepEqual(fixture.warnings, []);
+  assert.match(fixture.bodies[0], /Final/);
+  assert.match(fixture.bodies[0], /5 cases/);
+  assert.match(fixture.bodies[0], /6\/6/);
+});
+
 test('failed workflows keep the latest pair visible and mark it interrupted', async () => {
   const fixture = apiFixture([
     { status: 'in_progress', stage: 1 },
@@ -238,6 +270,20 @@ test('an API response lost after creating the comment is retried without a dupli
   assert.equal(fixture.counts().created, 1);
   assert.equal(fixture.counts().updated, 0);
   assert.equal(fixture.warnings.length, 1);
+});
+
+test('persistent publishing failures fail the observer rather than silently succeeding', async () => {
+  const fixture = apiFixture([{ status: 'completed', conclusion: 'success', stage: 3 }]);
+  fixture.options.download = async () => {
+    throw new Error('Artifact download failed');
+  };
+
+  await reportBenchmarkProgress(fixture.options);
+
+  assert.deepEqual(fixture.counts(), { created: 0, updated: 0 });
+  assert.equal(fixture.warnings.length, 5);
+  assert.equal(fixture.failures.length, 1);
+  assert.match(fixture.failures[0], /Unable to publish benchmark results/);
 });
 
 test('fork artifacts are checked against live PR/repository/run identity before any write', async () => {

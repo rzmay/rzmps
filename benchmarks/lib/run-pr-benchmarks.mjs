@@ -67,6 +67,7 @@ export function runBenchmarkStage({
   writeFileSync(
     report,
     formatProgressReport(readFileSync(report, 'utf8'), metadata, {
+      caseCount: JSON.parse(readFileSync(path.join(output, 'base.json'), 'utf8')).results.length,
       runUrl:
         process.env.GITHUB_SERVER_URL &&
         `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${metadata.runId}`,

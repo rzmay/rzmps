@@ -11,7 +11,7 @@ export function benchmarkStage(stage) {
   };
 }
 
-export function formatProgressReport(markdown, metadata, { runUrl, interrupted = false, conclusion } = {}) {
+export function formatProgressReport(markdown, metadata, { runUrl, interrupted = false, conclusion, caseCount } = {}) {
   const { stage, status, passes } = benchmarkStage(metadata.stage);
   const escape = value =>
     String(value ?? '')
@@ -23,7 +23,7 @@ export function formatProgressReport(markdown, metadata, { runUrl, interrupted =
     `**Base:** \`${escape(metadata.baseRef)}@${metadata.baseSha.slice(0, 7)}\``,
     `**PR:** \`${escape(metadata.headRef)}@${metadata.headSha.slice(0, 7)}\``,
     '**Suite:** ' +
-      `${metadata.selection === 'full' ? 'Full' : 'PR (16 cases)'}` +
+      `${metadata.selection === 'full' ? 'Full' : 'PR'}${caseCount === undefined ? '' : ` (${caseCount} cases)`}` +
       ' · **Status:** ' +
       `${state}` +
       ' · **Measurements:** ' +

@@ -60,8 +60,7 @@ export function validateCheckpoint(payload, run, stage, pr) {
     base.metadata.sampleCount !== stage ||
     head.metadata.sampleCount !== stage ||
     base.metadata.selection !== metadata.selection ||
-    base.metadata.simulationClock !== metadata.simulationClock ||
-    (metadata.selection === 'pr' && base.results.length !== 16)
+    base.metadata.simulationClock !== metadata.simulationClock
   )
     throw new Error('Checkpoint sample counts/settings do not match its stage');
   return true;
@@ -170,6 +169,7 @@ export async function reportBenchmarkProgress({
           if (reportWouldGoBackwards(existing?.body, run, cached.metadata.stage)) return;
           const body = formatProgressReport(compare(cached), cached.metadata, {
             runUrl: run.html_url,
+            caseCount: cached.base.results.length,
             interrupted,
             conclusion: run.status === 'completed' ? run.conclusion : undefined,
           });
@@ -185,7 +185,10 @@ export async function reportBenchmarkProgress({
       if (run.status === 'completed') return;
     } catch (error) {
       core.warning(`Benchmark reporting failed; measurements are preserved: ${error.message ?? error}`);
-      if (++failures >= 5) return;
+      if (++failures >= 5) {
+        core.setFailed('Unable to publish benchmark results after five attempts; see the reporting warnings.');
+        return;
+      }
     }
     await sleep(pollMs);
   }
