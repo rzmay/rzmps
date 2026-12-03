@@ -16,6 +16,7 @@ const { values } = parseArgs({
     workspace: { type: 'string' },
     list: { type: 'boolean' },
     'skip-build': { type: 'boolean' },
+    verbose: { type: 'boolean' },
     concurrency: { type: 'string', default: String(config.concurrency) },
   },
 });
@@ -41,8 +42,8 @@ if (values.list) {
 } else {
   const concurrency = Number(values.concurrency);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('Test concurrency must be a positive integer');
-  function run(command, args) {
-    console.log(`[tests] ${command} ${args.join(' ')}`);
+  function run(command, args, label) {
+    console.log(`[tests] ${label ?? `${command} ${args.join(' ')}`}`);
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, { cwd: root, stdio: 'inherit' });
       child.once('error', reject);
@@ -68,9 +69,19 @@ if (values.list) {
       '--types',
       'three',
       ...types.map(f => f.path),
-    ]);
+    ], `Checking ${types.length} type contracts`);
   }
   const runtime = files.filter(file => file.path.endsWith('.test.mjs'));
-  if (runtime.length)
-    await run(process.execPath, ['--test', `--test-concurrency=${concurrency}`, ...runtime.map(f => f.path)]);
+  if (runtime.length) {
+    const reporters = [];
+    if (process.env.CI === 'true' && !values.verbose) {
+      const log = path.join(root, 'tests/output/test-results', `${values.set}.tap`);
+      fs.mkdirSync(path.dirname(log), { recursive: true });
+      reporters.push(`--test-reporter=${path.join(root, 'tests/reporters/conciseReporter.mjs')}`,
+        '--test-reporter-destination=stdout', '--test-reporter=tap', `--test-reporter-destination=${log}`);
+      console.log(`[tests] Full diagnostics: ${path.relative(root, log)}`);
+    }
+    await run(process.execPath, ['--test', ...reporters, `--test-concurrency=${concurrency}`,
+      ...runtime.map(f => f.path)], `Running ${runtime.length} files from ${values.set} (concurrency ${concurrency})`);
+  }
 }

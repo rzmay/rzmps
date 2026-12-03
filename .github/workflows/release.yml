@@ -154,3 +154,11 @@ jobs:
           else
             echo "Staged ${published} package(s). Approve them in npm to publish."
           fi
+
+      - name: Upload full test failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-failure-details
+          path: tests/output/test-results
+          if-no-files-found: ignore

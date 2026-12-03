@@ -124,12 +124,9 @@
       ]
     },
     "deployment": {
-      "extends": [
-        "browser"
-      ],
-      "exclude": [
+      "include": [
         {
-          "path": "\\.smoke\\.browser\\.test\\.mjs$"
+          "path": "^tests/preview/(audio|readback)\\.browser\\.test\\.mjs$"
         }
       ]
     },

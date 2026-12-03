@@ -70,6 +70,20 @@ test('sets inherit parent restrictions, union parents, and apply regex exclusion
   assert.throws(() => selectEntries(entries, config, 'missing'), /Unknown/);
 });
 
+test('deployment selects capture preflights without inheriting the full GPU regression suite', () => {
+  const config = JSON.parse(fs.readFileSync(new URL('../config/sets.json', import.meta.url), 'utf8'));
+  const entries = [
+    'tests/preview/audio.browser.test.mjs',
+    'tests/preview/readback.browser.test.mjs',
+    'tests/preview/capture.smoke.browser.test.mjs',
+    'apps/demo/tests/fluids/comoving-liquid.browser.test.mjs',
+    'apps/docs/tests/player.browser.test.mjs',
+  ].map(path => ({ path }));
+  assert.deepEqual(selectEntries(entries, config, 'deployment').map(entry => entry.path),
+    entries.slice(0, 2).map(entry => entry.path));
+  assert.equal(selectEntries(entries, config, 'browser').length, entries.length);
+});
+
 test('benchmark catalog reads descriptors without executing workload modules', async t => {
   const { root, write } = fixture(t);
   write(

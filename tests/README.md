@@ -34,7 +34,9 @@ A fixture is fixed test input or a prepared scenario; keep it tracked.
 rules are ORed, exclusions remove matches, and `extends` unions selected parent sets.
 The default set includes normal tests and type contracts, excluding browser, generated and
 manual checks. `full` adds browser and generated checks; `manual` is explicitly opt-in.
-`deployment` selects predeployment browser checks; `smoke` selects slower captures and assembled
+`deployment` selects only the offline-audio and WebGPU pixel-readback preflights needed for capture.
+The full `browser` set retains GPU simulation regressions and longer diagnostic scenarios; those are
+separate from documentation deployment readiness. `smoke` selects slower captures and assembled
 site checks. Focused `types`, `unit`, `docs`, `site`, `media`, `diagnostics`, `dependencies`,
 `source` and `benchmarks` sets support local work. Generated checks require prepared docs;
 smoke checks may require an assembled site. Configuration uses one test process at a time by
@@ -44,6 +46,12 @@ There is no separate PR/release correctness standard: both use the same default 
 Hardware/media and generated-artifact prerequisites determine separate sets, not weaker assertions.
 
 ## Browser checks and output
+
+CI prints compact test failures and summary counts, with complete TAP output under
+`tests/output/test-results/<set>.tap`, included in workflow diagnostic artifacts. Browser console output,
+full error stacks and assertion details stay in that file. Use `--verbose` to stream full output in CI;
+local runs retain their ordinary Node reporter. Use `--list` to inspect selected files without dumping
+every path in the execution header.
 
 Chrome profiles and launch/cleanup defaults live in `scripts/config/browser.json`. Tests use the
 shared `scripts/browser/launch.utils.mjs` launcher. Install the pinned browser with
