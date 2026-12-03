@@ -4,7 +4,7 @@ import { exampleSEO, documentationSEO, sitemapItems } from '../scripts/seo.mjs';
 import { docsUrl } from '../scripts/site.mjs';
 import path from 'node:path';
 import { discoverExamples, resolveExample, exampleSourcePath } from '../scripts/examples.mjs';
-import { guideNavigation } from '../scripts/navigation.mjs';
+import { changelogPages, guideNavigation } from '../scripts/navigation.mjs';
 import examples from './examples.generated.json';
 import apiSections from './api.generated.json';
 const guideSidebar = guideNavigation(path.resolve(import.meta.dirname,'../guides')).map(({text,items})=>({text,items}));
@@ -12,6 +12,7 @@ const apiSidebar = apiSections.map(({text,items},index)=>({
   text,collapsed:index>0,
   items:items.map(item=>item.items?{...item,collapsed:true}:item),
 }));
+const changelogSidebar = changelogPages.map(version => ({text: version, link: `/changelog/${version}`}));
 export default defineConfig({
   lang: 'en-US',
   title: 'RZMPS',
@@ -61,6 +62,7 @@ export default defineConfig({
       { text:'API Reference', link:'/api/' },
       { text:'Examples', link:'/examples/' },
       { text:'AI Assistants', link:'/guides/ai-coding-assistants' },
+      { text:'Changelog', link:changelogSidebar[0].link },
       { text:'Contributing', link:'/contributing' },
     ],
     sidebar: {
@@ -70,6 +72,7 @@ export default defineConfig({
         ...guideSidebar,
         {text:'API Reference',link:'/api/'},
         {text:'Examples',collapsed:true,items:examples.map(e=>({text:e.title,link:`/examples/${e.id}`}))},
+        {text:'Changelog',collapsed:true,items:changelogSidebar},
         {text:'Contributing',link:'/contributing'},
       ],
     },

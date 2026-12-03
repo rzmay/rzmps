@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+// Newest minor release first; patch releases remain sections within each article.
+export const changelogPages = ['3.0'];
+
 // Reading order lives here; displayed titles always come from the article itself.
 export const guideSections = [
   { text: 'Getting Started', description: 'Build an effect, then extend it with your own behavior.',

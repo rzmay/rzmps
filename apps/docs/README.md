@@ -14,6 +14,30 @@ Repository-wide contribution and API conventions live in [CONTRIBUTING](../../CO
 - `contributing.md` is the public contribution landing page, linking to these maintainer instructions and repository contribution policy.
   This README explains the workspace workflow; it is not a second copy of repository policy.
 
+## Maintaining the changelog
+
+Release notes are authored in `changelog/<major>.<minor>.md`: `3.0.md`, `3.1.md`, and `3.2.md`
+are separate pages. Each page has one H1 title and an H2 section for each complete version,
+such as `## 3.1.1` and `## 3.1.0`, with the newest patch first. Use H3 headings for release
+highlights, breaking changes and migration, additions, or fixes when they help organize an entry.
+
+- For a new minor or major release, create its page and prepend its version to `changelogPages`
+  in `scripts/navigation.mjs`. This list supplies the sidebar, the latest-release navigation link,
+  and portable documentation discovery. Update the changelog link in `index.md` to the new page.
+- For a patch release, prepend its section to the existing page; do not create a patch-specific page.
+- Describe changes since the previous published release, rather than the development conversation.
+  Include actionable migration guidance for incompatible APIs, runtime requirements, and peer dependencies.
+  Link to feature guides or API pages instead of duplicating their full documentation.
+- Do not invent publication dates or promise unmeasured performance gains. Add a publication date only
+  when the release is published. Keep internal benchmarks, debugging history, and maintenance instructions
+  out of user-facing release notes.
+- Regenerate documentation and run the documentation checks after editing release notes or navigation.
+  Changelog pages remain authored files; generation includes them in search and portable documentation.
+
+Unit CI and the release workflow run `tests/tooling/changelog.test.mjs` before staging packages.
+Every public package version needs its minor-version page, a nonempty section headed by its exact
+version, and a navigation entry. Run `node --test tests/tooling/changelog.test.mjs` for a focused check.
+
 ## Commands
 
 From the repository root:

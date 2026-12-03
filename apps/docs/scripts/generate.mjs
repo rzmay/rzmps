@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { root, discoverExamples, guideTemplate, validateGuide, resolveExample } from './examples.mjs';
-import { guideNavigation, guideIndex } from './navigation.mjs';
+import { changelogPages, guideNavigation, guideIndex } from './navigation.mjs';
 import { apiNavigation, apiIndex } from './api-structure.mjs';
 import { isBuildArtifact } from './artifacts.mjs';
 import { packageAgents } from './package-agents.mjs';
@@ -110,7 +110,8 @@ emit(
     2,
   ) + '\n',
 );
-const authored = files(path.join(docs, 'guides')).filter(f => f.endsWith('.md') && !f.endsWith('/index.md'));
+const authored = ['guides', 'changelog'].flatMap(directory => files(path.join(docs, directory)))
+  .filter(f => f.endsWith('.md') && !f.endsWith('/index.md'));
 const pages = new Map(authored.map(f => [f, fs.readFileSync(f, 'utf8')]));
 for (const [f, content] of guides) pages.set(f, content);
 pages.set(path.join(docs, 'guides/benchmarks.md'), benchmarks);
@@ -188,6 +189,7 @@ const discoveryPages = [
   'guides/benchmarks.md',
   'api/index.md',
   'examples/index.md',
+  ...changelogPages.map(version => `changelog/${version}.md`),
   'guides/compatibility.md',
   'contributing.md',
 ];
