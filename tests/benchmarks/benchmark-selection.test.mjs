@@ -47,16 +47,17 @@ function fullCases() {
     const label =
       properties.name.type === 'ConditionalExpression' ? properties.name.consequent.value : properties.name.value;
     const modes = properties.cpuOnly?.value ? ['CPU'] : properties.gpuOnly?.value ? ['GPU'] : ['CPU', 'GPU'];
+    if (modes.includes('CPU')) modes.push('CPU/WebGPU');
     return modes.map(mode => ({
       name: `${label} [${mode}]`,
-      ...(properties.id && { id: `${properties.id.value}:${mode.toLowerCase()}` }),
+      ...(properties.id && { id: `${properties.id.value}:${mode.toLowerCase().replace('/', ':')}` }),
     }));
   });
 }
 
-test('PR selects exactly 16 existing cases including TrailRenderer, while full retains all 33', () => {
+test('PR selects exactly 16 existing cases including TrailRenderer, while full includes CPU/WebGPU coverage', () => {
   const full = fullCases();
-  assert.equal(full.length, 33);
+  assert.equal(full.length, 50);
   assert.deepEqual(selectBenchmarkCases(full, 'full'), full);
   const selected = selectBenchmarkCases(full, 'pr');
   assert.equal(selected.length, 16);

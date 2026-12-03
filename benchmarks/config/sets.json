@@ -2,7 +2,10 @@
   "version": 1,
   "sets": {
     "full": { "include": [{ "path": "*" }] },
-    "reported": { "include": [{ "path": "^apps/demo/benchmarks/standard\\.benchmark\\.js$" }] },
+    "reported": {
+      "include": [{ "path": "^apps/demo/benchmarks/standard\\.benchmark\\.js$" }],
+      "exclude": [{ "name": "\\[CPU/WebGPU\\]$" }]
+    },
     "pr": {
       "extends": ["reported"],
       "exclude": [

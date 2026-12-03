@@ -23,13 +23,38 @@ import { createBenchmarkCases } from '../../benchmarks/index.js';
 
 const benchmarkOptions = readBenchmarkOptions(window.location.search);
 
-function BenchmarkScene({ onComplete, onProgress }) {
+function useSelectedCases() {
+  const suite = getStringParam('suite');
+  const caseFilter = getStringParam('case').toLowerCase();
+  const ciProfile = new URLSearchParams(window.location.search).get('profile') === 'ci';
+  const allCases = useMemo(
+    () => createBenchmarkCases({ ciProfile }, suite, benchmarkOptions.selection),
+    [ciProfile, suite],
+  );
+  const cases = useMemo(() => {
+    const selected = selectBenchmarkCases(
+      allCases,
+      suite ? 'full' : benchmarkOptions.selection,
+      Object.fromEntries(
+        ['name', 'path', 'feature', 'backend'].flatMap(key => {
+          const value = new URLSearchParams(window.location.search).get(key);
+          return value ? [[key, value]] : [];
+        }),
+      ),
+    );
+    return caseFilter ? selected.filter(({ name }) => name.toLowerCase().includes(caseFilter)) : selected;
+  }, [allCases, caseFilter, suite]);
+
+  return cases;
+}
+
+function BenchmarkScene({ cases, previousResults, onComplete, onProgress }) {
   const { scene, gl, camera, setFrameloop } = useThree();
   const active = useRef(null);
   const starting = useRef(false);
   const failed = useRef(false);
   const caseIndex = useRef(-1);
-  const results = useRef([]);
+  const results = useRef(previousResults);
   const lastFrame = useRef();
 
   useEffect(() => {
@@ -37,7 +62,7 @@ function BenchmarkScene({ onComplete, onProgress }) {
       failed.current = true;
       setFrameloop('never');
       try {
-        await gl.backend.device.queue.onSubmittedWorkDone();
+        await gl.backend?.device?.queue.onSubmittedWorkDone();
       } finally {
         await active.current?.cleanup?.();
         active.current?.system.destroy();
@@ -66,8 +91,6 @@ function BenchmarkScene({ onComplete, onProgress }) {
   const durationMs = getNumberParam('durationMs', DEFAULT_DURATION_MS);
   const warmupMs = getNumberParam('warmupMs', DEFAULT_WARMUP_MS);
   const suite = getStringParam('suite');
-  const caseFilter = getStringParam('case').toLowerCase();
-  const ciProfile = new URLSearchParams(window.location.search).get('profile') === 'ci';
 
   if (gl.compute && !gl.__rzmpsBenchmarkComputeWrapped) {
     const originalCompute = gl.compute.bind(gl);
@@ -79,34 +102,15 @@ function BenchmarkScene({ onComplete, onProgress }) {
     gl.__rzmpsBenchmarkComputeWrapped = true;
   }
 
-  const allCases = useMemo(
-    () => createBenchmarkCases({ ciProfile }, suite, benchmarkOptions.selection),
-    [ciProfile, suite],
-  );
-  const cases = useMemo(() => {
-    const selected = selectBenchmarkCases(
-      allCases,
-      suite ? 'full' : benchmarkOptions.selection,
-      Object.fromEntries(
-        ['name', 'path', 'feature', 'backend'].flatMap(key => {
-          const value = new URLSearchParams(window.location.search).get(key);
-          return value ? [[key, value]] : [];
-        }),
-      ),
-    );
-    return caseFilter ? selected.filter(({ name }) => name.toLowerCase().includes(caseFilter)) : selected;
-  }, [allCases, caseFilter, suite]);
-
   const startNextCase = async () => {
     if (starting.current) return;
     starting.current = true;
     setFrameloop('never');
     // Let the current render callback finish submitting before draining its work.
     await Promise.resolve();
-    window.__RZMPS_BENCHMARK_CASES__ = cases.map(entry => entry.name);
     if (active.current?.system) {
       // Case transitions are outside measurement; reclaim storage only after queued work completes.
-      await gl.backend.device.queue.onSubmittedWorkDone();
+      await gl.backend?.device?.queue.onSubmittedWorkDone();
       await active.current.cleanup?.();
       active.current.system.destroy();
       active.current.sceneObjects?.forEach(object => object.removeFromParent());
@@ -123,7 +127,6 @@ function BenchmarkScene({ onComplete, onProgress }) {
         phase: 'complete',
         completed: results.current.length,
       };
-      window.__RZMPS_BENCHMARK_DONE__ = true;
       onComplete(results.current);
       starting.current = false;
       return;
@@ -171,8 +174,10 @@ function BenchmarkScene({ onComplete, onProgress }) {
     try {
       await nextCase.prepare?.(system, gl, scene, camera);
     } catch (error) {
-      await gl.backend.device.queue.onSubmittedWorkDone();
-      try { await nextCase.cleanup?.(); } finally {
+      await gl.backend?.device?.queue.onSubmittedWorkDone();
+      try {
+        await nextCase.cleanup?.();
+      } finally {
         system.destroy();
         sceneObjects.forEach(object => object.removeFromParent());
       }
@@ -189,7 +194,8 @@ function BenchmarkScene({ onComplete, onProgress }) {
       simulationNodeBuilds: 0,
       maxHeapMB: 0,
       measuredFrames: 0,
-      rendererType: gl.isWebGPURenderer ? 'WebGPURenderer' : gl.constructor.name,
+      rendererBackend: gl.isWebGPURenderer ? 'webgpu' : 'webgl',
+      rendererType: gl.isWebGPURenderer ? 'WebGPURenderer' : 'WebGLRenderer',
     };
     lastFrame.current = undefined;
     onProgress(nextCase.name);
@@ -221,8 +227,11 @@ function BenchmarkScene({ onComplete, onProgress }) {
         : (active.current.system.__rzmpsBenchmarkComputeDispatches ?? gl.__rzmpsBenchmarkComputeDispatches ?? 0);
     const simulationDispatchesBefore = active.current.system.__rzmpsBenchmarkSimulationDispatches ?? 0;
     const renderOutputDispatchesBefore = active.current.system.__rzmpsBenchmarkRenderOutputDispatches ?? 0;
-    active.current.beforeUpdate?.(active.current.system, frameStart - active.current.phaseStartedAt,
-      active.current.phase);
+    active.current.beforeUpdate?.(
+      active.current.system,
+      frameStart - active.current.phaseStartedAt,
+      active.current.phase,
+    );
     try {
       updateBenchmarkSystem(active.current.system, benchmarkOptions.simulationClock);
     } catch (error) {
@@ -310,15 +319,19 @@ function BenchmarkScene({ onComplete, onProgress }) {
       completed.phase = 'finalizing';
       setFrameloop('never');
       // Finish this callback's scene render before checkpoint readbacks. They are not measured frames.
-      void Promise.resolve().then(async () => {
-        completed.benchmarks.stop();
-        await completed.validate?.(completed.system);
-        completed.benchmarks.assert(completed.assertions ?? []);
-        results.current.push(summarize(completed));
-        window.__RZMPS_BENCHMARK_RESULTS__ = [...results.current];
-        gl.info.reset();
-        await startNextCase();
-      }).catch(error => { setTimeout(() => fail(error)); });
+      void Promise.resolve()
+        .then(async () => {
+          completed.benchmarks.stop();
+          await completed.validate?.(completed.system);
+          completed.benchmarks.assert(completed.assertions ?? []);
+          results.current.push(summarize(completed));
+          window.__RZMPS_BENCHMARK_RESULTS__ = [...results.current];
+          gl.info.reset();
+          await startNextCase();
+        })
+        .catch(error => {
+          setTimeout(() => fail(error));
+        });
     }
   });
 
@@ -333,20 +346,59 @@ function BenchmarkScene({ onComplete, onProgress }) {
 }
 
 function BenchmarkPage() {
+  const cases = useSelectedCases();
+  const batches = useMemo(
+    () =>
+      ['webgl', 'webgpu'].flatMap(rendererBackend => {
+        const entries = cases.filter(entry => (entry.rendererBackend ?? 'webgpu') === rendererBackend);
+        return entries.length ? [{ rendererBackend, cases: entries }] : [];
+      }),
+    [cases],
+  );
+  const [batchIndex, setBatchIndex] = useState(0);
   const [results, setResults] = useState([]);
+  const completed = useRef([]);
   const [activeCase, setActiveCase] = useState('Starting');
+  const batch = batches[batchIndex];
+
+  useEffect(() => {
+    if (!cases.length) window.__RZMPS_BENCHMARK_ERROR__ = { message: 'No benchmark cases match the selection.' };
+  }, [cases]);
   const status = results.length > 0 ? `${results.length} cases completed` : 'warming up';
+
+  // Keep one renderer alive at a time; renderer creation and teardown are outside measurement.
+  window.__RZMPS_BENCHMARK_CASES__ = cases.map(entry => entry.name);
+  const finishBatch = values => {
+    completed.current = values;
+    setResults(values);
+    if (batchIndex + 1 < batches.length) setBatchIndex(batchIndex + 1);
+    else {
+      const byName = new Map(values.map(value => [value.name, value]));
+      const ordered = cases.map(entry => byName.get(entry.name));
+      window.__RZMPS_BENCHMARK_RESULTS__ = ordered;
+      window.__RZMPS_BENCHMARK_DONE__ = true;
+      setResults(ordered);
+    }
+  };
 
   return (
     <div className="demo-shell">
-      <Canvas
-        camera={{ position: [0, 0, 8], near: 0.1, far: 100 }}
-        gl={createBenchmarkRenderer}
-        onCreated={({ gl }) => gl.setClearColor('#202020')}
-      >
-        <ambientLight intensity={1} />
-        <BenchmarkScene onComplete={setResults} onProgress={setActiveCase} />
-      </Canvas>
+      {batch && (
+        <Canvas
+          key={batch.rendererBackend}
+          camera={{ position: [0, 0, 8], near: 0.1, far: 100 }}
+          gl={batch.rendererBackend === 'webgpu' ? createBenchmarkRenderer : undefined}
+          onCreated={({ gl }) => gl.setClearColor('#202020')}
+        >
+          <ambientLight intensity={1} />
+          <BenchmarkScene
+            cases={batch.cases}
+            previousResults={completed.current}
+            onComplete={finishBatch}
+            onProgress={setActiveCase}
+          />
+        </Canvas>
+      )}
 
       <div className="benchmark-status">
         <strong>Benchmark</strong>
@@ -363,4 +415,9 @@ function BenchmarkPage() {
 
 export default BenchmarkPage;
 
-BenchmarkScene.propTypes = { onComplete: PropTypes.func.isRequired, onProgress: PropTypes.func };
+BenchmarkScene.propTypes = {
+  cases: PropTypes.array.isRequired,
+  previousResults: PropTypes.array.isRequired,
+  onComplete: PropTypes.func.isRequired,
+  onProgress: PropTypes.func,
+};

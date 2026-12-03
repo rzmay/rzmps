@@ -2,9 +2,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { assertComparable } from './benchmark-payload.mjs';
 
-const [baseInput, headInput, markdownOutput = new URL('../output/comparison.md', import.meta.url).pathname,
-  jsonOutput = new URL('../output/comparison.json', import.meta.url).pathname] =
-  process.argv.slice(2);
+const [
+  baseInput,
+  headInput,
+  markdownOutput = new URL('../output/comparison.md', import.meta.url).pathname,
+  jsonOutput = new URL('../output/comparison.json', import.meta.url).pathname,
+] = process.argv.slice(2);
 
 if (!baseInput || !headInput) {
   throw new Error('Usage: compare-benchmarks.mjs <base.json> <head.json> [comparison.md] [comparison.json]');
@@ -17,6 +20,10 @@ const base = JSON.parse(readFileSync(basePath, 'utf8'));
 
 const head = JSON.parse(readFileSync(headPath, 'utf8'));
 assertComparable(base, head);
+
+const renderingBackend = result =>
+  result.rendererBackend ??
+  (result.rendererType === 'WebGPURenderer' ? 'webgpu' : result.rendererType === 'WebGLRenderer' ? 'webgl' : null);
 
 const metrics = [
   {
@@ -141,6 +148,8 @@ for (const name of allNames) {
 
   comparisons.push({
     name,
+    baseRenderer: renderingBackend(baseResult) ?? 'unspecified',
+    headRenderer: renderingBackend(headResult) ?? 'unspecified',
     metrics: metricResults,
   });
 }
@@ -188,7 +197,11 @@ const output = {
 };
 
 const tableRows = comparisons.map(comparison => {
-  const cells = [comparison.name];
+  const rendering =
+    comparison.baseRenderer === comparison.headRenderer
+      ? comparison.headRenderer
+      : `${comparison.baseRenderer} → ${comparison.headRenderer}`;
+  const cells = [comparison.name, rendering];
 
   for (const metric of metrics) {
     const result = comparison.metrics[metric.key];
@@ -223,6 +236,18 @@ function markdownTable(headers, rows) {
 }
 
 const environmentWarnings = [];
+const mismatchedRendering = base.results.filter(result => {
+  const baseBackend = renderingBackend(result);
+  const headBackend = renderingBackend(headByName.get(result.name) ?? {});
+  return baseBackend && headBackend && baseBackend !== headBackend;
+});
+if (mismatchedRendering.length) {
+  environmentWarnings.push(
+    `${mismatchedRendering.length} case(s) use different rendering backends. Their rendered frame times ` +
+      'compare different configurations and do not isolate library performance changes.',
+  );
+}
+
 const sampleNote =
   base.metadata?.sampleCount || head.metadata?.sampleCount
     ? `Base and PR benchmarks use median values from ${base.metadata?.sampleCount ?? 1} base sample(s) and ${
@@ -262,8 +287,8 @@ const markdown = [
   '**Interpretation:** negative percentages are improvements for time metrics; ' +
     'positive percentages are improvements for FPS metrics.',
   '',
-  `| Case | ${metrics.map(metric => metric.label).join(' | ')} |`,
-  `| --- | ${metrics.map(() => '---:').join(' | ')} |`,
+  `| Case | Rendering | ${metrics.map(metric => metric.label).join(' | ')} |`,
+  `| --- | --- | ${metrics.map(() => '---:').join(' | ')} |`,
   ...tableRows,
   '',
   '### Overall',

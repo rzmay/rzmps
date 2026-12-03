@@ -167,3 +167,17 @@ The foam case adds `foam.particleCount`, `surfaceQueryGPUms`, `surfaceAttachment
 `foamRenderingGPUms`. Query and attachment are frozen-state scratch microbenchmarks outside measured
 frames; full attachment includes its query and is not an additive stage. Production attachment is
 fused with foam integration and is labeled separately as `foam/simulation-and-attachment`.
+
+### Simulation and rendering backends
+
+The compact PR and reported suites run CPU simulation with WebGL rendering and GPU simulation
+with native WebGPU rendering. `[CPU]` and `[GPU]` describe simulation; the comparison table's
+Rendering column and each result's `simulationBackend`, `rendererBackend`, and `rendererType`
+identify the complete configuration. CPU-versus-GPU rows compare complete configurations, not
+simulation alone.
+
+The full suite also includes `[CPU/WebGPU]` cases for the standard workloads. Compare those with
+`[GPU]` to isolate simulation-backend differences while retaining WebGPU rendering, or with
+`[CPU]` to compare rendering backends. Renderer batches run sequentially outside measured setup;
+results retain catalog order. Historical reports without renderer metadata cannot establish that
+rendered workloads used matching graphics backends.

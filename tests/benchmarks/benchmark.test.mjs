@@ -250,6 +250,40 @@ test('aggregation and comparison use medians and preserve measurement metadata',
   }
 });
 
+test('comparison names both rendering backends and warns about mismatched configurations', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rzmps-renderer-comparison-'));
+  try {
+    for (const [revision, rendererBackend] of [
+      ['base', 'webgl'],
+      ['head', 'webgpu'],
+    ]) {
+      const payload = structuredClone(snapshot);
+      payload.results.forEach(row => {
+        row.rendererBackend = rendererBackend;
+      });
+      fs.writeFileSync(path.join(directory, `${revision}.json`), JSON.stringify(payload));
+    }
+    const markdown = path.join(directory, 'comparison.md');
+    execFileSync(
+      process.execPath,
+      [
+        path.join(root, 'benchmarks/lib/compare-benchmarks.mjs'),
+        path.join(directory, 'base.json'),
+        path.join(directory, 'head.json'),
+        markdown,
+        path.join(directory, 'comparison.json'),
+      ],
+      { stdio: 'pipe' },
+    );
+    const report = fs.readFileSync(markdown, 'utf8');
+    assert.match(report, /Case \| Rendering/);
+    assert.match(report, /webgl → webgpu/);
+    assert.match(report, /do not isolate library performance changes/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('cross-revision comparison retains only shared benchmark cases', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rzmps-benchmark-intersection-'));
   const run = (script, args) =>

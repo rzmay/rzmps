@@ -60,15 +60,21 @@ function pairBenchmarkCases(cases) {
   return cases.flatMap(benchmarkCase => {
     const modes = benchmarkCase.gpuOnly ? ['gpu'] : benchmarkCase.cpuOnly ? ['cpu'] : ['cpu', 'gpu'];
 
-    return modes.map(mode => {
+    const configurations = modes.map(mode => ({ mode, rendererBackend: mode === 'cpu' ? 'webgl' : 'webgpu' }));
+    if (modes.includes('cpu')) configurations.push({ mode: 'cpu', rendererBackend: 'webgpu' });
+
+    return configurations.map(({ mode, rendererBackend }) => {
+      const additional = mode === 'cpu' && rendererBackend === 'webgpu';
+      const suffix = additional ? ':webgpu' : '';
       const gpuProcessing = mode === 'gpu';
       return {
         ...benchmarkCase,
         id: benchmarkCase.id
-          ? `${benchmarkCase.id}:${mode}`
-          : benchmarkCaseId({ name: `${benchmarkCase.name} [${mode.toUpperCase()}]` }),
-        name: `${benchmarkCase.name} [${mode.toUpperCase()}]`,
+          ? `${benchmarkCase.id}:${mode}${suffix}`
+          : benchmarkCaseId({ name: `${benchmarkCase.name} [${additional ? 'CPU/WebGPU' : mode.toUpperCase()}]` }),
+        name: `${benchmarkCase.name} [${additional ? 'CPU/WebGPU' : mode.toUpperCase()}]`,
         benchmarkMode: mode,
+        rendererBackend,
         requireGPU: gpuProcessing,
         create: benchmarkCase.create ? () => ({ ...benchmarkCase.create(mode), gpuProcessing }) : undefined,
         createSystem: benchmarkCase.createSystem
@@ -258,6 +264,7 @@ function summarize({
   maxHeapMB,
   requireGPU,
   rendererType,
+  rendererBackend,
   simulationNodeBuilds,
   benchmarkMode,
   report: fluidReport,
@@ -282,6 +289,7 @@ function summarize({
     backend,
     name,
     benchmarkMode,
+    simulationBackend: benchmarkMode,
     particles: particleCount,
     minSimulatedParticles: particles.min,
     maxSimulatedParticles: particles.max,
@@ -310,6 +318,7 @@ function summarize({
     estimatedPersistentGPUBufferMB,
     measurements: report,
     rendererType,
+    rendererBackend,
     deathEvents: system.__rzmpsBenchmarkDeathEvents,
     gpuEventStats: system.gpuEventStats,
     gpuSelectiveReadbackStats: system.gpuSelectiveReadbackStats,

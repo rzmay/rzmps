@@ -29,6 +29,15 @@ test('all browser workload modules construct unique cases and preserve the repor
     assert.equal(new Set(full.map(entry => entry.id)).size, full.length);
     assert.equal(reported.length, 33);
     assert.equal(pr.length, 16);
+    assert.ok(pr.every(entry => entry.rendererBackend === (entry.backend === 'cpu' ? 'webgl' : 'webgpu')));
+    assert.ok(reported.every(entry => !entry.name.endsWith('[CPU/WebGPU]')));
+    const additional = full.filter(
+      entry => entry.path.endsWith('/standard.benchmark.js') && entry.name.endsWith('[CPU/WebGPU]'),
+    );
+    assert.equal(additional.length, 17);
+    assert.ok(
+      additional.every(entry => entry.backend === 'cpu' && entry.rendererBackend === 'webgpu' && !entry.requireGPU),
+    );
     assert.ok(pr.some(entry => entry.name === 'TrailRenderer 2k rendered [CPU]'));
     assert.ok(pr.some(entry => entry.name === 'TrailRenderer 2k rendered [GPU]'));
     const spatialGPU = selectBenchmarkCases(full, 'spatial', { backend: '^gpu$' });
