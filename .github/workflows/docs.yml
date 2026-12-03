@@ -43,7 +43,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          npx puppeteer browsers install chrome --install-deps
+          sudo env "PATH=$PATH" "PUPPETEER_CACHE_DIR=$HOME/.cache/puppeteer" \
+            npx --no-install puppeteer browsers install chrome --install-deps
       - name: Verify headless WebGPU capture
         run: node tests/run.mjs --skip-build --set deployment
       - name: Restore generated previews

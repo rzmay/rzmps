@@ -91,9 +91,10 @@ jobs:
         run: npm ci
 
       - name: Build both libraries once
+        working-directory: head
         run: |
-          npm run build --workspace @rzmps/rzmps --prefix base
-          npm run build --workspace @rzmps/rzmps --prefix head
+          node benchmarks/lib/runRevisionBenchmark.mjs prepare "$GITHUB_WORKSPACE/base"
+          node benchmarks/lib/runRevisionBenchmark.mjs prepare "$GITHUB_WORKSPACE/head"
 
       - name: Build each revision's benchmark suite
         working-directory: head
@@ -123,7 +124,11 @@ jobs:
 
       - name: Measure AB and compare 1 sample(s) per revision
         working-directory: head
-        run: node benchmarks/lib/run-pr-benchmarks.mjs --stage 1 --directory "$GITHUB_WORKSPACE/benchmarks/output" --selection "$BENCHMARK_SELECTION" --simulation-clock "$BENCHMARK_CLOCK"
+        run: >-
+          node benchmarks/lib/run-pr-benchmarks.mjs --stage 1
+          --directory "$GITHUB_WORKSPACE/benchmarks/output" --selection "$BENCHMARK_SELECTION"
+          --simulation-clock "$BENCHMARK_CLOCK"
+          --base-root "$GITHUB_WORKSPACE/base" --head-root "$GITHUB_WORKSPACE/head"
 
       - name: Publish preliminary checkpoint
         uses: actions/upload-artifact@v4
@@ -135,7 +140,11 @@ jobs:
 
       - name: Measure BA and compare 2 sample(s) per revision
         working-directory: head
-        run: node benchmarks/lib/run-pr-benchmarks.mjs --stage 2 --directory "$GITHUB_WORKSPACE/benchmarks/output" --selection "$BENCHMARK_SELECTION" --simulation-clock "$BENCHMARK_CLOCK"
+        run: >-
+          node benchmarks/lib/run-pr-benchmarks.mjs --stage 2
+          --directory "$GITHUB_WORKSPACE/benchmarks/output" --selection "$BENCHMARK_SELECTION"
+          --simulation-clock "$BENCHMARK_CLOCK"
+          --base-root "$GITHUB_WORKSPACE/base" --head-root "$GITHUB_WORKSPACE/head"
 
       - name: Publish intermediate checkpoint
         uses: actions/upload-artifact@v4
@@ -147,7 +156,11 @@ jobs:
 
       - name: Measure AB and compare 3 sample(s) per revision
         working-directory: head
-        run: node benchmarks/lib/run-pr-benchmarks.mjs --stage 3 --directory "$GITHUB_WORKSPACE/benchmarks/output" --selection "$BENCHMARK_SELECTION" --simulation-clock "$BENCHMARK_CLOCK"
+        run: >-
+          node benchmarks/lib/run-pr-benchmarks.mjs --stage 3
+          --directory "$GITHUB_WORKSPACE/benchmarks/output" --selection "$BENCHMARK_SELECTION"
+          --simulation-clock "$BENCHMARK_CLOCK"
+          --base-root "$GITHUB_WORKSPACE/base" --head-root "$GITHUB_WORKSPACE/head"
 
       - name: Publish final checkpoint
         uses: actions/upload-artifact@v4

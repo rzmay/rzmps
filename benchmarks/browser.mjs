@@ -11,14 +11,17 @@ import { validateBenchmark, validateBenchmarkCompletion } from './lib/benchmark-
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
+import { readBenchmarkContract } from './lib/runRevisionBenchmark.mjs';
 import { isExpectedWebGPUTeardownError, runBenchmarkWithRetry } from './lib/benchmark-failures.mjs';
 
 const host = '127.0.0.1';
 const port = Number(process.env.RZMPS_BENCHMARK_PORT ?? 0);
+const root = fileURLToPath(new URL('..', import.meta.url));
+const contract = readBenchmarkContract(root);
 const { values } = parseArgs({
   options: {
     dist: { type: 'string' },
-    output: { type: 'string' },
+    output: { type: 'string', default: path.join(root, contract.results) },
     selection: { type: 'string', default: 'reported' },
     'simulation-clock': { type: 'string', default: 'wall' },
     name: { type: 'string' },
@@ -59,8 +62,7 @@ const viewport = {
 for (const [name, value] of Object.entries({ durationMs, warmupMs, timeoutMs, ...viewport })) {
   if (!Number.isFinite(value) || value <= 0) throw new Error(`${name} must be positive`);
 }
-const root = fileURLToPath(new URL('..', import.meta.url));
-const directory = values.dist ? path.resolve(values.dist) : path.join(root, 'benchmarks/output/site');
+const directory = values.dist ? path.resolve(values.dist) : path.join(root, contract.site);
 
 function formatNumber(value, digits = 1) {
   return Number.isFinite(value) ? value.toFixed(digits) : 'n/a';

@@ -8,6 +8,11 @@ Start with `npm install`, `npm run build`, and `npm test`.
 Run `npm run generate --workspace @rzmps/docs` after documentation or example changes and `npm run scripts check:docs`
 before submitting a pull request. Generated files carry a notice; authored guides are preserved.
 
+When moving benchmark tooling, preserve the root `benchmark:prepare`, `benchmark:build`, and
+`benchmark:run` scripts and the versioned `rzmpsBenchmarks` manifest contract. See
+[cross-revision entry points](benchmarks/README.md#cross-revision-entry-points) so CI can use each
+revision's own commands and locate its outputs after file-layout changes.
+
 Prepare your current working tree for a PR targeting `develop` with:
 
 ```bash

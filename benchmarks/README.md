@@ -69,8 +69,35 @@ artifact and updates root/library README tables; it does not rerun measurements.
 `-- --input <artifact>` to choose another input. The comparison and PR tools consume the same
 browser payload. PR orchestration retains ABBAAB sampling, progressive comments and three samples
 per revision. The `benchmark:full` PR label selects the complete reported set (33 cases), while
-`--set full` on the root runner includes every workload category. The build adapter supports older branch layouts while keeping each branch's workloads.
+`--set full` on the root runner includes every workload category. Each revision uses its own benchmark
+entry points, so comparisons do not assume identical file layouts or replace an older revision's workloads.
 Comparisons require compatible settings; cross-revision runs compare shared cases and explicitly report omitted cases.
+
+## Cross-revision entry points
+
+The repository-root `package.json` is the stable discovery point. `rzmpsBenchmarks.version: 1` declares
+the protocol, and `rzmpsBenchmarks.site` and `rzmpsBenchmarks.results` declare the default site directory
+and browser JSON output, relative to that checkout. The following npm scripts must remain available:
+
+| Script | Responsibility | Supported forwarded arguments |
+| --- | --- | --- |
+| `benchmark:prepare` | Build the revision's library prerequisites once. | None |
+| `benchmark:build` | Build the revision's own benchmark site. | `--out-dir <directory>` |
+| `benchmark:run` | Run its browser harness and write the existing `{ metadata, results }` JSON payload. | `--dist`, `--output`, `--selection`, `--simulation-clock`, `--vsync` |
+
+Run these scripts from the checkout root. Keep their names and flag semantics stable when moving files;
+update their implementations and declared output paths in that branch's manifest. Normal single-checkout
+selection through `npm run benchmarks` is unchanged.
+
+PR CI uses `benchmarks/lib/runRevisionBenchmark.mjs <prepare|build|run> <checkout> [arguments]` to validate
+the contract and invoke the selected checkout's script. Preparation, site building, and browser execution
+all use the matching revision. CI passes absolute output overrides to collect both revisions under its
+shared results directory. ABBAAB ordering, payload validation and comparison remain shared.
+
+Revisions predating this contract need an explicit backport of the root manifest entries and compatible
+entry-point scripts before they can participate. Adding only metadata is insufficient if the old harness
+lacks the selection, fixed-clock or output protocol. These comparisons fail with an actionable message;
+they do not guess a historical HTML path or silently substitute the newer branch's benchmark suite.
 
 Fixtures in `tests/benchmarks/fixtures/` are tracked, deterministic inputs, never current
 performance reports. Do not refresh them from a benchmark run. No generated result JSON belongs

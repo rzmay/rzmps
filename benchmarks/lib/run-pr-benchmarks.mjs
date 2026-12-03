@@ -13,6 +13,7 @@ export function runBenchmarkStage({
   directory,
   selection = 'pr',
   simulationClock = 'fixed',
+  revisionRoots,
   run = (script, args) => execFileSync(process.execPath, [script, ...args], { cwd: root, stdio: 'inherit' }),
 }) {
   const plan = benchmarkStage(stage);
@@ -22,7 +23,9 @@ export function runBenchmarkStage({
   for (const sample of plan.next) {
     const revision = sample.split('-')[0];
     console.log(`[PR benchmarks] ${sample} (${plan.status}; ${selection}; ${simulationClock} clock)`);
-    run(runner, [
+    const revisionRoot = revisionRoots?.[revision];
+    run(revisionRoot ? path.join(root, 'benchmarks/lib/runRevisionBenchmark.mjs') : runner, [
+      ...(revisionRoot ? ['run', path.resolve(revisionRoot)] : []),
       '--vsync',
       '--selection',
       selection,
@@ -84,13 +87,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       directory: { type: 'string' },
       selection: { type: 'string', default: 'pr' },
       'simulation-clock': { type: 'string', default: 'fixed' },
+      'base-root': { type: 'string' },
+      'head-root': { type: 'string' },
     },
   });
   if (!values.directory) throw new Error('--directory is required');
+  if (Boolean(values['base-root']) !== Boolean(values['head-root']))
+    throw new Error('--base-root and --head-root must be supplied together');
   runBenchmarkStage({
     stage: Number(values.stage),
     directory: path.resolve(values.directory),
     selection: values.selection,
     simulationClock: values['simulation-clock'],
+    revisionRoots: values['base-root'] ? { base: values['base-root'], head: values['head-root'] } : undefined,
   });
 }

@@ -52,12 +52,15 @@ test(
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rzmps-progress-test-'));
     const measurements = [];
     const stages = [];
+    const revisionRoots = { base: path.join(directory, 'base checkout'), head: path.join(directory, 'head checkout') };
     fs.writeFileSync(path.join(directory, 'metadata.json'), JSON.stringify(identity));
     const run = (script, args) => {
-      if (script.endsWith('benchmarks/browser.mjs')) {
+      if (script.endsWith('benchmarks/lib/runRevisionBenchmark.mjs')) {
         const output = args[args.indexOf('--output') + 1];
         const sample = path.basename(output, '.json');
         measurements.push(sample);
+        assert.equal(args[0], 'run');
+        assert.equal(args[1], revisionRoots[sample.split('-')[0]]);
         assert.equal(args[args.indexOf('--selection') + 1], 'pr');
         assert.equal(args[args.indexOf('--simulation-clock') + 1], 'fixed');
         const factor = { a: 1, b: 100, c: 2 }[sample.at(-1)] * (sample.startsWith('head') ? 2 : 1);
@@ -66,7 +69,7 @@ test(
     };
     try {
       for (let stage = 1; stage <= 3; stage++) {
-        const output = runBenchmarkStage({ stage, directory, run });
+        const output = runBenchmarkStage({ stage, directory, revisionRoots, run });
         stages.push(output);
         const base = JSON.parse(fs.readFileSync(path.join(output, 'base.json')));
         const head = JSON.parse(fs.readFileSync(path.join(output, 'head.json')));

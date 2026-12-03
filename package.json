@@ -17,7 +17,15 @@
     "lint": "npm run lint --workspace @rzmps/scripts",
     "scripts": "node scripts/run.mjs",
     "benchmarks": "node benchmarks/run.mjs",
+    "benchmark:prepare": "npm run build --workspace @rzmps/rzmps",
+    "benchmark:build": "node benchmarks/build.mjs",
+    "benchmark:run": "node benchmarks/browser.mjs",
     "preview": "node scripts/preview/capture.mjs"
+  },
+  "rzmpsBenchmarks": {
+    "version": 1,
+    "site": "benchmarks/output/site",
+    "results": "benchmarks/output/browser.json"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^8.71.0",
