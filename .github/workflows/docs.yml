@@ -4,23 +4,23 @@ on:
     branches: [develop]
     paths:
       [
-        "apps/docs/**",
-        ".agents/**",
-        "examples/**",
-        "packages/rzmps/**",
-        "scripts/**",
-        "tests/**",
-        "benchmarks/config/**",
-        "scripts/preview/**",
-        "apps/demo/**",
-        "packages/ammo/**",
-        "packages/jolt/**",
-        "packages/rapier/**",
-        "scripts/site/**",
-        "typedoc.json",
-        "package*.json",
-        "render.yaml",
-        ".github/workflows/docs.yml",
+        'apps/docs/**',
+        '.agents/**',
+        'examples/**',
+        'packages/rzmps/**',
+        'scripts/**',
+        'tests/**',
+        'benchmarks/config/**',
+        'scripts/preview/**',
+        'apps/demo/**',
+        'packages/ammo/**',
+        'packages/jolt/**',
+        'packages/rapier/**',
+        'scripts/site/**',
+        'typedoc.json',
+        'package*.json',
+        'render.yaml',
+        '.github/workflows/docs.yml',
       ]
   workflow_dispatch:
 permissions:
@@ -29,7 +29,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     env:
-      PUPPETEER_SKIP_DOWNLOAD: "true"
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,24 +39,8 @@ jobs:
       - run: npm ci
       - name: Validate documentation source before generating assets
         run: npm run build && npm run generate --workspace @rzmps/docs -- --check
-      - name: Install FFmpeg and pinned Puppeteer browser
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          sudo env "PATH=$PATH" "PUPPETEER_CACHE_DIR=$HOME/.cache/puppeteer" \
-            npx --no-install puppeteer browsers install chrome --install-deps
-      - name: Verify headless WebGPU capture
-        run: node tests/run.mjs --skip-build --set deployment
-      - name: Restore generated previews
-        uses: actions/cache@v4
-        with:
-          path: apps/docs/public/previews
-          key: previews-v2-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
-          restore-keys: |
-            previews-v2-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
-            previews-v2-${{ runner.os }}-
-      - name: Generate, validate, and assemble deployment
-        run: npm run scripts deploy:site -- --skip-build --check-generated
+      - name: Build and validate site sources without media capture
+        run: npm run scripts build:site -- --skip-build --check-generated
       - run: npm run scripts check:site
       - uses: actions/upload-artifact@v4
         if: always()
@@ -69,5 +53,5 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
-          name: combined-static-site
+          name: combined-static-site-source
           path: dist

@@ -9,13 +9,15 @@ services:
     staticPublishPath: dist
     envVars:
       - key: NODE_VERSION
-        value: "24"
+        value: '24'
       - key: SKIP_INSTALL_DEPS
-        value: "true"
+        value: 'true'
       - key: PUPPETEER_SKIP_DOWNLOAD
-        value: "true"
+        value: 'true'
       - key: CI
-        value: "true"
+        value: 'true'
+      - key: RZMPS_PREVIEW_TIMEOUT_MS
+        value: '600000'
     routes:
       - type: rewrite
         source: /docs

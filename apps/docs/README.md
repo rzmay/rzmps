@@ -72,6 +72,12 @@ visual behavior; a successfully encoded file does not prove the effect looks rig
 cache, generates stale assets, validates decoding and hashes, then assembles and checks the published site.
 Shared capture and Linux diagnostics are documented in [scripts/README.md](../../scripts/README.md).
 
+Automatic documentation CI validates and builds site sources without generating media. Its
+`combined-static-site-source` artifact is a build check, not a media-complete deployment. Full media
+generation remains in Render deployment and the manual preview workflow. Those allow ten minutes per
+capture; configure `RZMPS_PREVIEW_TIMEOUT_MS` when using a different capture host. Once packages have
+been built, `npm run generate:previews --workspace @rzmps/docs -- --skip-build` avoids rebuilding them.
+
 Generated API/index pages, navigation JSON, `public/previews/`, `public/llms*.txt` and builds are ignored.
 The generated `.agents/skills/rzmps` distribution, root/library README guidance and library `AGENTS.md` stay tracked
 for GitHub/npm discovery. Edit their canonical guides/templates and regenerate them rather than editing outputs.

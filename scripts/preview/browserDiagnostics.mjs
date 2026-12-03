@@ -18,12 +18,19 @@ export async function attachBrowserDiagnostics(browser, page, options, args) {
     progress: null,
     chromium: '',
   };
+  let lastConsole = Number.NEGATIVE_INFINITY;
+  let lastCheckpoint = 0;
+  const verbose = process.env.RZMPS_PREVIEW_VERBOSE === 'true';
+  const urgent = event => /error|failed|lost|crash/.test(event.phase) || event.phase === 'complete';
   const report = event => {
     const entry = { elapsedMs: Date.now() - started, ...event };
     state.events.push(entry);
     if (state.events.length > 300) state.events.shift();
     if (entry.step !== undefined || entry.phase === 'capture-start') state.progress = entry;
-    console.log(`[preview ${options.example}/${options.backend}] ${JSON.stringify(entry)}`);
+    if (verbose || urgent(entry) || entry.elapsedMs - lastConsole >= 10000) {
+      console.log(`[preview ${options.example}/${options.backend}] ${JSON.stringify(entry)}`);
+      lastConsole = entry.elapsedMs;
+    }
   };
   const started = Date.now();
   let progressWrite = Promise.resolve();
@@ -44,7 +51,10 @@ export async function attachBrowserDiagnostics(browser, page, options, args) {
       } else event = { ...details, characters: code.length, omitted: 'shader limit reached' };
     }
     report(event);
-    // Persist progress before acknowledging it, even if Chrome later crashes or hangs.
+    // Checkpoint at most once per second; save() flushes the latest state on completion or failure.
+    const now = Date.now();
+    if (!verbose && !urgent(event) && now - lastCheckpoint < 1000) return;
+    lastCheckpoint = now;
     const contents = JSON.stringify(state, null, 2) + '\n';
     progressWrite = progressWrite.then(() => fs.writeFile(path.join(options.output, 'diagnostics.json'), contents));
     await progressWrite;

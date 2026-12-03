@@ -15,13 +15,14 @@ import {
   readPreviewManifest,
   previewIsCurrent,
 } from './preview-manifest.mjs';
-export async function generatePreviews({ force = false, ids = [] } = {}) {
+export async function generatePreviews({ force = false, ids = [], skipBuild = false } = {}) {
   const examples = discoverExamples();
   const tools = { ...toolVersions(), chrome: PUPPETEER_REVISIONS.chrome };
   const inputs = previewInputs(examples, tools);
   const manifest = readPreviewManifest();
   await fs.mkdir(previewDirectory, { recursive: true });
   const diagnosticRoot = path.resolve(
+    root,
     process.env.RZMPS_PREVIEW_DIAGNOSTICS_DIR ?? 'tests/output/preview-diagnostics',
   );
   for (const id of ids) if (!examples.some(example => example.id === id)) throw new Error(`Unknown example: ${id}`);
@@ -44,7 +45,7 @@ export async function generatePreviews({ force = false, ids = [] } = {}) {
     }
     if (!capture) {
       // Capture local source changes, including a clean checkout with no package build artifacts.
-      execFileSync('npm', ['run', 'build'], { cwd: root, stdio: 'inherit' });
+      if (!skipBuild) execFileSync('npm', ['run', 'build'], { cwd: root, stdio: 'inherit' });
       capture = await import('../../../scripts/preview/capture.mjs');
     }
     const output = await fs.mkdtemp(path.join(os.tmpdir(), 'rzmps-doc-preview-'));
@@ -63,7 +64,8 @@ export async function generatePreviews({ force = false, ids = [] } = {}) {
             await fs.copyFile(path.join(output, file), path.join(saved, file)).catch(() => {});
           }
           await fs.cp(path.join(output, 'shaders'), path.join(saved, 'shaders'), { recursive: true }).catch(() => {});
-          console.error(`${example.id}: ${error.stack ?? error.message}\nDiagnostics: ${saved}`);
+          const detail = process.env.RZMPS_PREVIEW_VERBOSE === 'true' ? (error.stack ?? error.message) : error.message;
+          console.error(`${example.id}: ${detail}\nDiagnostics: ${saved}`);
           if (
             options.backend !== 'webgpu' ||
             attempt === 3 ||
@@ -121,7 +123,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     options: {
       force: { type: 'boolean', default: false },
       example: { type: 'string', multiple: true },
+      'skip-build': { type: 'boolean', default: false },
     },
   });
-  await generatePreviews({ force: values.force, ids: values.example });
+  await generatePreviews({ force: values.force, ids: values.example, skipBuild: values['skip-build'] }).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }

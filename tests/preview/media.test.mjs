@@ -12,6 +12,9 @@ const toolsAvailable = ['ffmpeg', 'ffprobe'].every(tool => spawnSync(tool, ['-ve
 test('video options retain PNG compatibility and validate bounds', () => {
   assert.equal(parseOptions([]).frames, 6);
   assert.equal(parseOptions([]).format, 'png');
+  assert.equal(parseOptions(['--timeout-ms', '600000']).timeoutMs, 600000);
+  assert.throws(() => parseOptions(['--timeout-ms', '0']), /timeout-ms/);
+  assert.throws(() => parseOptions(['--timeout-ms', 'NaN']), /timeout-ms/);
   const options = parseOptions(['--format', 'mp4', '--duration', '4', '--fps', '24']);
   assert.equal(options.frames, 96);
   assert.equal(options.duration, 4);

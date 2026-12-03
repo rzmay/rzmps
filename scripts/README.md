@@ -49,6 +49,24 @@ and SEO. Neither ordinary development nor `build:site` captures media. Deploymen
 FFprobe and Puppeteer's pinned Chrome. `--skip-build` reuses existing package builds;
 `--check-generated` reuses documentation prepared by an earlier stage.
 
+Automatic documentation CI runs the source-only `build:site` path and uploads a
+`combined-static-site-source` artifact. It does not generate videos or claim production media are
+present. Render's `deploy:site` command and the manually dispatched preview workflow retain full
+media generation and validation. The first uncached media build can be expensive on a software GPU.
+Prebuilt package reuse also applies to preview generation through `generate:previews -- --skip-build`.
+
+Preview capture defaults to a 180-second deadline. `--timeout-ms` on `npm run preview`, or
+`RZMPS_PREVIEW_TIMEOUT_MS` for batch generation, changes that budget without reducing capture quality.
+Render and the manual preview workflow allow ten minutes per capture. Generate/cache media on a
+GPU-capable machine when CPU-only deployment builds remain too slow; moving capture between hosts
+does not remove its rendering and image-readback cost.
+
+Capture diagnostics retain per-frame events in artifacts, checkpoint progress at most once per second,
+and print a heartbeat at most once per ten seconds, plus failures and completion. Set
+`RZMPS_PREVIEW_VERBOSE=true` to restore detailed console traces and Chromium stderr. Failed batch
+captures are saved under repository-root `tests/output/preview-diagnostics/`, including when invoked
+from the documentation workspace.
+
 Use `check:source`, `check:dependencies`, `check:site`, `check:docs` or `check:agents` for focused
 checks. `check:docs:prepared` checks generated artifacts after a pipeline has already validated
 source. `build:packages`, `build:demo` and `build:docs` expose individual build stages.

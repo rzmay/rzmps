@@ -33,6 +33,7 @@ export function parseOptions(args) {
     'duration',
     'fps',
     'crf',
+    'timeout-ms',
   ];
   const { values } = parseArgs({
     args,
@@ -66,6 +67,7 @@ export function parseOptions(args) {
     width: Number(values.width ?? 800),
     height: Number(values.height ?? 600),
     seed: Number(values.seed ?? 1),
+    timeoutMs: Number(values['timeout-ms'] ?? process.env.RZMPS_PREVIEW_TIMEOUT_MS ?? 180000),
     scene: values.scene ?? null,
     sceneLightStrength:
       values['scene-light-strength'] === undefined ? undefined : Number(values['scene-light-strength']),
@@ -96,6 +98,8 @@ export function parseOptions(args) {
     if (options.width % 2 || options.height % 2) throw new Error('Video dimensions must be even');
   }
   if (!['webgl', 'webgpu'].includes(options.backend)) throw new Error('--backend must be webgl or webgpu');
+  if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0 || options.timeoutMs > 2147483647)
+    throw new Error('--timeout-ms must be a positive timer-safe integer');
   if (
     options.sceneLightStrength !== undefined &&
     (!Number.isFinite(options.sceneLightStrength) || options.sceneLightStrength < 0)
@@ -176,8 +180,10 @@ export async function capturePreview(options) {
     server = await preview({ ...viteConfig, preview: { host: '127.0.0.1', port: 0 } });
     const address = server.httpServer.address();
     const args = browserArguments();
+    const launch = browserLaunchOptions('preview');
     browser = await puppeteer.launch({
-      ...browserLaunchOptions('preview'),
+      ...launch,
+      protocolTimeout: Math.max(launch.protocolTimeout ?? 0, options.timeoutMs),
       headless: true,
       args,
       defaultViewport: { width: options.width, height: options.height, deviceScaleFactor: 1 },
@@ -187,7 +193,7 @@ export async function capturePreview(options) {
       throw new Error(`Expected pinned Chrome ${PUPPETEER_REVISIONS.chrome}; found ${metadata.browserVersion}`);
     }
     const page = await browser.newPage();
-    page.setDefaultTimeout(180000);
+    page.setDefaultTimeout(options.timeoutMs);
     console.log(
       `Capturing ${options.example}: requested ${options.backend}, ${options.format}, ` +
         `${options.frames} frames at ${options.width}x${options.height}`,
@@ -212,8 +218,6 @@ export async function capturePreview(options) {
         throw new Error('Invalid captured PNG');
       await fs.writeFile(path.join(options.output, `frame-${String(index).padStart(3, '0')}.png`), bytes);
       streamedFrames.push(observation);
-      if (index === 0 || (index + 1) % 30 === 0 || index + 1 === options.frames)
-        console.log(`  ${options.example} [${options.backend}]: frame ${index + 1}/${options.frames}`);
     });
     browserDiagnostics.report({ phase: 'page-navigation' });
     await page.goto(`http://127.0.0.1:${address.port}/?preview=1`, { waitUntil: 'networkidle0' });
@@ -223,7 +227,10 @@ export async function capturePreview(options) {
       result = await Promise.race([
         page.evaluate(options => window.rzmpsPreview.capture({ ...options, streamFrames: true }), options),
         new Promise((_, reject) => {
-          captureTimeout = setTimeout(() => reject(new Error('Timed out capturing preview after 180 seconds')), 180000);
+          captureTimeout = setTimeout(
+            () => reject(new Error(`Timed out capturing preview after ${options.timeoutMs / 1000} seconds`)),
+            options.timeoutMs,
+          );
         }),
       ]);
     } finally {
@@ -276,7 +283,8 @@ export async function capturePreview(options) {
     console.error(
       `[preview ${options.example}/${options.backend}] FAILED at ${JSON.stringify(browserDiagnostics?.state.progress)}`,
     );
-    console.error(browserDiagnostics?.state.chromium.slice(-12000) ?? 'No Chromium stderr was captured.');
+    if (process.env.RZMPS_PREVIEW_VERBOSE === 'true')
+      console.error(browserDiagnostics?.state.chromium.slice(-12000) ?? 'No Chromium stderr was captured.');
     throw error;
   } finally {
     await cleanupSteps(

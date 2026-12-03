@@ -39,7 +39,7 @@ async function buildPackages() {
   }
 }
 const tests = (set = 'default') => node('tests/run.mjs', '--skip-build', '--set', set);
-const docs = name => npm('run', name, '--workspace', '@rzmps/docs');
+const docs = (name, ...args) => npm('run', name, '--workspace', '@rzmps/docs', ...(args.length ? ['--', ...args] : []));
 async function checkDocs(prepared = false) {
   await docs('build');
   await tests(prepared ? 'generated' : 'docs');
@@ -90,7 +90,7 @@ else if (task === 'build:site' || task === 'deploy:site' || task === 'pr:prepare
   }
   if (task === 'deploy:site') {
     await docs('restore:previews');
-    await docs('generate:previews');
+    await docs('generate:previews', '--skip-build');
     await docs('check:assets');
   }
   await checkDocs(task === 'pr:prepare');

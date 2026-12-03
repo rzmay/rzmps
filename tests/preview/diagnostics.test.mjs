@@ -106,6 +106,9 @@ test('progress and stderr survive failure and optional GPU diagnostics can fail 
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'rzmps-preview-diagnostics-'));
   const bindings = new Map();
   let stderr;
+  const messages = [];
+  const log = console.log;
+  console.log = message => messages.push(message);
   const browser = {
     version: async () => 'Chrome/test',
     on: () => {},
@@ -136,13 +139,18 @@ test('progress and stderr survive failure and optional GPU diagnostics can fail 
     );
     await diagnostics.snapshot();
     await bindings.get('rzmpsPreviewReport')({ phase: 'warmup-submit', step: 30 });
+    for (let frame = 0; frame < 100; frame++)
+      await bindings.get('rzmpsPreviewReport')({ phase: 'frame-export', step: 31 + frame, frame });
     stderr(Buffer.from('GPU process crashed'));
     await diagnostics.save();
     const saved = JSON.parse(await fs.readFile(path.join(output, 'diagnostics.json'), 'utf8'));
-    assert.equal(saved.progress.step, 30);
+    assert.equal(saved.progress.step, 130);
+    assert.equal(saved.progress.frame, 99);
+    assert(messages.length <= 2, 'per-frame diagnostics must remain in the artifact, not the console');
     assert.match(saved.systemInfoError, /unavailable/);
     assert.match(await fs.readFile(path.join(output, 'chromium.log'), 'utf8'), /GPU process crashed/);
   } finally {
+    console.log = log;
     await fs.rm(output, { recursive: true, force: true });
   }
 });
