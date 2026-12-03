@@ -1,14 +1,17 @@
 import * as THREE from 'three';
-import Module, { type ModuleOptions } from '../Module';
-import Particle from '../Particle';
-import type { DynamicValue } from '../types/DynamicValue';
-import evaluateDynamicVector from '../helpers/evaluateDynamicVector3';
+import Module, { type ModuleOptions } from '../core/Module';
+import Particle from '../core/Particle';
+import type { DynamicValue } from '../values/dynamicValue.types';
+import evaluateDynamicVector from '../values/evaluateDynamicVector';
 
 export interface ForceOverLifetimeOptions extends Partial<ModuleOptions> {
+  /** Force sampled by normalized age; velocity change is force times delta seconds divided by mass. */
   force: DynamicValue<THREE.Vector3>;
 }
 
+/** Adds force times delta seconds divided by valid positive particle mass; invalid mass falls back to one. */
 class ForceOverLifetime extends Module {
+  /** Creates the modifier with its built-in priority and optional filtering/LOD settings. */
   constructor(public options: Partial<ForceOverLifetimeOptions> = {}) {
 
     super((particle: Particle, deltaTime) => {
@@ -27,7 +30,18 @@ class ForceOverLifetime extends Module {
       );
     }, {
       ...options,
-      priority: Module.Priority.Permanent,
+      priority: Module.Priority.Transient,
+      modifyGPU: (particle) => {
+          particle.acceleration.assign(
+            particle.acceleration.add(this.evaluateDynamicGPU.vector(
+              'force',
+              () => this.options.force,
+              particle.time,
+              new THREE.Vector3(0, 0, 0),
+              particle.index,
+            )),
+          );
+        }
     });
   }
 }

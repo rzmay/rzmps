@@ -1,7 +1,7 @@
-# RZMPS Demo
+# 🧅 RZMPS Demo
 
 Interactive browser demo for
-[RZMPS](https://www.npmjs.com/package/@rzmps/rzmps), the Robert May Particle System for
+[RZMPS](https://www.npmjs.com/package/@rzmps/rzmps), a modular particle system for
 [Three.js](https://threejs.org/).
 
 | Resource | Link |
@@ -19,11 +19,10 @@ for `@rzmps/rzmps` and the optional physics integrations.
 - [What It Shows](#what-it-shows)
 - [Demo UI](#demo-ui)
 - [Editor Structure](#editor-structure)
-- [Scene Settings](#scene-settings)
+- [Preset and Scene Settings](#preset-and-scene-settings)
 - [Local Development](#local-development)
 - [Building](#building)
 - [Monorepo Package Notes](#monorepo-package-notes)
-- [Render Deployment](#render-deployment)
 - [Project Structure](#project-structure)
 - [Adding Presets](#adding-presets)
 - [License](#license)
@@ -65,6 +64,18 @@ It also includes scene presets for testing environment behavior:
 
 ## Demo UI
 
+The landing sidebar introduces RZMPS, displays the library version, and links to
+getting started, guides, API documentation, GitHub, npm, and contributors. Visitors
+can share projects through the GitHub project submission form. The contributor avatars are
+curated in `src/components/LandingLayout.jsx` and link to GitHub profiles.
+
+Use the sidebar toggle to give the demo the full window, or press Escape to close
+the sidebar. The sidebar starts open on each page load and overlays the full-size
+canvas, so opening or closing it keeps the scene centered. The sidebar slides in
+and out with the FPS and particle monitors following its edge; reduced motion
+preferences disable the animation. Its Roboto Mono fonts are served locally, and
+its colors follow the system light or dark theme.
+
 The right-side editor is powered by `lil-gui`.
 
 Use it to:
@@ -102,6 +113,7 @@ Open by default:
 
 Closed by default:
 
+- Preset Settings
 - Scene Settings
 - Update / Count LOD
 - Emission Shape
@@ -112,7 +124,30 @@ Closed by default:
 - Mesh / Trail Material
 - Audio Clips
 
-## Scene Settings
+## Preset and Scene Settings
+
+The Demo folder shows collapsed Preset Settings directly above Scene Settings when the selected preset
+provides controls. Any preset can expose a plain mutable object through `system.userData.controls`:
+
+```js
+const controls = { enabled: true, strength: 1 };
+system.userData.controls = controls;
+```
+
+For custom labels, ranges or folders, assign a callback instead, using the same format as scene `gui` hooks:
+
+```js
+system.userData.controls = (folder, scene, renderer) => {
+  folder.add(controls, 'enabled');
+  folder.add(controls, 'strength', 0, 4, 0.1).name('Strength');
+};
+```
+
+Preset factories may also expose `factory.gui`; controls on the returned system take precedence.
+Callbacks capture the preset's own state, while `scene` and `renderer` provide the current demo context.
+Changing presets rebuilds these settings without changing the selected scene.
+
+### Scene Settings
 
 Scene builders are backward compatible and may simply return a cleanup function:
 
@@ -179,7 +214,7 @@ npm start --workspace apps/demo
 Vite prints the local URL, usually:
 
 ```txt
-http://localhost:5173
+http://localhost:3000
 ```
 
 ## Building
@@ -209,51 +244,12 @@ the demo can pick up local library rebuilds during development.
 
 The demo imports `@rzmps/rzmps`, `@rzmps/rapier`, `@rzmps/jolt`, and
 `@rzmps/ammo` as npm packages. Local development from the repo root uses npm
-workspaces, so those packages resolve to sibling package folders. Production
-demo deployments should install from `apps/demo` so npm resolves the
-published registry packages instead.
+workspaces, so those packages resolve to sibling package folders. Build from the
+repository root with `npm run scripts build:site` to bundle the workspace packages and documentation.
 
 The publishable packages each have a `prepack` script, so `npm pack` and
 `npm publish` build their `build/**/*` output automatically. The demo itself is
 not published to npm.
-
-## Render Deployment
-
-Use a Render Static Site and set the root directory to `apps/demo` when
-possible. The build command also passes `--workspaces=false`, which keeps npm
-from linking the local monorepo packages and forces the demo to install the
-published `@rzmps/*` packages from the registry.
-
-Recommended Render settings:
-
-```txt
-Service type: Static Site
-Root Directory: apps/demo
-Build Command: npm install --workspaces=false && npm run build --workspaces=false
-Publish Directory: dist
-```
-
-
-If Render still shows paths like `/opt/render/project/src/apps/demo` in
-build errors, its root directory is still the repo root. In that case either set
-Root Directory to `apps/demo`, or use these root-level settings instead:
-
-```txt
-Build Command: cd apps/demo && npm install --workspaces=false && npm run build --workspaces=false
-Publish Directory: apps/demo/dist
-```
-
-Equivalent `render.yaml`:
-
-```yaml
-services:
-  - type: web
-    runtime: static
-    name: rzmps-demo
-    rootDir: apps/demo
-    buildCommand: npm install --workspaces=false && npm run build --workspaces=false
-    staticPublishPath: dist
-```
 
 ## Project Structure
 
@@ -273,34 +269,28 @@ apps/demo
 
 Useful places to start:
 
-- `src/components/ParticleSystemDisplay.js`: loads the active particle preset
+- `src/components/ParticleSystemDisplay.jsx`: loads the active particle preset
   and updates the particle system each frame.
 - `src/gui/ParticleSystemGUI.js`: editor controls, preset switching, and code
   serialization.
-- `src/presets/particles`: particle system examples.
-- `src/presets/scenes`: scene setup examples, including physics backends.
+- `../../examples`: canonical particle system examples.
+- `../../examples/scenes`: scene setup examples, including physics backends.
 
 ## Adding Presets
 
-Add a particle preset by creating a factory in `src/presets/particles`, then
-registering it in `src/presets/particles/index.js`.
+Add a particle factory in the `examples/presets/` directory with exported metadata and
+documentation source regions. Run `npm run generate --workspace @rzmps/docs` from the repository root
+to discover it and create its Markdown guide. Complete the configuration explanations
+and run `npm run scripts check:docs`. The registry discovers preset files automatically.
+Attach author metadata with `myPreset.metadata = { id: 'myPreset', title: 'My Preset', author: 'github-user', description: '...', tags: ['example'] }`.
 
-```js
-createMyPreset.author = 'github-user';
-
-const particlePresets = {
-  Fire: createFire,
-  "My Preset": createMyPreset,
-};
-```
-
-Add a scene preset by creating a loader in `src/presets/scenes`, then
-registering it in `src/presets/scenes/index.js`.
+Add a scene preset by creating a loader in `../../examples/scenes`, then
+attaching its id, title and author in `factory.metadata`; the index discovers it automatically.
 
 Scene loaders can return a cleanup function:
 
 ```js
-export default function createScene(scene) {
+export default function myScene(scene) {
   // Add lights, meshes, physics worlds, helpers, etc.
 
   return () => {
@@ -308,9 +298,28 @@ export default function createScene(scene) {
   };
 }
 
-createScene.author = 'github-user';
+myScene.metadata = { id: 'myScene', title: 'My Scene', author: 'github-user' };
 ```
 
 ## License
 
 MIT
+
+## Shared examples and visual validation
+
+Particle factories live in the `examples/presets/` directory. The demo consumes its automatically discovered
+registry directly as `examples/index.js`, preserving GUI metadata and code generation.
+Scene presets live in `examples/scenes` and are imported as `examples/scenes/index.js`.
+Assets live in `examples/assets/`, alongside shared helpers in `examples/utils/`.
+
+See [contributing](../../apps/docs/README.md#writing-example-guides) for adding metadata and source regions,
+authoring explanations, and generating documentation. From the repository root, build packages
+then run `npm run preview -- --example fire --backend webgl` (or `webgpu`). Preview output
+contains canvas PNGs, a contact sheet, and diagnostic metadata. `--scene` selects a demo scene.
+
+
+## Previewing with documentation
+
+Run `npm run scripts build:site` from the repository root to produce one `dist` containing
+the demo at `/` and VitePress at `/docs/`. `npm run scripts serve:site` serves both on port
+3000 and accepts `/docs` and `/docs/`.

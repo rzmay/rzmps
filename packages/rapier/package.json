@@ -1,6 +1,6 @@
 {
   "name": "@rzmps/rapier",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Rapier physics engine extension for rzmps.",
   "homepage": "https://github.com/rzmay/rzmps#readme",
   "bugs": {
@@ -40,19 +40,19 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsdown && tsc --emitDeclarationOnly",
-    "dev": "concurrently -k \"tsdown --watch\" \"tsc --emitDeclarationOnly --watch\"",
+    "dev": "concurrently -k \"tsdown --watch --no-clean\" \"tsc --emitDeclarationOnly --watch\"",
     "prepack": "npm run build"
   },
   "author": "Robert May",
   "license": "MIT",
   "peerDependencies": {
     "@dimforge/rapier3d-compat": "^0.20.0",
-    "@rzmps/rzmps": "^2.0.0",
+    "@rzmps/rzmps": "^3.0.0",
     "three": "^0.186.0"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "^0.20.0",
-    "@rzmps/rzmps": "^2.0.0",
+    "@rzmps/rzmps": "^3.0.0",
     "concurrently": "^6.1.0",
     "three": "^0.186.0",
     "typescript": "^5.0.0"

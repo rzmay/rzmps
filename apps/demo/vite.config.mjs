@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { browserCatalogPlugin } from '../../benchmarks/lib/browser-catalog-plugin.mjs';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -22,6 +23,7 @@ const rzmpsPackageJson = JSON.parse(
 
 export default defineConfig({
   plugins: [
+    browserCatalogPlugin(path.resolve(__dirname, '../..')),
     react({
       include: '**/*.{jsx,tsx}',
     }),
@@ -33,6 +35,7 @@ export default defineConfig({
     alias: localPackageAliases,
   },
   server: {
+    port: 3000,
     watch: {
       ignored: [
         '!**/packages/rzmps/build/**',
@@ -42,6 +45,7 @@ export default defineConfig({
       ],
     },
   },
+  preview: { port: 3000 },
   optimizeDeps: {
     include: [
       'three/addons/lighting/LightProbeGrid.js',

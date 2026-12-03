@@ -1,32 +1,55 @@
 {
   "name": "RZMPS Monorepo",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "examples",
+    "scripts",
+    "tests",
+    "benchmarks"
   ],
   "scripts": {
-    "dev": "npm run build:modules && concurrently -k \"npm run dev --workspace @rzmps/rzmps\" \"npm run dev --workspace @rzmps/ammo\" \"npm run dev --workspace @rzmps/jolt\" \"npm run dev --workspace @rzmps/rapier\" \"npm --workspace demo --ignore-scripts start\"",
-    "test": "npm test --workspace @rzmps/rzmps",
-    "build:modules": "npm run build --workspace @rzmps/rzmps && npm run build --workspace @rzmps/ammo && npm run build --workspace @rzmps/jolt && npm run build --workspace @rzmps/rapier",
+    "dev": "npm run dev --workspace @rzmps/scripts",
+    "build": "npm run build:packages --workspace @rzmps/scripts",
+    "test": "node tests/run.mjs",
+    "lint": "npm run lint --workspace @rzmps/scripts",
+    "scripts": "node scripts/run.mjs",
+    "benchmarks": "node benchmarks/run.mjs",
     "benchmark:prepare": "npm run build --workspace @rzmps/rzmps",
-    "benchmark:build": "node apps/demo/scripts/build-benchmark.mjs",
-    "benchmark:run": "node apps/demo/scripts/benchmark-rzmps.mjs --dist apps/demo/benchmark-dist --output benchmark/browser.json",
-    "benchmark:update-report": "node scripts/update-benchmark-report.mjs",
-    "benchmark:export": "node scripts/update-benchmark-report.mjs --json-only",
-    "benchmark:compare": "node scripts/compare-benchmarks.mjs",
-    "presets:add-author": "node scripts/add-preset-author.mjs"
+    "benchmark:build": "node benchmarks/build.mjs",
+    "benchmark:run": "node benchmarks/browser.mjs",
+    "preview": "node scripts/preview/capture.mjs"
   },
   "rzmpsBenchmarks": {
     "version": 1,
-    "site": "apps/demo/benchmark-dist",
-    "results": "benchmark/browser.json"
+    "site": "benchmarks/output/site",
+    "results": "benchmarks/output/browser.json"
   },
   "devDependencies": {
-    "tsdown": "^0.23.0"
+    "@typescript-eslint/eslint-plugin": "^8.71.0",
+    "@typescript-eslint/parser": "^8.71.0",
+    "dependency-cruiser": "^18.7.2",
+    "eslint": "~8.57.1",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^4.6.2",
+    "prettier": "^3.6.2",
+    "skills": "^1.7.2",
+    "tsdown": "^0.23.0",
+    "typedoc": "^0.28.20",
+    "typedoc-plugin-markdown": "^4.14.0",
+    "typedoc-plugin-missing-exports": "^4.1.4",
+    "typescript": "5.9",
+    "unrun": "^0.3.1",
+    "vitepress": "^1.6.4",
+    "yaml": "^2.9.1"
   },
   "overrides": {
     "three": "0.186.0"
-  }
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "npm@11.19.0"
 }

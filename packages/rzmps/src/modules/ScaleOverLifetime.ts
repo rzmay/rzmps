@@ -1,16 +1,19 @@
+import type { Vector3Input } from '../values/valueInput.types';
 import * as THREE from 'three';
-import Module, { type ModuleOptions } from '../Module';
-import Particle from '../Particle';
-import type { DynamicValue } from '../types/DynamicValue';
-import evaluateDynamicVector from '../helpers/evaluateDynamicVector3';
+import Module, { type ModuleOptions } from '../core/Module';
+import Particle from '../core/Particle';
+import type { DynamicValue } from '../values/dynamicValue.types';
+import evaluateDynamicVector from '../values/evaluateDynamicVector';
 
 export interface ScaleOverLifetimeOptions extends Partial<ModuleOptions> {
-    scale: DynamicValue<THREE.Vector3>;
-    scalarVelocity: DynamicValue<THREE.Vector3>;
-    scalarAcceleration: DynamicValue<THREE.Vector3>;
+    scale: DynamicValue<Vector3Input>;
+    scalarVelocity: DynamicValue<Vector3Input>;
+    scalarAcceleration: DynamicValue<Vector3Input>;
 }
 
+/** Multiplies scale and adds scalar channels in the transient render phase using normalized particle age. */
 class ScaleOverLifetime extends Module {
+  /** Creates the modifier with its built-in priority and optional filtering/LOD settings. */
   constructor(public options: Partial<ScaleOverLifetimeOptions> = {}) {
 
     super((particle: Particle) => {
@@ -32,6 +35,35 @@ class ScaleOverLifetime extends Module {
     }, {
       ...options,
       priority: Module.Priority.Transient,
+      modifyGPU: (particle) => {
+          particle.scale.assign(
+            particle.scale.mul(this.evaluateDynamicGPU.vector(
+              'scale',
+              () => this.options.scale,
+              particle.time,
+              new THREE.Vector3(1, 1, 1),
+              particle.index,
+            )),
+          );
+          particle.scalarVelocity.assign(
+            particle.scalarVelocity.add(this.evaluateDynamicGPU.vector(
+              'scalarVelocity',
+              () => this.options.scalarVelocity,
+              particle.time,
+              new THREE.Vector3(),
+              particle.index,
+            )),
+          );
+          particle.scalarAcceleration.assign(
+            particle.scalarAcceleration.add(this.evaluateDynamicGPU.vector(
+              'scalarAcceleration',
+              () => this.options.scalarAcceleration,
+              particle.time,
+              new THREE.Vector3(),
+              particle.index,
+            )),
+          );
+        }
     });
   }
 }

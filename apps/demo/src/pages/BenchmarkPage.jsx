@@ -1,310 +1,119 @@
 /* eslint-disable react/no-unknown-property */
-import React, { useMemo, useRef, useState } from 'react';
+import PropTypes from 'prop-types';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import * as THREE from 'three';
 import {
-  ColorOverLifetime,
-  Emitter,
-  ForceOverLifetime,
-  MeshRenderer,
-  NoiseModule,
-  Particle,
-  ParticleSystem,
-  Renderer,
-  RotationOverLifetime,
-  ScaleOverLifetime,
-  SpriteRenderer,
-  TrailRenderer,
-  VelocityOverLifetime,
-} from '@rzmps/rzmps';
-import { Curve, NumberKeyframe } from 'curves';
+  selectBenchmarkCases,
+  readBenchmarkOptions,
+  updateBenchmarkSystem,
+} from '../../../../benchmarks/lib/benchmark-selection.mjs';
+import { isBenchmarkMeasurementComplete } from '../../../../benchmarks/lib/benchmark-payload.mjs';
+import { recordBenchmarkFrame } from '../../../../benchmarks/lib/benchmark-measurement.mjs';
+import { profileRenderer, ParticleSystem } from '@rzmps/rzmps';
+import {
+  createBenchmarkRenderer,
+  DEFAULT_DURATION_MS,
+  DEFAULT_WARMUP_MS,
+  getNumberParam,
+  getStringParam,
+  createSystem,
+  summarize,
+} from '../../benchmarks/benchmark.utils.js';
+import { createBenchmarkCases } from '../../benchmarks/index.js';
 
-class NoopRenderer extends Renderer {
-  setup() {}
-  _update() {}
-  destroy() {}
-  clear() {}
-}
+const benchmarkOptions = readBenchmarkOptions(window.location.search);
 
-function makeCurve() {
-  return new Curve([
-    new NumberKeyframe(0, 0),
-    new NumberKeyframe(0.35, 1),
-    new NumberKeyframe(1, 0.25),
-  ]);
-}
-
-const growCurve = makeCurve();
-const fadeCurve = makeCurve();
-const DEFAULT_DURATION_MS = 4000;
-const DEFAULT_WARMUP_MS = 1000;
-const benchmarkOptions = new URLSearchParams(window.location.search);
-const selection = benchmarkOptions.get('selection') ?? 'full';
-const simulationClock = benchmarkOptions.get('simulationClock') ?? 'wall';
-const excludedPRCases = new RegExp('^(Fused modules|Typical VFX|Heavy modules 10k noise|Custom volume|'
-  + 'Surface spawn|Renderer tag|Population LOD|SpriteRenderer (5k|50k))');
-
-function createParticleTexture() {
-  const canvas = document.createElement('canvas');
-  const size = 64;
-  canvas.width = size;
-  canvas.height = size;
-
-  const context = canvas.getContext('2d');
-  const gradient = context.createRadialGradient(
-    size / 2,
-    size / 2,
-    0,
-    size / 2,
-    size / 2,
-    size / 2,
+function useSelectedCases() {
+  const suite = getStringParam('suite');
+  const caseFilter = getStringParam('case').toLowerCase();
+  const ciProfile = new URLSearchParams(window.location.search).get('profile') === 'ci';
+  const allCases = useMemo(
+    () => createBenchmarkCases({ ciProfile }, suite, benchmarkOptions.selection),
+    [ciProfile, suite],
   );
+  const cases = useMemo(() => {
+    const selected = selectBenchmarkCases(
+      allCases,
+      suite ? 'full' : benchmarkOptions.selection,
+      Object.fromEntries(
+        ['name', 'path', 'feature', 'backend'].flatMap(key => {
+          const value = new URLSearchParams(window.location.search).get(key);
+          return value ? [[key, value]] : [];
+        }),
+      ),
+    );
+    return caseFilter ? selected.filter(({ name }) => name.toLowerCase().includes(caseFilter)) : selected;
+  }, [allCases, caseFilter, suite]);
 
-  gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
-  gradient.addColorStop(0.35, 'rgba(255, 210, 120, 0.85)');
-  gradient.addColorStop(1, 'rgba(255, 130, 40, 0)');
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, size, size);
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
+  return cases;
 }
 
-function getNumberParam(name, fallback) {
-  const value = Number(new URLSearchParams(window.location.search).get(name));
-  return Number.isFinite(value) && value > 0 ? value : fallback;
-}
-
-function createParticle(index) {
-  const particle = new Particle({
-    lifetime: 10000,
-    position: new THREE.Vector3(
-      (index % 200) * 0.035 - 3.5,
-      (Math.floor(index / 200) % 200) * 0.035 - 3.5,
-      0,
-    ),
-    rotation: new THREE.Vector3(),
-    scale: new THREE.Vector3(0.08, 0.08, 0.08),
-    velocity: new THREE.Vector3(0.01, 0.02, 0),
-    angularVelocity: new THREE.Vector3(0, 0, 0.05),
-    color: new THREE.Color(1, 1, 1),
-    alpha: 1,
-    mass: 1,
-    tags: index % 2 === 0 ? ['even'] : ['odd'],
-  });
-
-  return particle;
-}
-
-function createSystem({
-  particleCount,
-  initialParticleCount = particleCount,
-  maxParticles = Math.max(particleCount, 1),
-  emitters = [],
-  modules = [],
-  renderer = new NoopRenderer(),
-}) {
-  const system = new ParticleSystem({
-    emitters,
-    renderers: renderer,
-    modules,
-    gravityModifier: 0,
-    looping: false,
-    maxParticles,
-    useUpdateLOD: false,
-  });
-
-  for (let i = 0; i < initialParticleCount; i += 1) {
-    system.particles.push(createParticle(i));
-  }
-
-  return system;
-}
-
-function percentile(values, p) {
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
-}
-
-function slowestFrameAverage(values, fraction) {
-  if (values.length === 0) return 0;
-
-  const sorted = [...values].sort((a, b) => b - a);
-  const count = Math.max(1, Math.ceil(values.length * fraction));
-  const slowest = sorted.slice(0, count);
-  return slowest.reduce((sum, value) => sum + value, 0) / slowest.length;
-}
-
-function summarize({
-  name,
-  particleCount,
-  system,
-  updateSamples,
-  frameSamples,
-  particleSamples,
-  measuredDurationMs,
-  maxHeapMB,
-}) {
-  const updateTotal = updateSamples.reduce((sum, value) => sum + value, 0);
-  const frameTotal = frameSamples.reduce((sum, value) => sum + value, 0);
-  const slowestOnePercentFrameMs = slowestFrameAverage(frameSamples, 0.01);
-  const p99FrameMs = percentile(frameSamples, 0.99);
-  const p95UpdateMs = percentile(updateSamples, 0.95);
-
-  return {
-    name,
-    particles: particleCount,
-    minSimulatedParticles: Math.min(...particleSamples),
-    maxSimulatedParticles: Math.max(...particleSamples),
-    finalSimulatedParticles: system.particles.length,
-    maxParticlesLimit: system.maxParticles,
-    updateLODEnabled: system.useUpdateLOD
-      || system.modules.some((module) => module.useUpdateLOD)
-      || system.renderers.some((renderer) => renderer.useUpdateLOD),
-    countLODEnabled: system.renderers.some((renderer) => Boolean(renderer.countLOD)),
-    frames: frameSamples.length,
-    avgFps: frameSamples.length / (measuredDurationMs / 1000),
-    onePercentLowFps: 1000 / slowestOnePercentFrameMs,
-    avgFrameMs: frameTotal / frameSamples.length,
-    slowestOnePercentFrameMs,
-    p99FrameMs,
-    maxFrameMs: Math.max(...frameSamples),
-    avgUpdateMs: updateTotal / updateSamples.length,
-    p95UpdateMs,
-    maxHeapMB,
-  };
-}
-
-function BenchmarkScene({ onComplete, onProgress }) {
-  const { scene, gl } = useThree();
+function BenchmarkScene({ cases, previousResults, onComplete, onProgress }) {
+  const { scene, gl, camera, setFrameloop } = useThree();
   const active = useRef(null);
+  const starting = useRef(false);
+  const failed = useRef(false);
   const caseIndex = useRef(-1);
-  const results = useRef([]);
+  const results = useRef(previousResults);
   const lastFrame = useRef();
+
+  useEffect(() => {
+    const shutdown = async () => {
+      failed.current = true;
+      setFrameloop('never');
+      try {
+        await gl.backend?.device?.queue.onSubmittedWorkDone();
+      } finally {
+        await active.current?.cleanup?.();
+        active.current?.system.destroy();
+        active.current?.sceneObjects?.forEach(object => object.removeFromParent());
+        active.current = null;
+        gl.dispose();
+      }
+    };
+    window.__RZMPS_BENCHMARK_SHUTDOWN__ = shutdown;
+    return () => {
+      delete window.__RZMPS_BENCHMARK_SHUTDOWN__;
+    };
+  }, [gl, setFrameloop]);
+
+  const fail = error => {
+    failed.current = true;
+    setFrameloop('never');
+    window.__RZMPS_BENCHMARK_ERROR__ = { message: error.message ?? String(error), stack: error.stack };
+    window.__RZMPS_BENCHMARK_PROGRESS__ = {
+      ...window.__RZMPS_BENCHMARK_PROGRESS__,
+      phase: 'failed',
+      error: error.message ?? String(error),
+    };
+    throw error;
+  };
   const durationMs = getNumberParam('durationMs', DEFAULT_DURATION_MS);
   const warmupMs = getNumberParam('warmupMs', DEFAULT_WARMUP_MS);
+  const suite = getStringParam('suite');
 
-  const allCases = useMemo(() => [
-    {
-      name: 'Baseline 10k simulation only',
-      particleCount: 10_000,
-      create: () => ({ modules: [] }),
-    },
-    {
-      name: 'Baseline 50k simulation only',
-      particleCount: 50_000,
-      create: () => ({ modules: [] }),
-    },
-    {
-      name: 'Typical VFX 5k sprite',
-      particleCount: 5_000,
-      create: () => ({
-        renderer: new SpriteRenderer(createParticleTexture()),
-        modules: [
-          new VelocityOverLifetime({ linear: new THREE.Vector3(0.01, 0.02, 0) }),
-          new ForceOverLifetime({ force: new THREE.Vector3(0, -0.01, 0) }),
-          new ColorOverLifetime({
-            color: (time) => new THREE.Color(1, 0.6 + 0.4 * fadeCurve.evaluate(time), 0.25),
-            alpha: (time) => fadeCurve.evaluate(time),
-          }),
-          new ScaleOverLifetime({
-            scale: (time) => new THREE.Vector3(1, 1, 1).multiplyScalar(0.5 + growCurve.evaluate(time)),
-          }),
-          new RotationOverLifetime({ angularVelocity: new THREE.Vector3(0, 0, 1) }),
-        ],
-      }),
-    },
-    {
-      name: 'Heavy modules 10k noise+forces',
-      particleCount: 10_000,
-      create: () => ({
-        modules: [
-          new ForceOverLifetime({ force: new THREE.Vector3(0.1, -0.15, 0.05) }),
-          new NoiseModule('bench-noise'),
-        ],
-      }),
-    },
-    {
-      name: 'Spawn churn 2k/sec simulation only',
-      particleCount: 10_000,
-      create: () => ({
-        initialParticleCount: 0,
-        maxParticles: 10_000,
-        emitters: new Emitter({
-          rate: 2_000,
-          radialSpeed: 1.5,
-          alignment: 1,
-          initialValues: {
-            lifetime: 5,
-            scale: new THREE.Vector3(0.05, 0.05, 0.05),
-            velocity: new THREE.Vector3(0.02, 0.04, 0),
-            color: new THREE.Color(1, 0.65, 0.25),
-          },
-        }),
-      }),
-    },
-    {
-      name: 'Renderer tag filtering 10k x4 noop',
-      particleCount: 10_000,
-      create: () => ({
-        renderer: [
-          new NoopRenderer({ tags: 'even' }),
-          new NoopRenderer({ tags: 'odd' }),
-          new NoopRenderer({ tags: 'even' }),
-          new NoopRenderer({ tags: 'odd' }),
-        ],
-      }),
-    },
-    {
-      name: 'Renderer count LOD compensate 10k noop',
-      particleCount: 10_000,
-      create: () => ({
-        renderer: new NoopRenderer({
-          countLOD: {
-            distance: 1,
-            quality: 0.5,
-            maxLevel: 1,
-          },
-          compensateSize: true,
-        }),
-      }),
-    },
-    {
-      name: 'SpriteRenderer 5k rendered',
-      particleCount: 5_000,
-      create: () => ({ renderer: new SpriteRenderer(createParticleTexture()) }),
-    },
-    {
-      name: 'SpriteRenderer 10k rendered',
-      particleCount: 10_000,
-      create: () => ({ renderer: new SpriteRenderer(createParticleTexture()) }),
-    },
-    {
-      name: 'SpriteRenderer 50k rendered',
-      particleCount: 50_000,
-      create: () => ({ renderer: new SpriteRenderer(createParticleTexture()) }),
-    },
-    {
-      name: 'MeshRenderer 10k rendered',
-      particleCount: 10_000,
-      create: () => ({ renderer: new MeshRenderer({ maxParticles: 10_000 }) }),
-    },
-    {
-      name: 'TrailRenderer 2k rendered',
-      particleCount: 2_000,
-      create: () => ({ renderer: new TrailRenderer({ texture: createParticleTexture() }) }),
-    },
-  ], []);
+  if (gl.compute && !gl.__rzmpsBenchmarkComputeWrapped) {
+    const originalCompute = gl.compute.bind(gl);
+    gl.__rzmpsBenchmarkComputeDispatches = 0;
+    gl.compute = (...args) => {
+      gl.__rzmpsBenchmarkComputeDispatches += 1;
+      return originalCompute(...args);
+    };
+    gl.__rzmpsBenchmarkComputeWrapped = true;
+  }
 
-  const cases = useMemo(() => (
-    selection === 'pr' ? allCases.filter(({ name }) => !excludedPRCases.test(name)) : allCases
-  ), [allCases]);
-
-  const startNextCase = () => {
-    window.__RZMPS_BENCHMARK_CASES__ = cases.map(({ name }) => name);
+  const startNextCase = async () => {
+    if (starting.current) return;
+    starting.current = true;
+    setFrameloop('never');
+    // Let the current render callback finish submitting before draining its work.
+    await Promise.resolve();
     if (active.current?.system) {
+      // Case transitions are outside measurement; reclaim storage only after queued work completes.
+      await gl.backend?.device?.queue.onSubmittedWorkDone();
+      await active.current.cleanup?.();
       active.current.system.destroy();
+      active.current.sceneObjects?.forEach(object => object.removeFromParent());
       active.current = null;
     }
 
@@ -313,93 +122,283 @@ function BenchmarkScene({ onComplete, onProgress }) {
     const nextCase = cases[caseIndex.current];
     if (!nextCase) {
       window.__RZMPS_BENCHMARK_RESULTS__ = results.current;
-      window.__RZMPS_BENCHMARK_DONE__ = true;
+      window.__RZMPS_BENCHMARK_PROGRESS__ = {
+        ...window.__RZMPS_BENCHMARK_PROGRESS__,
+        phase: 'complete',
+        completed: results.current.length,
+      };
       onComplete(results.current);
+      starting.current = false;
       return;
     }
 
-    const system = createSystem({
-      particleCount: nextCase.particleCount,
-      ...nextCase.create(),
-    });
+    // Report case transitions outside measurement so CLI users can see progress
+    // without polling the measured browser render loop.
+    console.info(
+      `[benchmark] Case ${caseIndex.current + 1}/${cases.length}: ${nextCase.name} (${warmupMs / 1000}s warmup, ${
+        Math.max(durationMs, nextCase.minimumDurationMs ?? 0) / 1000
+      }s measurement)`,
+    );
+    ParticleSystem.Settings.GPU_READBACK_RATE = nextCase.readbackRate;
+    const system = nextCase.createSystem
+      ? await nextCase.createSystem()
+      : createSystem({
+          particleCount: nextCase.particleCount,
+          ...nextCase.create(),
+        });
+    nextCase.configure?.(system);
+    system._renderer = gl;
+    system._scene = scene;
+    system._camera = camera;
+    system.__rzmpsBenchmarkComputeDispatches = 0;
+    system.__rzmpsBenchmarkSimulationDispatches = 0;
+    system.__rzmpsBenchmarkRenderOutputDispatches = 0;
+    system.__rzmpsSimulationNodeBuilds = 0;
+    const sceneObjects = nextCase.configureScene?.(scene) ?? [];
 
-    // Version 2 has no fixed-step entry point. Pin only this benchmark instance's delta conversion;
-    // its ordinary update still runs the complete emission, simulation and renderer lifecycle.
-    if (simulationClock === 'fixed') system._scaleDeltaTime = () => 1 / 60;
+    const originalSimulationPhase = system.gpuSimulation._computeGPUSimulationPhase.bind(system.gpuSimulation);
+    system.gpuSimulation._computeGPUSimulationPhase = (...args) => {
+      system.__rzmpsBenchmarkComputeDispatches += 1;
+      system.__rzmpsBenchmarkSimulationDispatches += 1;
+      return originalSimulationPhase(...args);
+    };
+
+    const originalRenderOutputPhase = system.gpuSimulation._computeGPURenderOutputPhase.bind(system.gpuSimulation);
+    system.gpuSimulation._computeGPURenderOutputPhase = (...args) => {
+      system.__rzmpsBenchmarkComputeDispatches += 1;
+      system.__rzmpsBenchmarkRenderOutputDispatches += 1;
+      return originalRenderOutputPhase(...args);
+    };
 
     scene.add(system);
+    try {
+      await nextCase.prepare?.(system, gl, scene, camera);
+    } catch (error) {
+      await gl.backend?.device?.queue.onSubmittedWorkDone();
+      try {
+        await nextCase.cleanup?.();
+      } finally {
+        system.destroy();
+        sceneObjects.forEach(object => object.removeFromParent());
+      }
+      throw error;
+    }
     active.current = {
       ...nextCase,
       system,
+      sceneObjects,
       phase: 'warmup',
       phaseStartedAt: performance.now(),
-      updateSamples: [],
-      frameSamples: [],
-      particleSamples: [],
+      benchmarks: system.benchmarks,
+      simulationNodes: new WeakSet(),
+      simulationNodeBuilds: 0,
       maxHeapMB: 0,
+      measuredFrames: 0,
+      rendererBackend: gl.isWebGPURenderer ? 'webgpu' : 'webgl',
+      rendererType: gl.isWebGPURenderer ? 'WebGPURenderer' : 'WebGLRenderer',
     };
     lastFrame.current = undefined;
     onProgress(nextCase.name);
+    starting.current = false;
+    setFrameloop('always');
+    window.__RZMPS_BENCHMARK_PROGRESS__ = {
+      activeCase: nextCase.name,
+      phase: 'warmup',
+      completed: results.current.length,
+    };
   };
 
   useFrame(() => {
+    if (failed.current || starting.current) return;
+
     if (!active.current) {
-      startNextCase();
+      void startNextCase().catch(error => {
+        setTimeout(() => fail(error));
+      });
       return;
     }
 
     const frameStart = performance.now();
-    const updateStart = performance.now();
-    active.current.system.update();
-    const updateMs = performance.now() - updateStart;
-    const elapsed = frameStart - active.current.phaseStartedAt;
+    const endUpdate =
+      active.current.phase === 'measure' ? active.current.benchmarks.begin('benchmark/update') : undefined;
+    const computeDispatchesBefore =
+      suite === 'emitter-instances'
+        ? gl.__rzmpsBenchmarkComputeDispatches
+        : (active.current.system.__rzmpsBenchmarkComputeDispatches ?? gl.__rzmpsBenchmarkComputeDispatches ?? 0);
+    const simulationDispatchesBefore = active.current.system.__rzmpsBenchmarkSimulationDispatches ?? 0;
+    const renderOutputDispatchesBefore = active.current.system.__rzmpsBenchmarkRenderOutputDispatches ?? 0;
+    active.current.beforeUpdate?.(
+      active.current.system,
+      frameStart - active.current.phaseStartedAt,
+      active.current.phase,
+    );
+    try {
+      updateBenchmarkSystem(active.current.system, benchmarkOptions.simulationClock);
+    } catch (error) {
+      fail(error);
+    }
+    active.current.afterUpdate?.();
+    const simulationNode = active.current.system.gpuSimulation._gpuSimulationComputeCache?.node;
+    if (simulationNode && !active.current.simulationNodes.has(simulationNode)) {
+      active.current.simulationNodes.add(simulationNode);
+      active.current.simulationNodeBuilds += 1;
+      active.current.system.__rzmpsSimulationNodeBuilds = active.current.simulationNodeBuilds;
+    }
+    const computeDispatchesAfter =
+      suite === 'emitter-instances'
+        ? gl.__rzmpsBenchmarkComputeDispatches
+        : (active.current.system.__rzmpsBenchmarkComputeDispatches ??
+          gl.__rzmpsBenchmarkComputeDispatches ??
+          computeDispatchesBefore);
+    const simulationDispatchesAfter =
+      active.current.system.__rzmpsBenchmarkSimulationDispatches ?? simulationDispatchesBefore;
+    const renderOutputDispatchesAfter =
+      active.current.system.__rzmpsBenchmarkRenderOutputDispatches ?? renderOutputDispatchesBefore;
+    endUpdate?.();
+    let elapsed = frameStart - active.current.phaseStartedAt;
 
     if (active.current.phase === 'warmup') {
       if (elapsed >= warmupMs) {
+        active.current.benchmarks.start({ maxSamples: 100000 });
         active.current.phase = 'measure';
         active.current.phaseStartedAt = frameStart;
         lastFrame.current = frameStart;
+        window.__RZMPS_BENCHMARK_PROGRESS__.phase = 'measure';
       }
       return;
     }
 
-    if (lastFrame.current !== undefined) {
-      active.current.frameSamples.push(frameStart - lastFrame.current);
+    const caseDurationMs = Math.max(durationMs, active.current.minimumDurationMs ?? 0);
+    const awaitingExpectedEvents =
+      active.current.expectedDeathEvents &&
+      (active.current.system.__rzmpsBenchmarkDeathEvents ?? 0) < active.current.expectedDeathEvents;
+    if (active.current.phase === 'drain') {
+      if (awaitingExpectedEvents && elapsed < 5000) {
+        lastFrame.current = frameStart;
+        return;
+      }
+      elapsed = active.current.measuredDurationMs;
     }
 
+    recordBenchmarkFrame(active.current, lastFrame.current, frameStart, undefined, {
+      compute: computeDispatchesAfter - computeDispatchesBefore,
+      simulation: simulationDispatchesAfter - simulationDispatchesBefore,
+      renderOutput: renderOutputDispatchesAfter - renderOutputDispatchesBefore,
+    });
     lastFrame.current = frameStart;
-    active.current.updateSamples.push(updateMs);
-    active.current.particleSamples.push(active.current.system.particles.length);
+
+    if (active.current.requireGPU && !active.current.system.isGPUProcessingActive) {
+      fail(new Error(`${active.current.name} did not activate GPU processing.`));
+    }
 
     const heapBytes = performance.memory?.usedJSHeapSize;
     if (Number.isFinite(heapBytes)) {
       active.current.maxHeapMB = Math.max(active.current.maxHeapMB, heapBytes / (1024 * 1024));
     }
 
-    if (elapsed >= durationMs && active.current.frameSamples.length >= 3) {
-      active.current.measuredDurationMs = elapsed;
-      results.current.push(summarize(active.current));
-      gl.info.reset();
-      startNextCase();
+    // Software rendering or a delayed frame can consume the entire time window.
+    // Keep measuring until the payload validator's minimum frame count is met.
+    if (isBenchmarkMeasurementComplete(elapsed, caseDurationMs, active.current.measuredFrames)) {
+      if (active.current.phase === 'measure' && awaitingExpectedEvents) {
+        active.current.phase = 'drain';
+        active.current.phaseStartedAt = frameStart;
+        return;
+      }
+      if (
+        active.current.expectedDeathEvents &&
+        (active.current.system.__rzmpsBenchmarkDeathEvents ?? 0) < active.current.expectedDeathEvents
+      ) {
+        fail(
+          new Error(
+            `${active.current.name} dispatched ${active.current.system.__rzmpsBenchmarkDeathEvents ?? 0}` +
+              ` GPU death events; expected ${active.current.expectedDeathEvents}.`,
+          ),
+        );
+      }
+      const completed = active.current;
+      completed.phase = 'finalizing';
+      setFrameloop('never');
+      // Finish this callback's scene render before checkpoint readbacks. They are not measured frames.
+      void Promise.resolve()
+        .then(async () => {
+          completed.benchmarks.stop();
+          await completed.validate?.(completed.system);
+          completed.benchmarks.assert(completed.assertions ?? []);
+          results.current.push(summarize(completed));
+          window.__RZMPS_BENCHMARK_RESULTS__ = [...results.current];
+          gl.info.reset();
+          await startNextCase();
+        })
+        .catch(error => {
+          setTimeout(() => fail(error));
+        });
     }
   });
+
+  // R3F's default render follows the update callback; profiling preserves that ordering and timestep.
+  useFrame((_state, delta) => {
+    const current = active.current;
+    profileRenderer(current?.benchmarks, gl, () => gl.render(scene, camera), delta * 1000);
+    current?.afterRender?.(current.system, gl);
+  }, 1);
 
   return null;
 }
 
 function BenchmarkPage() {
+  const cases = useSelectedCases();
+  const batches = useMemo(
+    () =>
+      ['webgl', 'webgpu'].flatMap(rendererBackend => {
+        const entries = cases.filter(entry => (entry.rendererBackend ?? 'webgpu') === rendererBackend);
+        return entries.length ? [{ rendererBackend, cases: entries }] : [];
+      }),
+    [cases],
+  );
+  const [batchIndex, setBatchIndex] = useState(0);
   const [results, setResults] = useState([]);
+  const completed = useRef([]);
   const [activeCase, setActiveCase] = useState('Starting');
-  const status = results.length > 0
-    ? `${results.length} cases completed`
-    : 'warming up';
+  const batch = batches[batchIndex];
+
+  useEffect(() => {
+    if (!cases.length) window.__RZMPS_BENCHMARK_ERROR__ = { message: 'No benchmark cases match the selection.' };
+  }, [cases]);
+  const status = results.length > 0 ? `${results.length} cases completed` : 'warming up';
+
+  // Keep one renderer alive at a time; renderer creation and teardown are outside measurement.
+  window.__RZMPS_BENCHMARK_CASES__ = cases.map(entry => entry.name);
+  const finishBatch = values => {
+    completed.current = values;
+    setResults(values);
+    if (batchIndex + 1 < batches.length) setBatchIndex(batchIndex + 1);
+    else {
+      const byName = new Map(values.map(value => [value.name, value]));
+      const ordered = cases.map(entry => byName.get(entry.name));
+      window.__RZMPS_BENCHMARK_RESULTS__ = ordered;
+      window.__RZMPS_BENCHMARK_DONE__ = true;
+      setResults(ordered);
+    }
+  };
 
   return (
     <div className="demo-shell">
-      <Canvas camera={{ position: [0, 0, 8], near: 0.1, far: 100 }} onCreated={({ gl }) => gl.setClearColor('#202020')}>
-        <ambientLight intensity={1} />
-        <BenchmarkScene onComplete={setResults} onProgress={setActiveCase} />
-      </Canvas>
+      {batch && (
+        <Canvas
+          key={batch.rendererBackend}
+          camera={{ position: [0, 0, 8], near: 0.1, far: 100 }}
+          gl={batch.rendererBackend === 'webgpu' ? createBenchmarkRenderer : undefined}
+          onCreated={({ gl }) => gl.setClearColor('#202020')}
+        >
+          <ambientLight intensity={1} />
+          <BenchmarkScene
+            cases={batch.cases}
+            previousResults={completed.current}
+            onComplete={finishBatch}
+            onProgress={setActiveCase}
+          />
+        </Canvas>
+      )}
 
       <div className="benchmark-status">
         <strong>Benchmark</strong>
@@ -408,12 +407,17 @@ function BenchmarkPage() {
       </div>
 
       <pre className="code-panel">
-        <code>
-          {JSON.stringify({ activeCase, results }, null, 2)}
-        </code>
+        <code>{JSON.stringify({ activeCase, results }, null, 2)}</code>
       </pre>
     </div>
   );
 }
 
 export default BenchmarkPage;
+
+BenchmarkScene.propTypes = {
+  cases: PropTypes.array.isRequired,
+  previousResults: PropTypes.array.isRequired,
+  onComplete: PropTypes.func.isRequired,
+  onProgress: PropTypes.func,
+};
