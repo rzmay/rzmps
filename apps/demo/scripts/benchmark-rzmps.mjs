@@ -1,85 +1,72 @@
-import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import os from 'node:os';
+import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
+import { preview } from 'vite';
+
+const { values } = parseArgs({
+  options: {
+    dist: { type: 'string' },
+    output: { type: 'string' },
+    selection: { type: 'string', default: 'reported' },
+    'simulation-clock': { type: 'string', default: 'wall' },
+    open: { type: 'boolean' },
+    headed: { type: 'boolean' },
+    vsync: { type: 'boolean' },
+  },
+});
+const selection = values.selection;
+const simulationClock = values['simulation-clock'];
+if (!['pr', 'reported', 'full'].includes(selection)) throw new Error(`Unknown benchmark selection: ${selection}`);
+if (!['fixed', 'wall'].includes(simulationClock)) throw new Error(`Unknown simulation clock: ${simulationClock}`);
+const profile = process.env.RZMPS_BENCHMARK_PROFILE ?? 'default';
+const ciProfile = profile === 'ci';
 
 const host = '127.0.0.1';
-const port = Number(process.env.RZMPS_BENCHMARK_PORT ?? 4173);
-const durationMs = Number(process.env.RZMPS_BENCHMARK_DURATION_MS ?? 4000);
-const warmupMs = Number(process.env.RZMPS_BENCHMARK_WARMUP_MS ?? 1000);
+const port = Number(process.env.RZMPS_BENCHMARK_PORT ?? 0);
+const durationMs = Number(process.env.RZMPS_BENCHMARK_DURATION_MS ?? (ciProfile ? 1500 : 4000));
+const warmupMs = Number(process.env.RZMPS_BENCHMARK_WARMUP_MS ?? (ciProfile ? 500 : 1000));
 const timeoutMs = Number(process.env.RZMPS_BENCHMARK_TIMEOUT_MS ?? 180_000);
-const openBrowser = process.argv.includes('--open') || process.argv.includes('--headed');
-const useVsync = process.argv.includes('--vsync');
+const openBrowser = values.open || values.headed;
+const useVsync = values.vsync;
 const pacingMode = useVsync ? 'vsync' : 'uncapped';
 const viewport = {
-  width: Number(process.env.RZMPS_BENCHMARK_WIDTH ?? 1280),
-  height: Number(process.env.RZMPS_BENCHMARK_HEIGHT ?? 720),
+  width: Number(process.env.RZMPS_BENCHMARK_WIDTH ?? (ciProfile ? 640 : 1280)),
+  height: Number(process.env.RZMPS_BENCHMARK_HEIGHT ?? (ciProfile ? 360 : 720)),
 };
 const demoRoot = fileURLToPath(new URL('..', import.meta.url));
-const viteBin = fileURLToPath(new URL('../../../node_modules/.bin/vite', import.meta.url));
-const url = `http://${host}:${port}/?benchmark=1&durationMs=${durationMs}&warmupMs=${warmupMs}`;
 
 function formatNumber(value, digits = 1) {
   return Number.isFinite(value) ? value.toFixed(digits) : 'n/a';
-}
-
-function wait(ms) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
-async function waitForServer(serverUrl, timeoutMs = 30_000) {
-  const startedAt = Date.now();
-
-  while (Date.now() - startedAt < timeoutMs) {
-    try {
-      const response = await fetch(serverUrl);
-      if (response.ok) return;
-    } catch {
-      await wait(250);
-    }
-  }
-
-  throw new Error(`Timed out waiting for benchmark server at ${serverUrl}`);
-}
-
-function startServer() {
-  const child = spawn(
-    viteBin,
-    [
-      'preview',
-      '--host',
-      host,
-      '--port',
-      String(port),
-      '--strictPort',
-    ],
-    {
-      cwd: demoRoot,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
-
-  child.stdout.on('data', (data) => process.stderr.write(data));
-  child.stderr.on('data', (data) => process.stderr.write(data));
-
-  return child;
 }
 
 function getChromeArgs() {
   const args = [
     '--disable-dev-shm-usage',
     '--enable-precise-memory-info',
+    '--enable-unsafe-webgpu',
   ];
 
   if (process.env.CI === 'true') {
     args.push(
       '--no-sandbox',
       '--disable-setuid-sandbox',
+    );
+  }
+  if (process.env.CI === 'true' && process.platform === 'linux') {
+    args.push(
       '--use-gl=angle',
       '--use-angle=swiftshader',
       '--enable-unsafe-swiftshader',
+      '--use-webgpu-adapter=swiftshader',
+      '--use-gpu-in-tests',
+      '--disable-gpu-watchdog',
+      '--js-flags=--no-maglev',
+      '--enable-features=Vulkan',
+      '--use-vulkan=swiftshader',
+      '--disable-vulkan-surface',
     );
   } else {
     args.push('--use-angle=default');
@@ -137,13 +124,19 @@ async function collectBrowserHardware(page) {
 }
 
 async function runBenchmark() {
-  const server = startServer();
+  const server = await preview({
+    configFile: false,
+    root: demoRoot,
+    build: { outDir: path.resolve(values.dist ?? path.join(demoRoot, 'dist')) },
+    preview: { host, port, strictPort: true },
+  });
+  const parameters = new URLSearchParams({ benchmark: '1', durationMs, warmupMs, selection, simulationClock });
+  const entry = values.dist ? 'benchmark.html' : '';
+  const url = `http://${host}:${server.httpServer.address().port}/${entry}?${parameters}`;
   let browser;
   let pageError;
 
   try {
-    await waitForServer(`http://${host}:${port}/`);
-
     browser = await puppeteer.launch({
       headless: openBrowser ? false : 'new',
       args: getChromeArgs(),
@@ -187,9 +180,23 @@ async function runBenchmark() {
     }
 
     const results = await page.evaluate(() => window.__RZMPS_BENCHMARK_RESULTS__ ?? []);
+    if (pageError) throw pageError;
+    const expected = await page.evaluate(() => window.__RZMPS_BENCHMARK_CASES__ ?? []);
+    if (!expected.length || JSON.stringify(expected) !== JSON.stringify(results.map(result => result.name))
+      || results.some(result => result.frames < 3)) throw new Error('Incomplete benchmark results');
     const browserVersion = await browser.version();
     const metadata = {
       browser: browserVersion,
+      harnessVersion: 2,
+      schemaVersion: 1,
+      runtime: 'browser',
+      selection,
+      simulationClock,
+      simulationDeltaTime: simulationClock === 'fixed' ? 1 / 60 : undefined,
+      profile,
+      suite: '',
+      caseFilter: '',
+      filters: {},
       viewport,
       durationMs,
       warmupMs,
@@ -202,6 +209,11 @@ async function runBenchmark() {
         ...browserHardware,
       },
     };
+
+    if (values.output) {
+      await fs.mkdir(path.dirname(path.resolve(values.output)), { recursive: true });
+      await fs.writeFile(values.output, `${JSON.stringify({ metadata, results }, null, 2)}\n`);
+    }
 
     console.log('RZMPS browser benchmark');
     console.log(`Browser: ${metadata.browser}`);
@@ -241,7 +253,7 @@ async function runBenchmark() {
     console.log('RZMPS_BENCHMARK_JSON_END');
   } finally {
     if (browser) await browser.close();
-    server.kill();
+    await new Promise(resolve => server.httpServer.close(resolve));
   }
 }
 

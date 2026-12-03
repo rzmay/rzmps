@@ -38,6 +38,11 @@ const growCurve = makeCurve();
 const fadeCurve = makeCurve();
 const DEFAULT_DURATION_MS = 4000;
 const DEFAULT_WARMUP_MS = 1000;
+const benchmarkOptions = new URLSearchParams(window.location.search);
+const selection = benchmarkOptions.get('selection') ?? 'full';
+const simulationClock = benchmarkOptions.get('simulationClock') ?? 'wall';
+const excludedPRCases = new RegExp('^(Fused modules|Typical VFX|Heavy modules 10k noise|Custom volume|'
+  + 'Surface spawn|Renderer tag|Population LOD|SpriteRenderer (5k|50k))');
 
 function createParticleTexture() {
   const canvas = document.createElement('canvas');
@@ -180,7 +185,7 @@ function BenchmarkScene({ onComplete, onProgress }) {
   const durationMs = getNumberParam('durationMs', DEFAULT_DURATION_MS);
   const warmupMs = getNumberParam('warmupMs', DEFAULT_WARMUP_MS);
 
-  const cases = useMemo(() => [
+  const allCases = useMemo(() => [
     {
       name: 'Baseline 10k simulation only',
       particleCount: 10_000,
@@ -292,7 +297,12 @@ function BenchmarkScene({ onComplete, onProgress }) {
     },
   ], []);
 
+  const cases = useMemo(() => (
+    selection === 'pr' ? allCases.filter(({ name }) => !excludedPRCases.test(name)) : allCases
+  ), [allCases]);
+
   const startNextCase = () => {
+    window.__RZMPS_BENCHMARK_CASES__ = cases.map(({ name }) => name);
     if (active.current?.system) {
       active.current.system.destroy();
       active.current = null;
@@ -312,6 +322,10 @@ function BenchmarkScene({ onComplete, onProgress }) {
       particleCount: nextCase.particleCount,
       ...nextCase.create(),
     });
+
+    // Version 2 has no fixed-step entry point. Pin only this benchmark instance's delta conversion;
+    // its ordinary update still runs the complete emission, simulation and renderer lifecycle.
+    if (simulationClock === 'fixed') system._scaleDeltaTime = () => 1 / 60;
 
     scene.add(system);
     active.current = {
@@ -362,7 +376,7 @@ function BenchmarkScene({ onComplete, onProgress }) {
       active.current.maxHeapMB = Math.max(active.current.maxHeapMB, heapBytes / (1024 * 1024));
     }
 
-    if (elapsed >= durationMs) {
+    if (elapsed >= durationMs && active.current.frameSamples.length >= 3) {
       active.current.measuredDurationMs = elapsed;
       results.current.push(summarize(active.current));
       gl.info.reset();

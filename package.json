@@ -10,11 +10,18 @@
     "dev": "npm run build:modules && concurrently -k \"npm run dev --workspace @rzmps/rzmps\" \"npm run dev --workspace @rzmps/ammo\" \"npm run dev --workspace @rzmps/jolt\" \"npm run dev --workspace @rzmps/rapier\" \"npm --workspace demo --ignore-scripts start\"",
     "test": "npm test --workspace @rzmps/rzmps",
     "build:modules": "npm run build --workspace @rzmps/rzmps && npm run build --workspace @rzmps/ammo && npm run build --workspace @rzmps/jolt && npm run build --workspace @rzmps/rapier",
-    "benchmark:run": "npm --workspace demo run benchmark:run --",
+    "benchmark:prepare": "npm run build --workspace @rzmps/rzmps",
+    "benchmark:build": "node apps/demo/scripts/build-benchmark.mjs",
+    "benchmark:run": "node apps/demo/scripts/benchmark-rzmps.mjs --dist apps/demo/benchmark-dist --output benchmark/browser.json",
     "benchmark:update-report": "node scripts/update-benchmark-report.mjs",
     "benchmark:export": "node scripts/update-benchmark-report.mjs --json-only",
     "benchmark:compare": "node scripts/compare-benchmarks.mjs",
     "presets:add-author": "node scripts/add-preset-author.mjs"
+  },
+  "rzmpsBenchmarks": {
+    "version": 1,
+    "site": "apps/demo/benchmark-dist",
+    "results": "benchmark/browser.json"
   },
   "devDependencies": {
     "tsdown": "^0.23.0"
