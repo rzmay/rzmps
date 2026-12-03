@@ -10,6 +10,8 @@ export async function attachBrowserDiagnostics(browser, page, options, args) {
       platform: process.platform,
       arch: process.arch,
       node: process.version,
+      ci: process.env.CI ?? null,
+      render: process.env.RENDER ?? null,
       kernel: os.release(),
       browser: await browser.version(),
       args,
