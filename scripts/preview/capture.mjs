@@ -2,7 +2,10 @@ import { cleanupSteps, closeBrowser, withDeadline } from '../process/lifecycle.u
 import fs from 'node:fs/promises';
 import { browserCleanup, browserArguments, browserLaunchOptions } from '../browser/launch.utils.mjs';
 import { attachBrowserDiagnostics } from './browserDiagnostics.mjs';
-import { encodeVideo, containers } from './media.mjs';
+import { randomUUID } from 'node:crypto';
+import { Benchmarks } from '../../packages/rzmps/build/index.mjs';
+import { startVideoStream } from './startVideoStream.mjs';
+import { encodeVideo, finishStreamedVideo, containers } from './media.mjs';
 import { rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -133,7 +136,17 @@ export function parseOptions(args) {
 }
 
 let demoBuild;
-export async function capturePreview(options) {
+export async function capturePreview(options, { mode: requestedMode, reference = false, software = false } = {}) {
+  const mode = requestedMode ?? (options.format === 'png' ? 'G' : 'H');
+  if (!/^[A-H]$/.test(mode)) throw new Error('Capture benchmark mode must be A through H');
+  if (mode === 'H' && options.format === 'png') throw new Error('Streaming capture requires mp4 or webm');
+  const fullCapture = mode === 'G' || mode === 'H';
+  const binaryVideo = options.format !== 'png' && mode === 'H';
+  const metrics = new Benchmarks().start({ maxSamples: Math.max(256, options.frames * 16) });
+  const record = (name, value) => metrics.record(`capture/${name}`, value, { type: 'span', unit: 'ms', domain: 'cpu' });
+  const started = performance.now();
+  let peakRSS = process.memoryUsage().rss;
+  let videoStream;
   const root = path.resolve(import.meta.dirname, '../..');
   const diagnostics = { warnings: [], errors: [] };
   await fs.mkdir(options.output, { recursive: true });
@@ -164,9 +177,18 @@ export async function capturePreview(options) {
     demoBuild ??= (async () => {
       const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'rzmps-preview-build-'));
       process.once('exit', () => rmSync(directory, { recursive: true, force: true }));
-      const isolatedConfig = { ...viteConfig, build: { outDir: directory, emptyOutDir: true } };
+      const isolatedConfig = {
+        ...viteConfig,
+        build: {
+          outDir: directory,
+          emptyOutDir: true,
+          rollupOptions: { input: path.join(root, 'apps/demo/preview.html') },
+        },
+      };
       try {
+        const buildStarted = performance.now();
         await build(isolatedConfig);
+        record('demoBuild', performance.now() - buildStarted);
         return isolatedConfig;
       } catch (error) {
         await fs.rm(directory, { recursive: true, force: true });
@@ -177,10 +199,33 @@ export async function capturePreview(options) {
       throw error;
     });
     viteConfig = await demoBuild;
-    server = await preview({ ...viteConfig, preview: { host: '127.0.0.1', port: 0 } });
+    const frameEndpoint = binaryVideo ? `/__rzmps_capture_${randomUUID()}` : undefined;
+    if (binaryVideo) videoStream = startVideoStream(options);
+    server = await preview({
+      ...viteConfig,
+      plugins: binaryVideo
+        ? [
+            {
+              name: 'preview-video-stream',
+              configurePreviewServer(previewServer) {
+                previewServer.middlewares.use((request, response, next) => {
+                  if (request.url?.split('?')[0] !== frameEndpoint) return next();
+                  const begin = performance.now();
+                  void videoStream.receive(request, response).finally(() => {
+                    record('binaryReceiveAndEncoderBackpressure', performance.now() - begin);
+                    peakRSS = Math.max(peakRSS, process.memoryUsage().rss);
+                  });
+                });
+              },
+            },
+          ]
+        : [],
+      preview: { host: '127.0.0.1', port: 0 },
+    });
     const address = server.httpServer.address();
-    const args = browserArguments();
+    const args = browserArguments({ vsync: reference, ...(software ? { software: true } : {}) });
     const launch = browserLaunchOptions('preview');
+    const launchStarted = performance.now();
     browser = await puppeteer.launch({
       ...launch,
       protocolTimeout: Math.max(launch.protocolTimeout ?? 0, options.timeoutMs),
@@ -188,6 +233,7 @@ export async function capturePreview(options) {
       args,
       defaultViewport: { width: options.width, height: options.height, deviceScaleFactor: 1 },
     });
+    record('browserLaunch', performance.now() - launchStarted);
     metadata.browserVersion = await browser.version();
     if (process.env.CI === 'true' && !metadata.browserVersion.endsWith('/' + PUPPETEER_REVISIONS.chrome)) {
       throw new Error(`Expected pinned Chrome ${PUPPETEER_REVISIONS.chrome}; found ${metadata.browserVersion}`);
@@ -211,21 +257,35 @@ export async function capturePreview(options) {
     page.on('response', response => {
       if (response.status() >= 400) diagnostics.errors.push(`${response.status()} ${response.url()}`);
     });
-    const streamedFrames = [];
-    await page.exposeFunction('rzmpsWriteFrame', async (index, observation, data) => {
+    await page.exposeFunction('rzmpsWriteFrame', async (index, _observation, data) => {
+      const begin = performance.now();
       const bytes = Buffer.from(data.split(',')[1], 'base64');
       if (bytes.length < 100 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a')
         throw new Error('Invalid captured PNG');
-      await fs.writeFile(path.join(options.output, `frame-${String(index).padStart(3, '0')}.png`), bytes);
-      streamedFrames.push(observation);
+      record('base64Decode', performance.now() - begin);
+      if (mode !== 'F') {
+        const writeStarted = performance.now();
+        await fs.writeFile(path.join(options.output, `frame-${String(index).padStart(3, '0')}.png`), bytes);
+        record('diskWrite', performance.now() - writeStarted);
+      }
+      peakRSS = Math.max(peakRSS, process.memoryUsage().rss);
     });
     browserDiagnostics.report({ phase: 'page-navigation' });
-    await page.goto(`http://127.0.0.1:${address.port}/?preview=1`, { waitUntil: 'networkidle0' });
+    await page.goto(`http://127.0.0.1:${address.port}/preview.html`, { waitUntil: 'networkidle0' });
     await page.waitForFunction(() => window.rzmpsPreview);
+    record('preparation', performance.now() - started);
+    const captureStarted = performance.now();
     let captureTimeout, result;
     try {
       result = await Promise.race([
-        page.evaluate(options => window.rzmpsPreview.capture({ ...options, streamFrames: true }), options),
+        page.evaluate(options => window.rzmpsPreview.capture(options), {
+          ...options,
+          streamFrames: true,
+          captureMode: mode,
+          probeCodecs: requestedMode !== undefined,
+          referenceCapture: reference,
+          frameEndpoint,
+        }),
         new Promise((_, reject) => {
           captureTimeout = setTimeout(
             () => reject(new Error(`Timed out capturing preview after ${options.timeoutMs / 1000} seconds`)),
@@ -236,6 +296,7 @@ export async function capturePreview(options) {
     } finally {
       clearTimeout(captureTimeout);
     }
+    record('captureWall', performance.now() - captureStarted);
     async function png(file, data) {
       const buffer = Buffer.from(data.split(',')[1], 'base64');
       if (buffer.length < 100 || buffer.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a')
@@ -247,15 +308,36 @@ export async function capturePreview(options) {
     }
     if (result.contactSheet) await png('contact-sheet.png', result.contactSheet);
     if (result.audio) await fs.writeFile(path.join(options.output, 'audio.wav'), Buffer.from(result.audio, 'base64'));
-    if (options.format !== 'png') metadata.video = await encodeVideo({ ...options, audio: !!result.audio });
+    const encodingStarted = performance.now();
+    if (binaryVideo) {
+      const drainStarted = performance.now();
+      await withDeadline(() => videoStream.finish(), 180000, 'Finishing video encoding');
+      record('encoderDrain', performance.now() - drainStarted);
+    }
+    if (fullCapture && options.format !== 'png')
+      metadata.video = await (binaryVideo ? finishStreamedVideo : encodeVideo)({
+        ...options,
+        audio: !!result.audio,
+        recordTiming: record,
+      });
+    record('finalEncodingMuxAndValidation', performance.now() - encodingStarted);
     Object.assign(metadata, {
       status: 'complete',
+      captureMode: mode ?? 'G',
+      referenceCapture: reference,
+      measurement: result.measurement,
+      preparationMeasurement: result.preparationMeasurement,
+      hostMeasurement: metrics.stop(),
+      peakNodeRSS: peakRSS,
+      totalWallMs: performance.now() - started,
       scene: result.scene ?? options.scene,
       actualBackend: result.backend,
       audio: !!result.audio,
-      captures: (streamedFrames.length ? streamedFrames : result.frames).map(({ data, ...rest }) => rest),
+      captures: result.frames.map(({ data, ...rest }) => rest),
       camera: result.camera,
       rendererInfo: result.rendererInfo,
+      graphics: result.graphics,
+      codecSupport: result.codecSupport,
       childValidation: result.childValidation,
       frameValidation: result.frameValidation,
       shaderBindings: Object.values(
@@ -299,6 +381,7 @@ export async function capturePreview(options) {
             await fs.writeFile(path.join(options.output, 'metadata.json'), JSON.stringify(metadata, null, 2) + '\n');
           },
         },
+        { name: 'Closing video encoder', run: () => videoStream?.abort() },
         { name: 'Closing preview browser', run: () => closeBrowser(browser, browserCleanup.browserMs) },
         {
           name: 'Closing preview server',

@@ -29,6 +29,7 @@ export function previewInputs(examples, tools = {}) {
       'apps/docs/scripts/generate-previews.mjs',
       'apps/docs/scripts/preview-settings.mjs',
       'apps/demo/vite.config.mjs',
+      'apps/demo/preview.html',
       'scripts/browser/launch.utils.mjs',
       'scripts/config/browser.json',
       'package-lock.json',

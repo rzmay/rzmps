@@ -317,3 +317,57 @@ for (const backend of ['webgl', 'webgpu'])
       await fs.rm(output, { recursive: true, force: true });
     }
   });
+
+for (const backend of ['webgl', 'webgpu'])
+  for (const format of ['mp4', 'webm'])
+    test(
+      `${backend}: streamed ${format} retains deterministic frame spacing without intermediate PNG files`,
+      { timeout: 240000 },
+      async () => {
+        const output = await fs.mkdtemp(path.join(os.tmpdir(), `rzmps-stream-${backend}-`));
+        try {
+          const result = await capturePreview(
+            parseOptions([
+              '--example',
+              'fire',
+              '--backend',
+              backend,
+              '--format',
+              format,
+              '--frames',
+              '6',
+              '--fps',
+              '60',
+              '--warmup',
+              '30',
+              '--width',
+              '320',
+              '--height',
+              '240',
+              '--output',
+              output,
+            ]),
+          );
+          assert.equal(result.status, 'complete');
+          assert.equal(result.actualBackend, backend);
+          assert.equal(result.captureMode, 'H');
+          assert.equal(result.captures.length, 6);
+          assert.deepEqual(
+            result.captures.map(frame => frame.step),
+            [30, 31, 32, 33, 34, 35],
+          );
+          for (const [index, frame] of result.captures.entries())
+            assert.ok(Math.abs(frame.time - (0.5 + index / 60)) < 1e-10);
+          assert.equal(result.video.width, 320);
+          assert.equal(result.video.height, 240);
+          assert.ok(Math.abs(result.video.duration - 0.1) < 0.05);
+          assert.ok((await fs.stat(path.join(output, 'poster.png'))).size > 100);
+          assert.deepEqual(
+            (await fs.readdir(output)).filter(file => /^frame-/.test(file)),
+            [],
+          );
+        } finally {
+          await fs.rm(output, { recursive: true, force: true });
+        }
+      },
+    );

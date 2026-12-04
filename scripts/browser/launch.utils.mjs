@@ -6,10 +6,10 @@ export function browserArguments({
   ci = process.env.CI === 'true' || process.env.RENDER === 'true',
   profile = 'preview',
   vsync = true,
+  software = ci && platform === 'linux',
 } = {}) {
   const selected = config.profiles[profile];
   if (!selected) throw new Error(`Unknown browser profile: ${profile}`);
-  const software = ci && platform === 'linux';
   return [
     ...new Set([
       ...config.common,

@@ -17,17 +17,18 @@ export function toolVersions() {
 function run(tool, args) {
   return execFileSync(tool, args, { timeout: 180000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 }
-export function encodingArguments(options) {
+export function encodingArguments(options, { stream = false, output = 'preview' } = {}) {
   const container = containers[options.format];
   if (!container) throw new Error(`Unsupported video format: ${options.format}; use mp4 or webm`);
   return [
     '-y',
     '-v',
     'error',
+    ...(stream ? ['-f', 'image2pipe', '-vcodec', 'png'] : []),
     '-framerate',
     String(options.fps),
     '-i',
-    path.join(options.output, 'frame-%03d.png'),
+    stream ? 'pipe:0' : path.join(options.output, 'frame-%03d.png'),
     ...(options.audio
       ? [
           '-i',
@@ -48,27 +49,74 @@ export function encodingArguments(options) {
     ...container.flags,
     '-f',
     options.format,
-    path.join(options.output, `preview.${options.format}`),
+    path.join(options.output, `${output}.${options.format}`),
   ];
 }
+function measured(options, name, operation) {
+  const started = performance.now();
+  try {
+    return operation();
+  } finally {
+    options.recordTiming?.(name, performance.now() - started);
+  }
+}
+
+export async function finishStreamedVideo(options) {
+  const source = path.join(options.output, `video-only.${options.format}`);
+  const destination = path.join(options.output, `preview.${options.format}`);
+  if (options.audio) {
+    measured(options, 'audioMux', () =>
+      run('ffmpeg', [
+        '-y',
+        '-v',
+        'error',
+        '-i',
+        source,
+        '-i',
+        path.join(options.output, 'audio.wav'),
+        '-c:v',
+        'copy',
+        '-c:a',
+        options.format === 'mp4' ? 'aac' : 'libopus',
+        '-b:a',
+        '128k',
+        '-shortest',
+        ...(options.format === 'mp4' ? ['-movflags', '+faststart'] : []),
+        destination,
+      ]),
+    );
+    await fs.unlink(source);
+  } else await fs.rename(source, destination);
+  await fs.rename(path.join(options.output, 'frame-000.png'), path.join(options.output, 'poster.png'));
+  const started = performance.now();
+  const result = await inspectMedia(destination, options);
+  options.recordTiming?.('mediaValidation', performance.now() - started);
+  return result;
+}
+
 export async function encodeVideo(options) {
-  run('ffmpeg', encodingArguments(options));
+  measured(options, 'videoEncoding', () => run('ffmpeg', encodingArguments(options)));
   // FFmpeg's PNG encoder applies lossless compression to the retained poster.
-  run('ffmpeg', [
-    '-y',
-    '-v',
-    'error',
-    '-i',
-    path.join(options.output, 'frame-000.png'),
-    '-frames:v',
-    '1',
-    '-c:v',
-    'png',
-    '-compression_level',
-    '9',
-    path.join(options.output, 'poster.png'),
-  ]);
-  return inspectMedia(path.join(options.output, `preview.${options.format}`), options);
+  measured(options, 'posterEncoding', () =>
+    run('ffmpeg', [
+      '-y',
+      '-v',
+      'error',
+      '-i',
+      path.join(options.output, 'frame-000.png'),
+      '-frames:v',
+      '1',
+      '-c:v',
+      'png',
+      '-compression_level',
+      '9',
+      path.join(options.output, 'poster.png'),
+    ]),
+  );
+  const started = performance.now();
+  const result = await inspectMedia(path.join(options.output, `preview.${options.format}`), options);
+  options.recordTiming?.('mediaValidation', performance.now() - started);
+  return result;
 }
 export async function inspectMedia(file, expected, { image = false } = {}) {
   const info = JSON.parse(run('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file]));
@@ -87,6 +135,8 @@ export async function inspectMedia(file, expected, { image = false } = {}) {
       Math.abs(n / d - expected.fps) > 0.01
     )
       throw new Error(`${file}: unexpected duration or frame rate`);
+    if (stream.nb_frames !== undefined && Number(stream.nb_frames) !== expected.frames)
+      throw new Error(`${file}: unexpected encoded frame count`);
     if (stream.pix_fmt !== 'yuv420p') throw new Error(`${file}: incompatible pixel format`);
     // Decode the complete output; ffprobe alone does not detect truncated/corrupt frames.
     run('ffmpeg', ['-v', 'error', '-xerror', '-i', file, '-f', 'null', '-']);

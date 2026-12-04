@@ -54,6 +54,13 @@ test('RGBA readback removes padded rows and rejects incomplete output', () => {
   );
   assert.deepEqual([...packRGBA(new Uint8Array([1, 2, 3, 4]), 1, 1)], [1, 2, 3, 4]);
   assert.throws(() => packRGBA(new Uint8Array(12), 2, 2), /Incomplete/);
+  const destination = new Uint8ClampedArray(16);
+  assert.equal(packRGBA(padded, 2, 2, destination), destination);
+  assert.deepEqual(
+    [...destination],
+    Array.from({ length: 16 }, (_, i) => i + 1),
+  );
+  assert.throws(() => packRGBA(padded, 2, 2, new Uint8ClampedArray(8)), /destination size/);
 });
 
 test('WebGPU instrumentation records failures and pipeline timing without replacing results', async () => {

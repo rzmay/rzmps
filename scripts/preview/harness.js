@@ -1,6 +1,7 @@
 import { createAudioCapture } from './audioCapture.mjs';
 import * as THREE from 'three';
-import { readTargetPNG } from './readback.utils.mjs';
+import { Benchmarks } from '@rzmps/rzmps';
+import { readFrameRGBA, framePNG, readTargetPNG, readFrameBlob } from './readback.utils.mjs';
 import { resolveScene } from './resolveScene.mjs';
 import { validateGPUChildren } from './validateGPUChildren.js';
 import { validateFireflyAttachments } from './validateFireflyAttachments.js';
@@ -26,10 +27,51 @@ async function capture(options) {
   let audioCapture, originalAudioContext;
   let step = 0;
   let deviceLost;
+  const mode = options.captureMode ?? (options.frameEndpoint ? 'H' : 'G');
+  const fullCapture = mode === 'G' || mode === 'H';
+  const harnessStarted = performance.now();
+  const measurements = new Benchmarks().start();
+  const record = (name, value, type = 'span') =>
+    measurements.record(`capture/${name}`, value, {
+      type,
+      unit: type === 'span' ? 'ms' : name.endsWith('Bytes') ? 'bytes' : 'count',
+      domain: type === 'span' ? 'cpu' : 'value',
+    });
+  const timed = async (name, operation) => {
+    const started = performance.now();
+    try {
+      return await operation();
+    } finally {
+      record(name, performance.now() - started);
+    }
+  };
+  let renders = 0,
+    firstRender = true;
   const report = (phase, details = {}) => window.rzmpsPreviewReport?.({ phase, step, ...details });
   await report('capture-start', { requestedBackend: options.backend, width: options.width, height: options.height });
   const shaderBindings = [];
   const scene = new THREE.Scene();
+  const codecSupport = [];
+  if (options.probeCodecs && typeof globalThis.VideoEncoder !== 'undefined') {
+    for (const codec of ['avc1.640033', 'vp09.00.40.08']) {
+      try {
+        const configuration = {
+          codec,
+          width: options.width,
+          height: options.height,
+          framerate: options.fps,
+          bitrate: 12000000,
+          hardwareAcceleration: 'prefer-software',
+        };
+        codecSupport.push({
+          codec,
+          supported: (await globalThis.VideoEncoder.isConfigSupported(configuration)).supported,
+        });
+      } catch (error) {
+        codecSupport.push({ codec, supported: false, error: error.message });
+      }
+    }
+  }
   const assetErrors = [];
   const oldOnError = THREE.DefaultLoadingManager.onError;
   THREE.DefaultLoadingManager.onError = url => {
@@ -59,6 +101,7 @@ async function capture(options) {
       audioCapture = createAudioCapture(options);
       THREE.AudioContext.setContext(audioCapture.context);
     }
+    const rendererStarted = performance.now();
     await report('renderer-init');
     if (options.backend === 'webgpu') {
       if (!navigator.gpu || !(await navigator.gpu.requestAdapter()))
@@ -87,6 +130,12 @@ async function capture(options) {
         };
       }
     } else renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    record('rendererInitialization', performance.now() - rendererStarted);
+    const originalRender = renderer.render.bind(renderer);
+    renderer.render = (...args) => {
+      renders++;
+      return originalRender(...args);
+    };
     await report('renderer-ready', { actualBackend: renderer.backend?.isWebGPUBackend ? 'webgpu' : 'webgl' });
     renderer.setPixelRatio(1);
     renderer.setSize(options.width, options.height);
@@ -136,9 +185,13 @@ async function capture(options) {
     });
     // Most example factories use TextureLoader.load; await its pending work too.
     await report('assets');
-    await waitForAssets();
+    await timed('assets', waitForAssets);
     if (assetErrors.length) throw new Error(`Failed assets: ${assetErrors.join(', ')}`);
-    const render = async () => {
+    const synchronize = async () => {
+      if (options.backend === 'webgpu') await renderer.backend.device.queue.onSubmittedWorkDone();
+      else renderer.getContext().finish();
+    };
+    const render = async (complete = true) => {
       if (deviceLost) throw deviceLost;
       scene.updateMatrixWorld(true);
       if (options.backend === 'webgpu') {
@@ -147,17 +200,20 @@ async function capture(options) {
         scene.traverse(object => {
           if (object.isLight) lights++;
         });
-        await report('shader-compile', { lights });
-        await renderer.compileAsync(scene, camera);
+        if (firstRender || options.referenceCapture) {
+          await report('shader-compile', { lights });
+          await timed('compile', () => renderer.compileAsync(scene, camera));
+        }
         await report('gpu-submit');
-        renderer.render(scene, camera);
-        await renderer.backend.device.queue.onSubmittedWorkDone();
+        await timed('renderSubmission', () => renderer.render(scene, camera));
+        if (complete) await timed('synchronization', synchronize);
       } else {
-        renderer.render(scene, camera);
-        renderer.getContext().finish();
+        await timed('renderSubmission', () => renderer.render(scene, camera));
+        if (complete) await timed('synchronization', synchronize);
         const error = renderer.getContext().getError();
         if (error !== 0) throw new Error(`WebGL error: ${error}`);
       }
+      firstRender = false;
     };
     await report('initial-render');
     await render(); // Establish RZMPS camera/renderer context before the first step.
@@ -183,10 +239,18 @@ async function capture(options) {
       }
     }
     await report('warmup', { steps: options.warmup });
-    await advance(options.warmup);
+    await timed('warmup', () => advance(options.warmup));
+    await synchronize();
     await report('warmup-complete');
     const frames = [];
+    record('preparation', performance.now() - harnessStarted);
+    const preparationMeasurement = measurements.stop();
+    measurements.start({ maxSamples: Math.max(256, options.frames * 32) });
     for (let index = 0; index < options.frames; index++) {
+      const frameStarted = performance.now(),
+        simulationStarted = performance.now();
+      const stepBefore = step,
+        rendersBefore = renders;
       if (index > 0) {
         if (options.format && options.format !== 'png') {
           // Step to exact presentation time, including a fractional last simulation step.
@@ -198,26 +262,41 @@ async function capture(options) {
           }
         } else await advance(options.interval);
       }
-      // Live reflections are renderer work, deferred by advanceFrames, so refresh only for captures.
-      system.traverse(object => {
-        if (object.useLiveCubemap) {
-          const elapsedSteps = index === 0 ? options.warmup : options.interval;
-          object.liveCubemap?.update(
-            scene,
-            renderer,
-            Math.max(1 / object.liveCubemap.fps, elapsedSteps * options.deltaTime),
-          );
-        }
-      });
-      await report('frame-render', { frame: index });
-      await render();
+      record('simulation', performance.now() - simulationStarted);
+      // Live reflections follow simulation time, not offline rendering wall time.
+      const cubemapStarted = performance.now();
+      if (mode !== 'A')
+        system.traverse(object => {
+          if (object.useLiveCubemap) {
+            const elapsed =
+              index === 0
+                ? options.warmup * options.deltaTime
+                : options.format !== 'png'
+                  ? 1 / options.fps
+                  : options.interval * options.deltaTime;
+            const elapsedSteps = index === 0 ? options.warmup : options.interval;
+            object.liveCubemap?.update(
+              scene,
+              renderer,
+              options.referenceCapture
+                ? Math.max(1 / object.liveCubemap.fps, elapsedSteps * options.deltaTime)
+                : elapsed,
+            );
+          }
+        });
+      record('cubemap', performance.now() - cubemapStarted);
+      await timed('diagnostics', () => report('frame-render', { frame: index }));
+      if (mode !== 'A') await render(options.referenceCapture || mode === 'C');
       // Readback-based views such as particle lights finish asynchronously after the render.
-      if (options.backend === 'webgpu') {
+      if (fullCapture && options.backend === 'webgpu') {
         const lightRenderers = [];
         system.traverse(object => {
           for (const view of object.renderers ?? []) if (Array.isArray(view.lights)) lightRenderers.push(view);
         });
-        if (lightRenderers.length) {
+        if (
+          lightRenderers.length &&
+          (options.referenceCapture || lightRenderers.some(view => view._gpuReadbackPending))
+        ) {
           const deadline = performance.now() + 2000;
           while (lightRenderers.some(view => view._gpuReadbackPending) && performance.now() < deadline) {
             await new Promise(resolve => setTimeout(resolve, 0));
@@ -225,17 +304,40 @@ async function capture(options) {
           await render();
         }
       }
-      await report('frame-export', { frame: index });
+      await timed('diagnostics', () => report('frame-export', { frame: index }));
       const video = options.format && options.format !== 'png';
-      let data;
-      if (captureTarget) {
-        data = await readTargetPNG(renderer, captureTarget, options.width, options.height);
-      } else data = renderer.domElement.toDataURL('image/png');
-      if (!data.startsWith('data:image/png;base64,')) throw new Error('PNG export failed');
+      let data, pixels;
+      if (!['A', 'B', 'C'].includes(mode)) {
+        if (mode === 'H') {
+          pixels = await timed('pngReadback', () =>
+            readFrameBlob(renderer, captureTarget, options.width, options.height),
+          );
+        } else if (mode === 'G') {
+          data = await timed('pngReadback', () =>
+            captureTarget
+              ? readTargetPNG(renderer, captureTarget, options.width, options.height)
+              : renderer.domElement.toDataURL('image/png'),
+          );
+        } else {
+          pixels = await timed('readback', () => readFrameRGBA(renderer, captureTarget, options.width, options.height));
+          if (mode === 'E' || mode === 'F') {
+            data = await timed('pngEncoding', () => framePNG(pixels, options.width, options.height, !captureTarget));
+          }
+        }
+        if (data && !data.startsWith('data:image/png;base64,')) throw new Error('PNG export failed');
+      }
+      if (mode === 'H') {
+        await timed('binaryTransfer', async () => {
+          const response = await fetch(`${options.frameEndpoint}?frame=${index}`, { method: 'POST', body: pixels });
+          const message = await response.text();
+          if (!response.ok) throw new Error(`Video frame ${index}: ${message}`);
+        });
+      }
+      const metadataStarted = performance.now();
       // Preview metadata is an explicit observation, so inspect GPU state rather
       // than reporting the runtime diagnostic's intentionally delayed count.
       const gpuCounts = new Map();
-      if (options.backend === 'webgpu') {
+      if (fullCapture && options.backend === 'webgpu') {
         const pending = [];
         system.traverse(object => {
           const buffers = object.gpuParticleBuffers;
@@ -254,37 +356,38 @@ async function capture(options) {
       }
       let particles = 0;
       const systems = [];
-      system.traverse(object => {
-        if (!Array.isArray(object.particles)) return;
-        const simulated = gpuCounts.get(object) ?? object.liveParticleCount;
-        particles += simulated;
-        const lights = object.renderers.flatMap(view => (Array.isArray(view.lights) ? view.lights : []));
-        systems.push({
-          name: object.name,
-          quality: object.quality,
-          gpuProcessingActive: object.isGPUProcessingActive,
-          simulated,
-          events: object.gpuEventStats,
-          lights: {
-            count: lights.length,
-            active: lights.filter(light => light.intensity > 0).length,
-            peakIntensity: Math.max(0, ...lights.map(light => light.intensity)),
-          },
-        });
-        for (const particle of object.particles) {
-          const values = [
-            ...particle.position.toArray(),
-            ...particle.velocity.toArray(),
-            ...particle.scale.toArray(),
-            particle.alpha,
-          ];
-          if (values.some(value => !Number.isFinite(value))) {
-            throw new Error(`Non-finite particle state in ${object.name || 'system'}: ${values.join(', ')}`);
+      if (fullCapture)
+        system.traverse(object => {
+          if (!Array.isArray(object.particles)) return;
+          const simulated = gpuCounts.get(object) ?? object.liveParticleCount;
+          particles += simulated;
+          const lights = object.renderers.flatMap(view => (Array.isArray(view.lights) ? view.lights : []));
+          systems.push({
+            name: object.name,
+            quality: object.quality,
+            gpuProcessingActive: object.isGPUProcessingActive,
+            simulated,
+            events: object.gpuEventStats,
+            lights: {
+              count: lights.length,
+              active: lights.filter(light => light.intensity > 0).length,
+              peakIntensity: Math.max(0, ...lights.map(light => light.intensity)),
+            },
+          });
+          for (const particle of object.particles) {
+            const values = [
+              ...particle.position.toArray(),
+              ...particle.velocity.toArray(),
+              ...particle.scale.toArray(),
+              particle.alpha,
+            ];
+            if (values.some(value => !Number.isFinite(value))) {
+              throw new Error(`Non-finite particle state in ${object.name || 'system'}: ${values.join(', ')}`);
+            }
           }
-        }
-      });
+        });
       const attachmentValidation =
-        options.example === 'fireflies' ? await validateFireflyAttachments(system) : undefined;
+        fullCapture && options.example === 'fireflies' ? await validateFireflyAttachments(system) : undefined;
       const time = video ? options.warmup * options.deltaTime + index / options.fps : step * options.deltaTime;
       const observation = {
         systems,
@@ -295,18 +398,32 @@ async function capture(options) {
         simulationSpeed: system.simulationSpeed,
         simulatedSeconds: time * Math.max(0, system.simulationSpeed),
       };
-      if (options.streamFrames) await window.rzmpsWriteFrame(index, observation, data);
-      frames.push({ ...observation, ...(!video ? { data } : {}) });
+      record('metadata', performance.now() - metadataStarted);
+      if (options.streamFrames && data && (mode === 'F' || fullCapture))
+        await timed('pngTransfer', () => window.rzmpsWriteFrame(index, observation, data));
+      const frameDuration = performance.now() - frameStarted;
+      record('frame', frameDuration);
+      if (index === 0) record('firstFrame', frameDuration);
+      if (performance.memory) record('heapBytes', performance.memory.usedJSHeapSize, 'gauge');
+      record('sceneRenders', renders - rendersBefore, 'gauge');
+      record('simulationSteps', step - stepBefore, 'gauge');
+      frames.push({ ...observation, ...(!video && data ? { data } : {}) });
     }
+    await timed('finalSynchronization', synchronize);
+    const measurement = measurements.stop();
     await report('validation');
-    const childValidation = options.backend === 'webgpu' ? await validateGPUChildren(system, renderer) : [];
-    const frameValidation = (await system.userData.validateSimulationFrames?.(renderer)) ?? [];
+    const childValidation =
+      fullCapture && options.backend === 'webgpu' ? await validateGPUChildren(system, renderer) : [];
+    const frameValidation = fullCapture ? ((await system.userData.validateSimulationFrames?.(renderer)) ?? []) : [];
     const contactSheet = options.format && options.format !== 'png' ? null : await makeContactSheet(frames, options);
     if (options.streamFrames) for (const frame of frames) delete frame.data;
     await report('audio-render');
     const audio = await audioCapture?.finish();
     await report('complete');
     return {
+      measurement,
+      preparationMeasurement,
+      codecSupport,
       audio,
       backend: renderer.backend?.isWebGPUBackend ? 'webgpu' : 'webgl',
       frames,
@@ -316,6 +433,19 @@ async function capture(options) {
       frameValidation,
       scene: options.scene ?? sceneFactory?.name ?? null,
       camera: { position: camera.position.toArray(), target: options.cameraTarget, fov: options.cameraFov },
+      graphics: {
+        backend: options.backend,
+        adapter: renderer.backend?.device?.adapterInfo ?? null,
+        webglRenderer:
+          options.backend === 'webgl'
+            ? renderer
+                .getContext()
+                .getParameter(
+                  renderer.getContext().getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ??
+                    renderer.getContext().RENDERER,
+                )
+            : null,
+      },
       rendererInfo: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
       userAgent: navigator.userAgent,
       assetErrors,

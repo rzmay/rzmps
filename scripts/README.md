@@ -71,6 +71,9 @@ Use `check:source`, `check:dependencies`, `check:site`, `check:docs` or `check:a
 checks. `check:docs:prepared` checks generated artifacts after a pipeline has already validated
 source. `build:packages`, `build:demo` and `build:docs` expose individual build stages.
 
+The [preview capture diagnostic](preview/README.md) compares A–H stages with the shared `Benchmarks`
+collector, records rendering/readback/export costs, and documents the selected streaming pipeline.
+
 ## Formatting and configuration
 
 Run `npm run lint` for maintained source, scripts, tests and benchmarks. Shared ESLint rules
