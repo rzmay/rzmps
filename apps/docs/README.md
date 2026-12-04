@@ -68,15 +68,15 @@ npm run generate:previews --workspace @rzmps/docs -- --example fire
 ```
 
 Preview generation needs Puppeteer's pinned Chrome and FFmpeg/FFprobe. Inspect the actual effect when changing
-visual behavior; a successfully encoded file does not prove the effect looks right. Deployment restores the media
-cache, generates stale assets, validates decoding and hashes, then assembles and checks the published site.
+visual behavior; a successfully encoded file does not prove the effect looks right. Local generation validates
+media decoding and hashes; website deployment validates source documentation and the assembled site independently.
 Shared capture and Linux diagnostics are documented in [scripts/README.md](../../scripts/README.md).
 
-Automatic documentation CI validates and builds site sources without generating media. Its
-`combined-static-site-source` artifact is a build check, not a media-complete deployment. Full media
-generation remains in Render deployment and the manual preview workflow. Those allow ten minutes per
-capture; configure `RZMPS_PREVIEW_TIMEOUT_MS` when using a different capture host. Once packages have
-been built, `npm run generate:previews --workspace @rzmps/docs -- --skip-build` avoids rebuilding them.
+Automatic documentation CI and Render build without generating or requiring preview media.
+The [independent preview workflow](../../scripts/preview/publishing.md) publishes per-preset
+media and manifests to Cloudflare R2; `PREVIEW_MEDIA_BASE_URL` configures runtime resolution.
+Publishing replacements does not require a site rebuild, and missing media shows a placeholder.
+Local `generate:previews` and capture diagnostics remain available for development.
 
 Generated API/index pages, navigation JSON, `public/previews/`, `public/llms*.txt` and builds are ignored.
 The generated `.agents/skills/rzmps` distribution, root/library README guidance and library `AGENTS.md` stay tracked

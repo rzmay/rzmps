@@ -10,7 +10,7 @@
 Snow should fill a space with small, gently drifting flakes rather than spray out from a point. This preset combines
 a wide source, slow falling motion and unobtrusive fades so the snowfall feels continuous.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/snow.png)
+View this effect in the live demo linked above.
 
 ## Fill the air above the scene
 

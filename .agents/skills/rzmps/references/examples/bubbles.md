@@ -10,7 +10,7 @@
 These bubbles should feel like thin, moving shells: they wobble, distort the scene behind them, and disappear with
 a pop when they touch geometry. The Cornell Box scene makes their highlights and refraction easy to see.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/bubbles.png)
+View this effect in the live demo linked above.
 
 ## Prepare the shell textures and sounds
 

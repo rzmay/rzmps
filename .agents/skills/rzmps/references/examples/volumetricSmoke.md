@@ -11,7 +11,7 @@ We want a continuous, rolling smoke cloud rather than separate puffs or a narrow
 It should rise, broaden gently, and fade before it envelops the scene. A uniform warm-gray tint with
 only a mild reddish cast keeps the result readable as smoke rather than flame.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/volumetricSmoke.png)
+View this effect in the live demo linked above.
 
 ## Particle System Configuration
 

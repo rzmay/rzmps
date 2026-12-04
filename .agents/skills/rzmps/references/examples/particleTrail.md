@@ -10,7 +10,7 @@
 The visible effect is the path left behind a moving particle. Each source follows an arcing, disturbed trajectory;
 its trail gives that brief motion enough persistence to read as a streak.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/particleTrail.png)
+View this effect in the live demo linked above.
 
 ## Launch a few distinct paths
 

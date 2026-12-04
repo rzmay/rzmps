@@ -1,42 +1,208 @@
-name: Preview smoke tests
+name: Publish previews
 on:
+  push:
+    branches: [release]
+    paths:
+      - 'packages/*/src/**'
+      - 'packages/*/package.json'
+      - 'examples/**'
+      - 'scripts/preview/**'
+      - 'scripts/browser/**'
+      - 'scripts/config/browser.json'
+      - 'apps/demo/preview.html'
+      - 'apps/demo/vite.config.mjs'
+      - 'apps/demo/src/rendering/**'
+      - 'apps/docs/scripts/preview*.mjs'
+      - 'apps/docs/scripts/generate-previews.mjs'
+      - 'package-lock.json'
+      - '.github/workflows/preview.yml'
+      - '!**/*.md'
   workflow_dispatch:
+    inputs:
+      presets:
+        description: Comma-separated preset IDs; empty reconciles all presets
+        type: string
+        default: ''
+      force:
+        description: Regenerate selected presets even when current
+        type: boolean
+        default: false
+  schedule:
+    - cron: '23 4 * * *'
 permissions:
   contents: read
+  actions: read
 jobs:
-  preview:
+  plan:
+    if: github.event_name == 'schedule' || github.ref == 'refs/heads/release'
     runs-on: ubuntu-24.04
-    env:
-      RZMPS_PREVIEW_TIMEOUT_MS: '600000'
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+      configured: ${{ steps.plan.outputs.configured }}
+      sha: ${{ steps.revision.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: release
+          persist-credentials: false
+      - id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+      - name: Use project npm version
+        run: npm install --global "$(node --print 'require("./package.json").packageManager')"
       - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Discover missing or stale previews
+        id: plan
+        env:
+          PREVIEW_MEDIA_BASE_URL: ${{ vars.PREVIEW_MEDIA_BASE_URL }}
+          PREVIEW_PUBLISH_READY: ${{ vars.R2_ACCOUNT_ID != '' && vars.R2_BUCKET_NAME != '' && secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
+          PREVIEW_PRESETS: ${{ inputs.presets }}
+          PREVIEW_FORCE: ${{ inputs.force || false }}
+        run: |
+          args=(--presets "$PREVIEW_PRESETS")
+          if [ "$PREVIEW_FORCE" = true ]; then args+=(--force); fi
+          node scripts/preview/publish.mjs plan "${args[@]}"
+
+  prepare:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Use project npm version
+        run: npm install --global "$(node --print 'require("./package.json").packageManager')"
+      - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - name: Verify bucket access before building or capturing
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: node scripts/preview/publish.mjs check-store
+      - run: npm run build
+      - run: node scripts/preview/build.mjs --output tests/output/preview-site
+      - run: tar -czf tests/output/preview-build.tar.gz packages/*/build tests/output/preview-site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-build
+          path: tests/output/preview-build.tar.gz
+          retention-days: 1
+          compression-level: 0
+
+  capture:
+    needs: [plan, prepare]
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(vars.PREVIEW_MAX_PARALLEL || '10') }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    concurrency:
+      group: preview-preset-${{ matrix.id }}
+      cancel-in-progress: true
+    env:
+      PREVIEW_ID: ${{ matrix.id }}
+      EXPECTED_PREVIEW_HASH: ${{ matrix.inputHash }}
+      RZMPS_PREVIEW_SITE: tests/output/preview-site
+      RZMPS_PREVIEW_INIT_TIMEOUT_MS: '120000'
+      RZMPS_PREVIEW_PROGRESS_TIMEOUT_MS: '60000'
+      RZMPS_PREVIEW_TIMEOUT_MS: '1800000'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Use project npm version
+        run: npm install --global "$(node --print 'require("./package.json").packageManager')"
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-build
+          path: tests/output
+      - run: tar -xzf tests/output/preview-build.tar.gz
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/puppeteer
+          key: preview-chrome-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: >-
           sudo env "PATH=$PATH" "PUPPETEER_CACHE_DIR=$HOME/.cache/puppeteer"
           npx --no-install puppeteer browsers install chrome --install-deps
-      - run: npm run build
-      - run: node tests/run.mjs --skip-build --set deployment
-      - run: npm run scripts deploy:site -- --skip-build
-      - run: node tests/run.mjs --skip-build --set smoke
+      - name: Capture one preset
+        run: node scripts/preview/publish.mjs capture --example "$PREVIEW_ID" --force
+      - name: Validate media
+        run: node scripts/preview/publish.mjs validate --example "$PREVIEW_ID"
+      - name: Publish verified immutable assets and manifest
         env:
-          RZMPS_PREVIEW_OUTPUT: tests/output/previews/smoke
-      - uses: actions/upload-artifact@v4
-        if: always()
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/preview/publish.mjs publish --example "$PREVIEW_ID"
+      - name: Preserve failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
         with:
-          name: preview-diagnostics
+          name: preview-failure-${{ matrix.id }}-${{ github.run_attempt }}
           path: |
             tests/output/preview-diagnostics
-            tests/output/test-results
+            tests/output/preview-publication
+            apps/docs/public/previews/*.metadata.json
+          retention-days: 7
           if-no-files-found: ignore
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        if: always()
+
+  maintenance:
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.configured == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: preview-storage-maintenance
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: canvas-previews
-          path: tests/output/previews/smoke
-          if-no-files-found: ignore
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Use project npm version
+        run: npm install --global "$(node --print 'require("./package.json").packageManager')"
+      - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - name: Retain published and previous media and report storage
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          R2_STORAGE_WARN_BYTES: ${{ vars.R2_STORAGE_WARN_BYTES || '8000000000' }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: node scripts/preview/publish.mjs maintenance

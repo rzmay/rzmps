@@ -11,7 +11,7 @@ Build a jagged, white-hot beam that appears to burn its way across a surface. Wh
 sparks and fragments jump away, a glowing mark cools into a dark scorch, and fire gives way to smoke.
 The marks keep smoking after the beam moves on; holding the beam still keeps the current spot hot.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/heatLaser.png)
+View this effect in the live demo linked above.
 
 ## Decide what the viewer should see
 

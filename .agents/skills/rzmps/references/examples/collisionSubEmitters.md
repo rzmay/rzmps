@@ -10,7 +10,7 @@
 A metal ball should announce an impact through more than a change of direction. This preset layers a short spark
 burst and a contact sound onto bouncing, reflective balls, tying those cues to the force of each collision.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/collisionSubEmitters.png)
+View this effect in the live demo linked above.
 
 ## Load the impact sound
 

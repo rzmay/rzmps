@@ -11,7 +11,7 @@ We want a vessel that visibly fills with blue water and pours when tipped. The l
 one continuous surface, with fine droplets where it breaks apart and pale bubbles on agitated,
 upward-facing areas. Those cues use three systems: bulk FLIP markers, ballistic spray, and attached foam.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/flipFluid.png)
+View this effect in the live demo linked above.
 
 ## Particle System Configuration
 

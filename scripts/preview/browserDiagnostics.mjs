@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { installWebGPUDiagnostics } from './webgpuDiagnostics.mjs';
 
-export async function attachBrowserDiagnostics(browser, page, options, args) {
+export async function attachBrowserDiagnostics(browser, page, options, args, onEvent = () => false) {
   const state = {
     environment: {
       platform: process.platform,
@@ -28,7 +28,7 @@ export async function attachBrowserDiagnostics(browser, page, options, args) {
     const entry = { elapsedMs: Date.now() - started, ...event };
     state.events.push(entry);
     if (state.events.length > 300) state.events.shift();
-    if (entry.step !== undefined || entry.phase === 'capture-start') state.progress = entry;
+    if (onEvent(entry)) state.progress = entry;
     if (verbose || urgent(entry) || entry.elapsedMs - lastConsole >= 10000) {
       console.log(`[preview ${options.example}/${options.backend}] ${JSON.stringify(entry)}`);
       lastConsole = entry.elapsedMs;

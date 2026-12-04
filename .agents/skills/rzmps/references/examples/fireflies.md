@@ -10,7 +10,7 @@
 Fireflies should form small groups of responding flashes rather than one synchronized blinking field. Each insect
 charges toward a flash; nearby flashes can bring it closer to that threshold, and a rest period separates its pulses.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/fireflies.png)
+View this effect in the live demo linked above.
 
 ## Give the insects room to form groups
 

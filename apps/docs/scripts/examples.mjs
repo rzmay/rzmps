@@ -348,8 +348,7 @@ export function resolveExample(markdown, example) {
       .replace(
         /<ExamplePreview\s*\/>/g,
         () =>
-          `<ExampleVideo source="/previews/${example.id}.${settings.format}" ` +
-          `poster="/previews/${example.id}.png" ` +
+          `<ExampleVideo id="${escape(example.id)}" ` +
           `label="${escape(example.title)} preview" ` +
           `:width="${settings.width}" :height="${settings.height}" />`,
       )

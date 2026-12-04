@@ -88,11 +88,6 @@ else if (task === 'build:site' || task === 'deploy:site' || task === 'pr:prepare
     if (task === 'pr:prepare') await prepareDocumentation(run);
     else await docs('generate');
   }
-  if (task === 'deploy:site') {
-    await docs('restore:previews');
-    await docs('generate:previews', '--skip-build');
-    await docs('check:assets');
-  }
   await checkDocs(task === 'pr:prepare');
   await npm('run', 'build', '--workspace', 'demo');
   if (task === 'pr:prepare') {
@@ -102,7 +97,6 @@ else if (task === 'build:site' || task === 'deploy:site' || task === 'pr:prepare
   } else {
     await node('scripts/site/assemble.mjs');
     if (task === 'deploy:site') {
-      await node('apps/docs/scripts/validate-assets.mjs', 'dist/docs/previews');
       await node('scripts/site/check-seo.mjs');
     }
   }

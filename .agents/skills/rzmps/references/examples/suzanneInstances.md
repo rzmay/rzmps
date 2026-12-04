@@ -10,7 +10,7 @@
 Every particle in this example should be recognizable as a small Suzanne model. It contrasts with the surface-emission
 example, where Suzanne only determines where circular particles begin.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/suzanneInstances.png)
+View this effect in the live demo linked above.
 
 ## Prepare a model as the particle template
 

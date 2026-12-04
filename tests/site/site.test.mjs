@@ -65,14 +65,14 @@ test('one static output serves demo and both docs entry paths, assets and deep l
   }
 });
 
-test('deployment SEO validation rejects missing social media targets and incorrect canonicals', async () => {
+test('deployment SEO validation works without media and rejects incorrect canonicals', async () => {
   const { checkSiteSEO } = await import('../../scripts/site/check-seo.mjs');
   const { demoPageHTML } = await import('../../apps/docs/scripts/seo.mjs');
   const { discoverExamples } = await import('../../apps/docs/scripts/examples.mjs');
   const example = discoverExamples().find(entry => entry.id === 'fire');
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'rzmps-seo-site-'));
   try {
-    for (const directory of ['docs/examples', 'docs/previews', 'example/fire'])
+    for (const directory of ['docs/examples', 'example/fire'])
       await fs.mkdir(path.join(temp, directory), { recursive: true });
     const source = '<html><head><title>Demo</title></head><body>Demo</body></html>';
     const html = demoPageHTML(source, example);
@@ -91,9 +91,6 @@ test('deployment SEO validation rejects missing social media targets and incorre
           .join('') +
         '</urlset>',
     );
-    await fs.writeFile(path.join(temp, 'docs/previews/fire.png'), 'poster');
-    await assert.rejects(checkSiteSEO(temp, [example]), /missing or empty og:video/);
-    await fs.writeFile(path.join(temp, 'docs/previews/fire.mp4'), 'video');
     assert.equal(await checkSiteSEO(temp, [example]), 1);
     await fs.writeFile(path.join(temp, 'docs/examples/fire.html'), html.replace('rel="canonical"', 'rel="alternate"'));
     await assert.rejects(checkSiteSEO(temp, [example]), /canonical/);

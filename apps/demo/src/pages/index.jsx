@@ -11,6 +11,7 @@ import { resolveDemoSelection } from 'examples/utils/resolveDemoSelection.js';
 import scenePresets from 'examples/scenes/index.js';
 import BenchmarkPage from './BenchmarkPage';
 import LandingLayout from '../components/LandingLayout';
+import PreviewMediaLink from '../components/PreviewMediaLink';
 
 const GPU_FLUID_PRESETS = new Set(examples.filter(entry => entry.previewSettings?.backend === 'webgpu')
   .map(entry => entry.title));
@@ -116,6 +117,7 @@ function PresetAttribution({ metadata }) {
       </div>
 
       <div className="preset-attribution-sources">
+        <PreviewMediaLink key={metadata.particle?.id} id={metadata.particle?.id} />
         <a href={metadata.particle?.id ? `/docs/examples/${metadata.particle.id}.html` : '/docs/examples/'}>
           Documentation
         </a>

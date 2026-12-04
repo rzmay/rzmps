@@ -10,7 +10,7 @@
 These particles should look rounded even though they are flat billboards. The preset keeps motion and color simple
 so you can see how lighting creates the illusion before layering on a more complex effect.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/spheres.png)
+View this effect in the live demo linked above.
 
 ## Leave room to read each particle
 

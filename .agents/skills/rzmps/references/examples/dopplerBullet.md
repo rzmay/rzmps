@@ -10,7 +10,7 @@
 This projectile should read as a fast flyby followed by a short wake, with separate evidence left at impacts. The
 flash, distortion, sound and surface damage each make a different part of that brief event perceptible.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/dopplerBullet.png)
+View this effect in the live demo linked above.
 
 ## Load the projectile, wake and impact assets
 

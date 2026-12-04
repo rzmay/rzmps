@@ -44,28 +44,19 @@ other validation failures stop preparation. The check still runs TypeDoc in a te
 compare expected output and restores ignored build artifacts required by the docs build.
 
 `build:site` builds packages, generates source documentation, validates it, builds the demo and
-assembles `dist/`. `deploy:site` additionally restores/generates preview media and validates assets
-and SEO. Neither ordinary development nor `build:site` captures media. Deployment needs FFmpeg,
-FFprobe and Puppeteer's pinned Chrome. `--skip-build` reuses existing package builds;
+assembles `dist/`. `deploy:site` additionally validates source-level SEO. Neither website path
+captures media or requires FFmpeg/Chrome. `--skip-build` reuses existing package builds;
 `--check-generated` reuses documentation prepared by an earlier stage.
 
-Automatic documentation CI runs the source-only `build:site` path and uploads a
-`combined-static-site-source` artifact. It does not generate videos or claim production media are
-present. Render's `deploy:site` command and the manually dispatched preview workflow retain full
-media generation and validation. The first uncached media build can be expensive on a software GPU.
-Prebuilt package reuse also applies to preview generation through `generate:previews -- --skip-build`.
+Automatic documentation CI and Render deployment build site sources without generating or requiring
+preview media. The [independent publishing workflow](preview/publishing.md) captures stale presets
+in parallel and publishes verified media to Cloudflare R2. `PREVIEW_MEDIA_BASE_URL` configures
+runtime resolution; unavailable media never blocks deployment.
 
-Preview capture defaults to a 180-second deadline. `--timeout-ms` on `npm run preview`, or
-`RZMPS_PREVIEW_TIMEOUT_MS` for batch generation, changes that budget without reducing capture quality.
-Render and the manual preview workflow allow ten minutes per capture. Generate/cache media on a
-GPU-capable machine when CPU-only deployment builds remain too slow; moving capture between hosts
-does not remove its rendering and image-readback cost.
-
-Capture diagnostics retain per-frame events in artifacts, checkpoint progress at most once per second,
-and print a heartbeat at most once per ten seconds, plus failures and completion. Set
-`RZMPS_PREVIEW_VERBOSE=true` to restore detailed console traces and Chromium stderr. Failed batch
-captures are saved under repository-root `tests/output/preview-diagnostics/`, including when invoked
-from the documentation workspace.
+Local preview generation remains explicit. Capture defaults are 120 seconds for initialization,
+60 seconds without meaningful progress, and 30 minutes absolute; the deadline options and progress
+heartbeats are documented in the publishing guide. Detailed capture artifacts remain in
+`tests/output/preview-diagnostics/`; `RZMPS_PREVIEW_VERBOSE=true` enables full console traces.
 
 Use `check:source`, `check:dependencies`, `check:site`, `check:docs` or `check:agents` for focused
 checks. `check:docs:prepared` checks generated artifacts after a pipeline has already validated

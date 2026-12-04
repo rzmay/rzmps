@@ -10,7 +10,7 @@
 The goal is to reveal a model's surface through particles. Suzanne supplies the emission shape; the particles
 leaving it are small cyan sprites, not copies of the whole model.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/suzanne.png)
+View this effect in the live demo linked above.
 
 ## Load a surface to sample
 

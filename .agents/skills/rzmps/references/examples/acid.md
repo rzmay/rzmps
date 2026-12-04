@@ -10,7 +10,7 @@
 The acid should leave active pools, not just a splash that disappears. Falling droplets create surface marks; each
 pool continues to give off smoke and occasional bubbles after the droplet is gone. Choose Checkerboard for a floor.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/acid.png)
+View this effect in the live demo linked above.
 
 ## Make droplets leave a lasting source
 

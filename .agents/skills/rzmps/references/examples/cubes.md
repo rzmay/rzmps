@@ -10,7 +10,7 @@
 Here the particles should clearly have faces, edges and tumbling motion. A shared box mesh gives them a geometric
 silhouette, while the rest of the preset stays simple enough to separate movement from shading.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/cubes.png)
+View this effect in the live demo linked above.
 
 ## Scatter a readable group of cubes
 

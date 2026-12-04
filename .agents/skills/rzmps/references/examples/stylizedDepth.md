@@ -10,7 +10,7 @@
 This effect uses camera depth as an art direction tool: particles change color, size and motion as they move through
 the view. It is meant to make depth readable through deliberate styling rather than only ordinary perspective.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/stylizedDepth.png)
+View this effect in the live demo linked above.
 
 ## Populate several depths at once
 

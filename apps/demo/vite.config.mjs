@@ -29,6 +29,7 @@ export default defineConfig({
     }),
   ],
   define: {
+    'import.meta.env.PREVIEW_MEDIA_BASE_URL': JSON.stringify(process.env.PREVIEW_MEDIA_BASE_URL || ''),
     'import.meta.env.VITE_RZMPS_VERSION': JSON.stringify(rzmpsPackageJson.version),
   },
   resolve: {

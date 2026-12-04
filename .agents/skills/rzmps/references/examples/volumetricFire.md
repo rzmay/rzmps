@@ -12,7 +12,7 @@ smoke above it. Nearby objects should receive warm light, while rising heat dist
 Those cues have separate jobs: particles supply gas, the solver moves it, the volume renderer gives it
 its appearance, and a small secondary sprite system supplies shimmer.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/volumetricFire.png)
+View this effect in the live demo linked above.
 
 ## Particle System Configuration
 

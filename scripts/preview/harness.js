@@ -155,8 +155,10 @@ async function capture(options) {
         sceneHandle.setLightStrength(options.sceneLightStrength);
       }
     }
+    await report('scene-ready');
     await report('example-init');
     system = await example.create(options.exampleOptions);
+    await report('example-ready');
     system.traverse(object => {
       for (const view of object.renderers ?? []) {
         if (!Array.isArray(view.lights)) continue;
@@ -187,6 +189,7 @@ async function capture(options) {
     await report('assets');
     await timed('assets', waitForAssets);
     if (assetErrors.length) throw new Error(`Failed assets: ${assetErrors.join(', ')}`);
+    await report('assets-ready');
     const synchronize = async () => {
       if (options.backend === 'webgpu') await renderer.backend.device.queue.onSubmittedWorkDone();
       else renderer.getContext().finish();
@@ -217,7 +220,9 @@ async function capture(options) {
     };
     await report('initial-render');
     await render(); // Establish RZMPS camera/renderer context before the first step.
-    async function advance(count, deltaTime = options.deltaTime) {
+    await report('initial-render-complete');
+    async function advance(count, deltaTime = options.deltaTime, warmup = false) {
+      let lastWarmupReport = performance.now();
       for (let i = 0; i < count; i++) {
         sceneHandle?.update?.(deltaTime);
         scene.updateMatrixWorld(true);
@@ -236,10 +241,14 @@ async function capture(options) {
           await renderer.backend.device.queue.onSubmittedWorkDone();
           await new Promise(resolve => setTimeout(resolve, 0));
         }
+        if (warmup && (step % 30 === 0 || i === count - 1 || performance.now() - lastWarmupReport >= 1000)) {
+          await report('warmup-progress');
+          lastWarmupReport = performance.now();
+        }
       }
     }
     await report('warmup', { steps: options.warmup });
-    await timed('warmup', () => advance(options.warmup));
+    await timed('warmup', () => advance(options.warmup, options.deltaTime, true));
     await synchronize();
     await report('warmup-complete');
     const frames = [];
@@ -331,6 +340,7 @@ async function capture(options) {
           const response = await fetch(`${options.frameEndpoint}?frame=${index}`, { method: 'POST', body: pixels });
           const message = await response.text();
           if (!response.ok) throw new Error(`Video frame ${index}: ${message}`);
+          await report('frame-complete', { frame: index });
         });
       }
       const metadataStarted = performance.now();
@@ -407,6 +417,7 @@ async function capture(options) {
       if (performance.memory) record('heapBytes', performance.memory.usedJSHeapSize, 'gauge');
       record('sceneRenders', renders - rendersBefore, 'gauge');
       record('simulationSteps', step - stepBefore, 'gauge');
+      if (!fullCapture && mode !== 'F') await report('frame-complete', { frame: index });
       frames.push({ ...observation, ...(!video && data ? { data } : {}) });
     }
     await timed('finalSynchronization', synchronize);

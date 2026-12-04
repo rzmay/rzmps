@@ -10,7 +10,7 @@
 The flock should move together without collapsing into one point, while larger red hazards interrupt its flow.
 The two populations have opposing goals, making steering decisions visible through their movement.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/boids.png)
+View this effect in the live demo linked above.
 
 ## Prepare the two populations
 

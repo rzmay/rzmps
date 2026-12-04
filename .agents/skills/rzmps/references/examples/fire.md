@@ -10,7 +10,7 @@
 The fire should have a rising flame, a warmer patch of light around it, and heat that continues to disturb the air.
 Faint scorch marks let nearby surfaces record the flame's presence. The layers have different jobs and timings.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/fire.png)
+View this effect in the live demo linked above.
 
 ## Prepare flame distortion and scorch resources
 

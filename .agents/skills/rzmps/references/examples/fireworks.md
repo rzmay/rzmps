@@ -10,7 +10,7 @@
 A firework should have an anticipation phase, a clear burst and a lingering trail of evidence. This preset separates
 the rising rocket, its smoke, and the spark explosion so each can have the right lifetime and appearance.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/fireworks.png)
+View this effect in the live demo linked above.
 
 ## Send up a rocket with a clear launch cue
 

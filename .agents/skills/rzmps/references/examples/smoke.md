@@ -11,7 +11,7 @@ A smoke plume should read as a soft, rising volume rather than a stream of separ
 illusion from overlapping sprites, slow buoyancy and a lifetime envelope. Start here before adding a fire source or
 changing the material to luminous smoke.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/smoke.png)
+View this effect in the live demo linked above.
 
 ## Start with a broad, slow source
 

@@ -10,7 +10,7 @@
 Paint balls should stop being moving objects at contact, while their color stays behind as a mark. This preset
 connects each short flight to a long-lived, rough splatter on the struck surface.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/splatter.png)
+View this effect in the live demo linked above.
 
 ## Throw varied blobs of paint
 

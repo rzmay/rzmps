@@ -10,7 +10,7 @@
 A hard impact should feel as though it removes material from the struck surface. Here bouncing metal balls leave
 cracks and throw small fragments whose appearance comes from that surface, rather than from the ball.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/destruction.png)
+View this effect in the live demo linked above.
 
 ## Begin with a solid incoming object
 

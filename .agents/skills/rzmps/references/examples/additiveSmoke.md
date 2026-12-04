@@ -10,7 +10,7 @@
 This plume should feel luminous, as if light is scattered through a cloud. Its motion resembles the ordinary
 [Smoke](https://rzmps.rzmay.com/docs/examples/smoke.html) preset, but additive blending makes overlapping wisps contribute light instead of building a dark mass.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/additiveSmoke.png)
+View this effect in the live demo linked above.
 
 ## Build a plume before adding glow
 

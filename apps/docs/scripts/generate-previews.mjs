@@ -60,7 +60,7 @@ export async function generatePreviews({ force = false, ids = [], skipBuild = fa
         } catch (error) {
           const saved = path.join(diagnosticRoot, example.id, `attempt-${attempt}`);
           await fs.mkdir(saved, { recursive: true });
-          for (const file of ['metadata.json', 'diagnostics.json', 'chromium.log']) {
+          for (const file of ['metadata.json', 'diagnostics.json', 'chromium.log', 'poster.png', 'frame-000.png']) {
             await fs.copyFile(path.join(output, file), path.join(saved, file)).catch(() => {});
           }
           await fs.cp(path.join(output, 'shaders'), path.join(saved, 'shaders'), { recursive: true }).catch(() => {});
@@ -78,6 +78,10 @@ export async function generatePreviews({ force = false, ids = [], skipBuild = fa
       }
       if (result.actualBackend !== options.backend)
         throw new Error(`${example.id}: requested ${options.backend}, captured ${result.actualBackend}`);
+      await fs.writeFile(
+        path.join(previewDirectory, `${example.id}.metadata.json`),
+        JSON.stringify({ ...result, inputHash: inputs.get(example.id) }, null, 2) + '\n',
+      );
       const image = await fs.readFile(path.join(output, 'poster.png'));
       const videoName = `${example.id}.${options.format}`;
       const video = await fs.readFile(path.join(output, `preview.${options.format}`));

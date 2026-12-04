@@ -10,7 +10,7 @@
 This effect should read as a brief expanding explosion, followed by disturbed air and a visible trace on nearby
 surfaces. A quiet gap between bursts keeps the timing clear.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/fireball.png)
+View this effect in the live demo linked above.
 
 ## Prepare the heat and scorch resources
 

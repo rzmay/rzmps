@@ -6,7 +6,7 @@ services:
     branch: release
     # Build all npm workspaces and publish the combined demo/documentation site.
     rootDir: .
-    buildCommand: npm ci && npx puppeteer browsers install chrome && npm run scripts deploy:site
+    buildCommand: npm ci && npm run scripts deploy:site
     staticPublishPath: dist
     envVars:
       - key: NODE_VERSION
@@ -17,8 +17,8 @@ services:
         value: 'true'
       - key: CI
         value: 'true'
-      - key: RZMPS_PREVIEW_TIMEOUT_MS
-        value: '600000'
+      - key: PREVIEW_MEDIA_BASE_URL
+        sync: false
     routes:
       - type: rewrite
         source: /docs

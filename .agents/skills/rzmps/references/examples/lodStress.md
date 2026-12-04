@@ -10,7 +10,7 @@
 This preset makes distance-based density changes easy to see in a busy particle field. Move the camera away and
 back while watching the shape and motion, then adjust the LOD settings to suit your own effect.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/lodStress.png)
+View this effect in the live demo linked above.
 
 ## Establish the full-density appearance
 

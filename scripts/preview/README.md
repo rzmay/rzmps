@@ -1,5 +1,7 @@
 # Preview capture diagnostics
 
+Website deployment no longer captures media; see [independent R2 publishing](publishing.md).
+
 Run from the repository root after `npm run build`. This is an internal capture diagnostic,
 not the particle-runtime benchmark suite. It uses the same preset factories, scenes, capture
 harness, browser launcher and `Benchmarks` collector as deployment.

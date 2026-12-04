@@ -99,7 +99,8 @@ test('example credit is resolved from the canonical factory author', () => {
   const example = discoverExamples().find(e => e.id === 'fire');
   const rendered = resolveExample('<ExampleAttribution />\n<ExamplePreview />', example);
   assert.match(rendered, /Preset by <a href="https:\/\/github.com\/rzmay" rel="author">rzmay<\/a>/);
-  assert.match(rendered, /\/previews\/fire.png/);
+  assert.match(rendered, /<ExampleVideo id="fire"/);
+  assert.doesNotMatch(rendered, /\/previews\//);
 });
 test('example guides require generated preview and attribution components', () => {
   const example = discoverExamples().find(e => e.id === 'fire');

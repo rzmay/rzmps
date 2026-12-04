@@ -10,7 +10,7 @@ export function checksum(value) {
 function tree(directory) {
   return fs
     .readdirSync(directory, { withFileTypes: true })
-    .filter(entry => !entry.name.startsWith('.'))
+    .filter(entry => !entry.name.startsWith('.') && !entry.name.endsWith('.md'))
     .sort((a, b) => a.name.localeCompare(b.name, 'en'))
     .flatMap(entry => {
       const file = path.join(directory, entry.name);
@@ -24,7 +24,13 @@ export function previewInputs(examples, tools = {}) {
     ...tree(path.join(root, 'examples/scenes')),
     ...tree(path.join(root, 'examples/utils')),
     ...tree(path.join(root, 'apps/demo/src/rendering')),
-    ...tree(path.join(root, 'scripts/preview')),
+    ...tree(path.join(root, 'scripts/preview')).filter(
+      file =>
+        !file.endsWith('.md') &&
+        !['benchmark.mjs', 'publish.mjs', 'publication.utils.mjs', 'createPreviewStore.mjs'].includes(
+          path.basename(file),
+        ),
+    ),
     ...[
       'apps/docs/scripts/generate-previews.mjs',
       'apps/docs/scripts/preview-settings.mjs',

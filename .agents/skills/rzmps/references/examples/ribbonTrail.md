@@ -10,7 +10,7 @@
 Instead of one independent streak behind each particle, this preset connects particles into three moving ribbons.
 The goal is a continuous set of strands whose shape comes from the relationship between successive samples.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/ribbonTrail.png)
+View this effect in the live demo linked above.
 
 ## Place enough samples along the ribbon
 

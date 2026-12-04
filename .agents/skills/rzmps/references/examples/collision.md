@@ -10,7 +10,7 @@
 The particles should visibly hit surfaces and rebound, so their source, lifetime and shading make individual contacts
 easy to follow. Choose a collision scene in the demo: an empty environment has nothing to bounce against.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/collision.png)
+View this effect in the live demo linked above.
 
 ## Launch particles that have time to bounce
 

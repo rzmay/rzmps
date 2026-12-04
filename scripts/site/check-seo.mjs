@@ -36,7 +36,7 @@ function checkHead(html, expected, label, title) {
   }
 }
 
-/** Validate the actual deployment, including social metadata targets, without a browser or media encoding. */
+/** Validate the actual deployment, including static social metadata, without a browser or media encoding. */
 export async function checkSiteSEO(
   directory = path.resolve(import.meta.dirname, '../../dist'),
   examples = discoverExamples(),
@@ -67,18 +67,11 @@ export async function checkSiteSEO(
       `example/${example.id}.html`,
     ])
       checkHead(await fs.readFile(path.join(directory, file), 'utf8'), expected, file, example.title);
-    for (const property of ['og:image', 'og:video']) {
-      const url = new URL(expected.find(([, attrs]) => attrs.property === property)[1].content);
-      if (url.origin !== new URL(docsUrl).origin) throw new Error(`${example.id}: unexpected ${property} origin`);
-      const file = path.join(directory, decodeURIComponent(url.pathname));
-      const stat = await fs.stat(file).catch(() => null);
-      if (!stat?.isFile() || !stat.size) throw new Error(`${example.id}: missing or empty ${property} asset: ${file}`);
-    }
   }
   return examples.length;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const count = await checkSiteSEO(process.argv[2]);
-  console.log(`Validated robots, sitemap, canonical/social metadata and media targets for ${count} examples.`);
+  console.log(`Validated robots, sitemap, canonical/social metadata for ${count} examples.`);
 }

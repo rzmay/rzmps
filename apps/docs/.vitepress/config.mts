@@ -31,6 +31,9 @@ export default defineConfig({
     if (example) { pageData.title = example.title; pageData.description = example.description; }
   },
   vite: {
+    define: {
+      'import.meta.env.PREVIEW_MEDIA_BASE_URL': JSON.stringify(process.env.PREVIEW_MEDIA_BASE_URL || ''),
+    },
     server: { port: 3001, strictPort: true },
     plugins: [exampleSearchPlugin(), {
       name: 'rzmps-source-regions',

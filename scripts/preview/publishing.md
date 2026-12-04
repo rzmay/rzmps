@@ -1,0 +1,160 @@
+# Independent preview publishing
+
+Render builds the demo and documentation without Chromium, FFmpeg or required preview files.
+GitHub Actions captures changed presets independently and publishes them to Cloudflare R2.
+The website resolves each preset's latest successful manifest at runtime; publishing media does
+not require another site build. Missing configuration or media produces a placeholder, not a
+failed website deployment. Existing local capture and benchmark commands remain available.
+
+## Configure R2 and GitHub
+
+1. Create a dedicated **Standard** R2 bucket. Enable public reading through an R2 custom domain.
+   Use the bucket-scoped **Object Read & Write** API token and store its access-key credentials
+   in GitHub Secrets. No credential is exposed in the browser or passed to the capture step.
+2. Configure these repository settings:
+
+   | Kind              | Name                     | Purpose                                                        |
+   | ----------------- | ------------------------ | -------------------------------------------------------------- |
+   | Secret            | `R2_ACCESS_KEY_ID`       | Bucket-scoped S3 access key                                    |
+   | Secret            | `R2_SECRET_ACCESS_KEY`   | Matching secret key                                            |
+   | Variable          | `R2_ACCOUNT_ID`          | Cloudflare account ID                                          |
+   | Variable          | `R2_BUCKET_NAME`         | Preview bucket name                                            |
+   | Variable          | `PREVIEW_MEDIA_BASE_URL` | Public bucket origin, for example `https://media.example.com/` |
+   | Optional variable | `PREVIEW_MAX_PARALLEL`   | Concurrent capture runners; defaults to 10                     |
+   | Optional variable | `R2_STORAGE_WARN_BYTES`  | Storage warning threshold; defaults to 8,000,000,000 bytes     |
+
+3. Add a bucket CORS policy allowing `GET` and `HEAD` from the demo/docs origins. For local
+   development, also allow `http://localhost:3000` and `http://localhost:3001`.
+
+   ```json
+   [
+     {
+       "AllowedOrigins": ["https://your-site.example", "http://localhost:3000", "http://localhost:3001"],
+       "AllowedMethods": ["GET", "HEAD"],
+       "AllowedHeaders": ["Range"],
+       "ExposeHeaders": ["ETag", "Content-Length", "Content-Range"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+
+4. Let the manifest's `Cache-Control: public, max-age=60, must-revalidate` take effect. Do not
+   override JSON manifests with long-lived CDN caching. Fingerprinted media use one-year immutable
+   caching. Keep negative-cache TTLs short so a previously missing manifest can appear promptly.
+5. In Render's build environment set the same `PREVIEW_MEDIA_BASE_URL`. Build from the repository
+   root with `npm ci && npm run scripts deploy:site`, publishing `dist`. Apply/sync `render.yaml`
+   if the existing service still has the old Chrome/media build command. Changing the base URL
+   requires a site rebuild; ordinary media publication under that base does not.
+
+The [R2 development URL](https://developers.cloudflare.com/r2/buckets/public-buckets/) is rate-limited
+and intended for development. Prefer a custom domain for production. See Cloudflare's
+[CORS setup](https://developers.cloudflare.com/r2/buckets/cors/) and
+[S3 token instructions](https://developers.cloudflare.com/r2/api/tokens/).
+
+## Generate and retry
+
+The **Publish previews** workflow runs after relevant changes reach `release`, daily at 04:23 UTC,
+and through manual dispatch. It checks out a recorded `release` revision; arbitrary branches and
+pull requests cannot use publishing credentials. The workflow file must also exist on the repository's
+default branch for scheduled events to run.
+
+Use **Actions → Publish previews → Run workflow**, selecting `release`. Leave `presets` empty to
+reconcile the collection, or enter comma-separated IDs such as `acid,volumetricSmoke`. Enable
+`force` to regenerate otherwise-current selected presets. A failed preset can be retried alone;
+the next scheduled run also detects its stale or missing manifest. Unrelated documentation edits
+do not trigger captures. Planning compares source/tool fingerprints, not the deployed website's age.
+
+The planner reads public per-preset manifests and dynamically selects missing/stale previews. If
+configuration is absent, its summary says unconfigured and no captures start. Bucket access is
+checked before preparation. One job builds packages and the dedicated capture site once; a temporary
+one-day artifact distributes those outputs to isolated matrix workers. Dependency/browser caches
+and this build artifact are accelerators, never authoritative media storage. Each worker captures,
+validates and publishes one preset immediately. Matrix failures do not cancel unrelated presets.
+
+The planner lists skipped/planned IDs, and each worker summary lists generated/validated/published
+or failed status, duration and failure reason. Failed captures preserve diagnostics for seven days.
+Publishing failures do not remove the previously successful media.
+
+## Publication and retention
+
+Each preset owns `previews/<id>/manifest.json`. It records version, preset ID, input fingerprint,
+settings, generation commit/run identity, checksums, and the current and previous successful asset
+sets. Assets live under `previews/<id>/<fingerprint>/` with generation/content-hashed filenames,
+including the poster PNG, configured MP4/WebM, and capture metadata JSON.
+
+Uploads are create-only, use transport MD5, and are checked by size/SHA-256 metadata before the
+pointer changes. Manifest replacement uses R2's atomic `If-Match`/`If-None-Match` writes. Source-ref
+checks reject obsolete captures, run/attempt ordering prevents older results from replacing newer
+results, and per-preset Actions concurrency cancels superseded jobs. Forced runs never overwrite
+assets referenced by cached manifests.
+
+Maintenance retains the current and previous successful asset sets indefinitely and waits seven
+days before deleting unreferenced assets, including failed-upload leftovers. New generations use
+fresh keys so cleanup cannot delete a newly uploaded replacement that happens to have identical
+content. Cleanup rechecks the manifest ETag before deletion. Scheduled maintenance runs even when
+all previews are current, reports object/byte totals and warns at the configured storage threshold.
+Do not configure a blanket age-based bucket lifecycle rule that can delete current media.
+
+R2 Standard currently includes [10 GB-month, 1 million Class A and 10 million Class B operations](https://developers.cloudflare.com/r2/pricing/),
+with free egress. Two successful versions for this repository's 28 presets should normally occupy
+far less than that, but retention/grace traffic and public traffic still count. Monitor R2 billing
+and Actions usage; this is not a spending cap. Standard public GitHub runners suit this public
+repository; private repositories must account for their included runner minutes separately.
+
+## Capture limits and local commands
+
+Capture quality and deterministic simulation remain unchanged. Defaults now separate:
+
+- Browser initialization: 120 seconds.
+- No meaningful progress: 60 seconds.
+- Absolute capture duration: 30 minutes.
+- Actions capture job: 45 minutes, including setup, encoding, validation and upload.
+
+Only completed initialization stages, advancing warmup steps, or acknowledged completed frames
+extend the idle limit. Shader/light/log messages do not. Heartbeats include phase, elapsed/idle time,
+rolling frames per second and ETA. Browsers and encoders are closed on timeout. Encoding retains a
+separate bounded drain, and S3 requests use bounded timeouts/retries.
+
+Override `--init-timeout-ms`, `--progress-timeout-ms`, `--timeout-ms`, or the corresponding
+`RZMPS_PREVIEW_INIT_TIMEOUT_MS`, `RZMPS_PREVIEW_PROGRESS_TIMEOUT_MS`, `RZMPS_PREVIEW_TIMEOUT_MS`
+environment variables. Legacy `--timeout-ms` now denotes the absolute capture limit.
+
+```sh
+# Existing local capture and local collection generation do not require R2 credentials.
+npm run preview -- --example acid --format mp4 --frames 60
+npm run generate:previews --workspace @rzmps/docs -- --example acid --skip-build
+
+# The independent phases used by Actions, after building packages.
+node scripts/preview/publish.mjs plan --presets acid
+node scripts/preview/publish.mjs capture --example acid --force
+node scripts/preview/publish.mjs validate --example acid
+node scripts/preview/publish.mjs publish --example acid
+node scripts/preview/publish.mjs maintenance
+```
+
+Publication expects GitHub run identity and checks the current `release` ref; use workflow dispatch
+for real publishing. Planning needs the public base; publishing/maintenance need the R2 variables
+and secrets. These commands never create buckets or change public-access/CORS configuration.
+
+For another capture host, `node scripts/preview/build.mjs --output <directory>` builds reusable
+capture assets, then `RZMPS_PREVIEW_SITE=<directory>` skips rebuilding them. The retained
+[A–H diagnostic](README.md) remains independent of publishing and deployment.
+
+## Troubleshooting
+
+- **No previews:** check the public base in both GitHub Variables and Render, CORS, public access,
+  and the per-preset manifest URL. The visible player/link retries periodically, retaining the last
+  valid publication during outages. A changed base needs rebuilding; changed media do not.
+- **Plan says unconfigured:** check the three R2 variables, public URL and both secrets. Capture
+  is intentionally skipped until publication is configured.
+- **Fingerprint mismatch:** workers must use the planned revision and identical FFmpeg/Chrome
+  versions. Do not mix artifacts from different workflow runs.
+- **Superseded:** a newer run or release commit won. Its publication remains authoritative; retry
+  only from the current release branch.
+- **No-progress timeout:** inspect the saved last meaningful phase and frame count. Increase the
+  idle budget only for known legitimately slow single stages; logging is not proof of progress.
+- **Upload failure:** inspect bucket-scoped write/list/read/delete permissions. Partial uploads
+  remain unreferenced and expire after the grace period; the old manifest stays usable.
+
+Cloud resources and credentials are not provisioned by this change. Validate a real one-preset
+publication and runtime refresh after configuring R2 before expanding the first production batch.

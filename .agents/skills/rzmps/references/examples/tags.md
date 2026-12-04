@@ -10,7 +10,7 @@
 This example puts two distinct visual behaviors in one particle system: cubes tumble and fade, while spheres grow
 and collide. Tags express that artistic split without requiring two separately updated systems.
 
-![Example preview](https://rzmps.rzmay.com/docs/previews/tags.png)
+View this effect in the live demo linked above.
 
 ## Give each birth one role
 

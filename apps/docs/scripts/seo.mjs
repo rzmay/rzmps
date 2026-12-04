@@ -1,6 +1,4 @@
 import { docsUrl, demoUrl } from './site.mjs';
-import { previewDefaults } from './preview-settings.mjs';
-import { containers } from '../../../scripts/preview/media.mjs';
 
 /** @typedef {import('vitepress').HeadConfig} HeadConfig */
 
@@ -12,7 +10,7 @@ const escapeHTML = value =>
   );
 
 /** @returns {HeadConfig[]} */
-function socialMetadata({ title, description, canonical, image, width, height }) {
+function socialMetadata({ title, description, canonical }) {
   return [
     ['link', { rel: 'canonical', href: canonical }],
     ['meta', { name: 'description', content: description }],
@@ -22,57 +20,27 @@ function socialMetadata({ title, description, canonical, image, width, height })
       'og:url': canonical,
       'og:title': title,
       'og:description': description,
-      'og:image': image,
-      'og:image:secure_url': image,
-      'og:image:type': 'image/png',
-      'og:image:alt': title,
-      'og:image:width': String(width),
-      'og:image:height': String(height),
     }).map(/** @returns {HeadConfig} */ ([property, content]) => ['meta', { property, content }]),
     ...Object.entries({
-      'twitter:card': 'summary_large_image',
+      'twitter:card': 'summary',
       'twitter:title': title,
       'twitter:description': description,
-      'twitter:image': image,
-      'twitter:image:alt': title,
     }).map(/** @returns {HeadConfig} */ ([name, content]) => ['meta', { name, content }]),
   ];
 }
 
 /** @returns {HeadConfig[]} */
 export function exampleSEO(example) {
-  const settings = { ...previewDefaults, ...example.previewSettings };
-  const canonical = new URL(`examples/${example.id}.html`, docsUrl).href;
-  const video = new URL(`previews/${example.id}.${settings.format}`, docsUrl).href;
-  return [
-    ...socialMetadata({
-      title: example.title,
-      description: example.description,
-      canonical,
-      image: new URL(`previews/${example.id}.png`, docsUrl).href,
-      width: settings.width,
-      height: settings.height,
-    }),
-    ...Object.entries({
-      'og:video': video,
-      'og:video:secure_url': video,
-      'og:video:type': containers[settings.format].mime,
-      'og:video:width': String(settings.width),
-      'og:video:height': String(settings.height),
-    }).map(/** @returns {HeadConfig} */ ([property, content]) => ['meta', { property, content }]),
-  ];
+  return socialMetadata({
+    title: example.title,
+    description: example.description,
+    canonical: new URL(`examples/${example.id}.html`, docsUrl).href,
+  });
 }
 
 /** @returns {HeadConfig[]} */
 export function pageSEO({ title, description = siteDescription, canonical }) {
-  return socialMetadata({
-    title,
-    description,
-    canonical,
-    image: new URL('previews/fire.png', docsUrl).href,
-    width: previewDefaults.width,
-    height: previewDefaults.height,
-  });
+  return socialMetadata({ title, description, canonical });
 }
 
 /** @returns {HeadConfig[]} */

@@ -6,10 +6,10 @@ import { randomUUID } from 'node:crypto';
 import { Benchmarks } from '../../packages/rzmps/build/index.mjs';
 import { startVideoStream } from './startVideoStream.mjs';
 import { encodeVideo, finishStreamedVideo, containers } from './media.mjs';
-import { rmSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { build, preview } from 'vite';
+import { preview } from 'vite';
+import { preparePreviewBuild, previewViteConfig } from './build.mjs';
+import { createCaptureWatchdog } from './captureWatchdog.utils.mjs';
 import puppeteer, { PUPPETEER_REVISIONS } from 'puppeteer';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,8 @@ export function parseOptions(args) {
     'fps',
     'crf',
     'timeout-ms',
+    'init-timeout-ms',
+    'progress-timeout-ms',
   ];
   const { values } = parseArgs({
     args,
@@ -70,7 +72,9 @@ export function parseOptions(args) {
     width: Number(values.width ?? 800),
     height: Number(values.height ?? 600),
     seed: Number(values.seed ?? 1),
-    timeoutMs: Number(values['timeout-ms'] ?? process.env.RZMPS_PREVIEW_TIMEOUT_MS ?? 180000),
+    timeoutMs: Number(values['timeout-ms'] ?? process.env.RZMPS_PREVIEW_TIMEOUT_MS ?? 1800000),
+    initTimeoutMs: Number(values['init-timeout-ms'] ?? process.env.RZMPS_PREVIEW_INIT_TIMEOUT_MS ?? 120000),
+    progressTimeoutMs: Number(values['progress-timeout-ms'] ?? process.env.RZMPS_PREVIEW_PROGRESS_TIMEOUT_MS ?? 60000),
     scene: values.scene ?? null,
     sceneLightStrength:
       values['scene-light-strength'] === undefined ? undefined : Number(values['scene-light-strength']),
@@ -101,8 +105,14 @@ export function parseOptions(args) {
     if (options.width % 2 || options.height % 2) throw new Error('Video dimensions must be even');
   }
   if (!['webgl', 'webgpu'].includes(options.backend)) throw new Error('--backend must be webgl or webgpu');
-  if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0 || options.timeoutMs > 2147483647)
-    throw new Error('--timeout-ms must be a positive timer-safe integer');
+  for (const [key, flag] of [
+    ['timeoutMs', 'timeout-ms'],
+    ['initTimeoutMs', 'init-timeout-ms'],
+    ['progressTimeoutMs', 'progress-timeout-ms'],
+  ]) {
+    if (!Number.isSafeInteger(options[key]) || options[key] <= 0 || options[key] > 2147483647)
+      throw new Error(`--${flag} must be a positive timer-safe integer`);
+  }
   if (
     options.sceneLightStrength !== undefined &&
     (!Number.isFinite(options.sceneLightStrength) || options.sceneLightStrength < 0)
@@ -135,7 +145,6 @@ export function parseOptions(args) {
   return options;
 }
 
-let demoBuild;
 export async function capturePreview(options, { mode: requestedMode, reference = false, software = false } = {}) {
   const mode = requestedMode ?? (options.format === 'png' ? 'G' : 'H');
   if (!/^[A-H]$/.test(mode)) throw new Error('Capture benchmark mode must be A through H');
@@ -147,7 +156,6 @@ export async function capturePreview(options, { mode: requestedMode, reference =
   const started = performance.now();
   let peakRSS = process.memoryUsage().rss;
   let videoStream;
-  const root = path.resolve(import.meta.dirname, '../..');
   const diagnostics = { warnings: [], errors: [] };
   await fs.mkdir(options.output, { recursive: true });
   // Replace artifacts owned by this tool, preserving unrelated user files.
@@ -155,7 +163,7 @@ export async function capturePreview(options, { mode: requestedMode, reference =
     if (/^frame-\d+\.png$|^(contact-sheet|poster)\.png$|^preview\.(mp4|webm)$|^audio\.wav$/.test(file))
       await fs.unlink(path.join(options.output, file));
   }
-  let server, browser, browserDiagnostics, primaryError;
+  let server, browser, browserDiagnostics, primaryError, watchdog;
   const metadata = {
     ...options,
     status: 'initializing',
@@ -169,36 +177,10 @@ export async function capturePreview(options, { mode: requestedMode, reference =
     ...diagnostics,
   };
   try {
-    let viteConfig = {
-      root: path.join(root, 'apps/demo'),
-      configFile: path.join(root, 'apps/demo/vite.config.mjs'),
-    };
-    // Production serving reuses benchmark infrastructure and avoids hot-reload races.
-    demoBuild ??= (async () => {
-      const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'rzmps-preview-build-'));
-      process.once('exit', () => rmSync(directory, { recursive: true, force: true }));
-      const isolatedConfig = {
-        ...viteConfig,
-        build: {
-          outDir: directory,
-          emptyOutDir: true,
-          rollupOptions: { input: path.join(root, 'apps/demo/preview.html') },
-        },
-      };
-      try {
-        const buildStarted = performance.now();
-        await build(isolatedConfig);
-        record('demoBuild', performance.now() - buildStarted);
-        return isolatedConfig;
-      } catch (error) {
-        await fs.rm(directory, { recursive: true, force: true });
-        throw error;
-      }
-    })().catch(error => {
-      demoBuild = undefined;
-      throw error;
-    });
-    viteConfig = await demoBuild;
+    const buildStarted = performance.now();
+    const directory = await preparePreviewBuild();
+    record('demoBuild', performance.now() - buildStarted);
+    const viteConfig = { ...previewViteConfig, build: { outDir: directory } };
     const frameEndpoint = binaryVideo ? `/__rzmps_capture_${randomUUID()}` : undefined;
     if (binaryVideo) videoStream = startVideoStream(options);
     server = await preview({
@@ -226,76 +208,96 @@ export async function capturePreview(options, { mode: requestedMode, reference =
     const args = browserArguments({ vsync: reference, ...(software ? { software: true } : {}) });
     const launch = browserLaunchOptions('preview');
     const launchStarted = performance.now();
-    browser = await puppeteer.launch({
-      ...launch,
-      protocolTimeout: Math.max(launch.protocolTimeout ?? 0, options.timeoutMs),
-      headless: true,
-      args,
-      defaultViewport: { width: options.width, height: options.height, deviceScaleFactor: 1 },
-    });
-    record('browserLaunch', performance.now() - launchStarted);
-    metadata.browserVersion = await browser.version();
-    if (process.env.CI === 'true' && !metadata.browserVersion.endsWith('/' + PUPPETEER_REVISIONS.chrome)) {
-      throw new Error(`Expected pinned Chrome ${PUPPETEER_REVISIONS.chrome}; found ${metadata.browserVersion}`);
+    let initExpired = false;
+    let page;
+    const initialize = async () => {
+      browser = await puppeteer.launch({
+        ...launch,
+        timeout: options.initTimeoutMs,
+        protocolTimeout: Math.max(launch.protocolTimeout ?? 0, options.timeoutMs, options.initTimeoutMs),
+        headless: true,
+        args,
+        defaultViewport: { width: options.width, height: options.height, deviceScaleFactor: 1 },
+      });
+      if (initExpired) {
+        await closeBrowser(browser, browserCleanup.browserMs);
+        throw new Error('Browser launched after initialization deadline');
+      }
+      record('browserLaunch', performance.now() - launchStarted);
+      metadata.browserVersion = await browser.version();
+      if (process.env.CI === 'true' && !metadata.browserVersion.endsWith('/' + PUPPETEER_REVISIONS.chrome)) {
+        throw new Error(`Expected pinned Chrome ${PUPPETEER_REVISIONS.chrome}; found ${metadata.browserVersion}`);
+      }
+      page = await browser.newPage();
+      page.setDefaultTimeout(options.initTimeoutMs);
+      console.log(
+        `Preview limits: --init-timeout-ms=${options.initTimeoutMs} (RZMPS_PREVIEW_INIT_TIMEOUT_MS), ` +
+          `--progress-timeout-ms=${options.progressTimeoutMs} (RZMPS_PREVIEW_PROGRESS_TIMEOUT_MS), ` +
+          `--timeout-ms=${options.timeoutMs} absolute (RZMPS_PREVIEW_TIMEOUT_MS); ` +
+          `RZMPS_PREVIEW_SITE=${process.env.RZMPS_PREVIEW_SITE ?? '(cached local build)'}`,
+      );
+      console.log(
+        `Capturing ${options.example}: requested ${options.backend}, ${options.format}, ` +
+          `${options.frames} frames at ${options.width}x${options.height}`,
+      );
+      browserDiagnostics = await attachBrowserDiagnostics(browser, page, options, args, event =>
+        watchdog?.report(event),
+      );
+      await browserDiagnostics.snapshot();
+      page.on('console', message => {
+        if (['error', 'warn'].includes(message.type())) {
+          diagnostics[message.type() === 'error' ? 'errors' : 'warnings'].push(message.text());
+          console.warn(`[preview ${options.example}/${options.backend}] ${message.type()}: ${message.text()}`);
+        }
+      });
+      page.on('pageerror', error => diagnostics.errors.push(error.message));
+      page.on('requestfailed', request => diagnostics.errors.push(`${request.url()}: ${request.failure()?.errorText}`));
+      page.on('response', response => {
+        if (response.status() >= 400) diagnostics.errors.push(`${response.status()} ${response.url()}`);
+      });
+      await page.exposeFunction('rzmpsWriteFrame', async (index, _observation, data) => {
+        const begin = performance.now();
+        const bytes = Buffer.from(data.split(',')[1], 'base64');
+        if (bytes.length < 100 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a')
+          throw new Error('Invalid captured PNG');
+        record('base64Decode', performance.now() - begin);
+        if (mode !== 'F') {
+          const writeStarted = performance.now();
+          await fs.writeFile(path.join(options.output, `frame-${String(index).padStart(3, '0')}.png`), bytes);
+          record('diskWrite', performance.now() - writeStarted);
+        }
+        browserDiagnostics.report({ phase: 'frame-complete', frame: index });
+        peakRSS = Math.max(peakRSS, process.memoryUsage().rss);
+      });
+      browserDiagnostics.report({ phase: 'page-navigation' });
+      await page.goto(`http://127.0.0.1:${address.port}/preview.html`, { waitUntil: 'networkidle0' });
+      await page.waitForFunction(() => window.rzmpsPreview);
+    };
+    try {
+      await withDeadline(initialize, options.initTimeoutMs, 'Preview browser initialization');
+    } catch (error) {
+      initExpired = true;
+      throw error;
     }
-    const page = await browser.newPage();
-    page.setDefaultTimeout(options.timeoutMs);
-    console.log(
-      `Capturing ${options.example}: requested ${options.backend}, ${options.format}, ` +
-        `${options.frames} frames at ${options.width}x${options.height}`,
-    );
-    browserDiagnostics = await attachBrowserDiagnostics(browser, page, options, args);
-    await browserDiagnostics.snapshot();
-    page.on('console', message => {
-      if (['error', 'warn'].includes(message.type())) {
-        diagnostics[message.type() === 'error' ? 'errors' : 'warnings'].push(message.text());
-        console.warn(`[preview ${options.example}/${options.backend}] ${message.type()}: ${message.text()}`);
-      }
-    });
-    page.on('pageerror', error => diagnostics.errors.push(error.message));
-    page.on('requestfailed', request => diagnostics.errors.push(`${request.url()}: ${request.failure()?.errorText}`));
-    page.on('response', response => {
-      if (response.status() >= 400) diagnostics.errors.push(`${response.status()} ${response.url()}`);
-    });
-    await page.exposeFunction('rzmpsWriteFrame', async (index, _observation, data) => {
-      const begin = performance.now();
-      const bytes = Buffer.from(data.split(',')[1], 'base64');
-      if (bytes.length < 100 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a')
-        throw new Error('Invalid captured PNG');
-      record('base64Decode', performance.now() - begin);
-      if (mode !== 'F') {
-        const writeStarted = performance.now();
-        await fs.writeFile(path.join(options.output, `frame-${String(index).padStart(3, '0')}.png`), bytes);
-        record('diskWrite', performance.now() - writeStarted);
-      }
-      peakRSS = Math.max(peakRSS, process.memoryUsage().rss);
-    });
-    browserDiagnostics.report({ phase: 'page-navigation' });
-    await page.goto(`http://127.0.0.1:${address.port}/preview.html`, { waitUntil: 'networkidle0' });
-    await page.waitForFunction(() => window.rzmpsPreview);
     record('preparation', performance.now() - started);
     const captureStarted = performance.now();
-    let captureTimeout, result;
-    try {
-      result = await Promise.race([
-        page.evaluate(options => window.rzmpsPreview.capture(options), {
-          ...options,
-          streamFrames: true,
-          captureMode: mode,
-          probeCodecs: requestedMode !== undefined,
-          referenceCapture: reference,
-          frameEndpoint,
-        }),
-        new Promise((_, reject) => {
-          captureTimeout = setTimeout(
-            () => reject(new Error(`Timed out capturing preview after ${options.timeoutMs / 1000} seconds`)),
-            options.timeoutMs,
-          );
-        }),
-      ]);
-    } finally {
-      clearTimeout(captureTimeout);
-    }
+    watchdog = createCaptureWatchdog(options, {
+      heartbeat: state => {
+        if (browserDiagnostics) browserDiagnostics.state.capture = state;
+        console.log(`[preview ${options.example}/${options.backend}] ${JSON.stringify(state)}`);
+      },
+    });
+    const result = await watchdog.run(() =>
+      page.evaluate(options => window.rzmpsPreview.capture(options), {
+        ...options,
+        streamFrames: true,
+        captureMode: mode,
+        probeCodecs: requestedMode !== undefined,
+        referenceCapture: reference,
+        frameEndpoint,
+      }),
+    );
+    browserDiagnostics.state.capture = watchdog.snapshot();
     record('captureWall', performance.now() - captureStarted);
     async function png(file, data) {
       const buffer = Buffer.from(data.split(',')[1], 'base64');
@@ -361,6 +363,7 @@ export async function capturePreview(options, { mode: requestedMode, reference =
   } catch (error) {
     primaryError = error;
     metadata.status = 'failed';
+    if (watchdog && browserDiagnostics) browserDiagnostics.state.capture = watchdog.snapshot();
     diagnostics.errors.push(error.stack ?? error.message);
     console.error(
       `[preview ${options.example}/${options.backend}] FAILED at ${JSON.stringify(browserDiagnostics?.state.progress)}`,
@@ -372,6 +375,15 @@ export async function capturePreview(options, { mode: requestedMode, reference =
     await cleanupSteps(
       [
         {
+          name: 'Closing video encoder',
+          run: () => withDeadline(() => videoStream?.abort(), browserCleanup.browserMs, 'Aborting video encoder'),
+        },
+        { name: 'Closing preview browser', run: () => closeBrowser(browser, browserCleanup.browserMs) },
+        {
+          name: 'Closing preview server',
+          run: () => withDeadline(() => server?.close(), browserCleanup.serverMs, 'Closing preview server'),
+        },
+        {
           name: 'Saving preview diagnostics',
           run: async () => {
             if (browserDiagnostics) {
@@ -380,12 +392,6 @@ export async function capturePreview(options, { mode: requestedMode, reference =
             }
             await fs.writeFile(path.join(options.output, 'metadata.json'), JSON.stringify(metadata, null, 2) + '\n');
           },
-        },
-        { name: 'Closing video encoder', run: () => videoStream?.abort() },
-        { name: 'Closing preview browser', run: () => closeBrowser(browser, browserCleanup.browserMs) },
-        {
-          name: 'Closing preview server',
-          run: () => withDeadline(() => server?.close(), browserCleanup.serverMs, 'Closing preview server'),
         },
       ],
       primaryError,

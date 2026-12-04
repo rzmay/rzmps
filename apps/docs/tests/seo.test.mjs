@@ -12,15 +12,16 @@ test('all examples have canonical SEO, absolute social URLs and searchable visib
   for (const example of examples) {
     const head = exampleSEO(example);
     assert.equal(head.filter(([tag, attrs]) => tag === 'link' && attrs.rel === 'canonical').length, 1);
-    for (const [, attrs] of head)
-      if (attrs.property?.match(/^og:(image|video)(:secure_url)?$/)) assert.match(attrs.content, /^https:\/\//);
-    assert.ok(head.some(([, attrs]) => attrs.property === 'og:video:type' && attrs.content === 'video/mp4'));
+    const socialURL = head.find(([, attrs]) => attrs.property === 'og:url')[1].content;
+    assert.match(socialURL, /^https:\/\//);
+    assert.ok(!head.some(([, attrs]) => /^og:(video|image)/.test(attrs.property ?? '')));
     const text = resolveExample('<ExampleAttribution />\n<ExampleTags />\n<ExamplePreview />', example);
     for (const term of example.tags) assert.ok(text.includes(term));
     for (const term of [example.title, example.description, ...example.tags, example.author.name]) {
       assert.ok(filterExamples(examples, term.toUpperCase()).includes(example));
     }
-    assert.ok(text.includes('<ExampleVideo'));
+    assert.ok(text.includes(`<ExampleVideo id="${example.id}"`));
+    assert.ok(!text.includes('/previews/'));
     assert.ok(text.includes('class="example-tag"'));
     assert.ok(text.includes('class="example-author"'));
     const live = resolveExample(`[View live example](https://rzmps.rzmay.com/example/${example.id})`, example);
@@ -150,17 +151,12 @@ test('metadata edits rebuild search once, while simulation edits preserve normal
   assert.equal(restarts, 1, 'repeated notifications and Markdown edits must not restart again');
 });
 
-test('social metadata describes poster dimensions and format overrides accurately', () => {
+test('static SEO does not advertise media that is only available through runtime manifests', () => {
   const example = discoverExamples()[0];
   const tags = exampleSEO({ ...example, previewSettings: { format: 'webm', width: 640, height: 360 } });
-  const property = name => tags.find(([, attrs]) => attrs.property === name)?.[1].content;
-  assert.equal(property('og:image:type'), 'image/png');
-  assert.equal(property('og:image:width'), '640');
-  assert.equal(property('og:image:height'), '360');
-  assert.equal(property('og:video:type'), 'video/webm');
-  assert.equal(property('og:video:width'), '640');
-  assert.equal(property('og:video:height'), '360');
-  assert.ok(property('og:video').endsWith('.webm'));
+  assert.ok(!tags.some(([, attrs]) => /^og:(image|video)/.test(attrs.property ?? '')));
+  assert.ok(!tags.some(([, attrs]) => attrs.name === 'twitter:image'));
+  assert.equal(tags.find(([, attrs]) => attrs.name === 'twitter:card')[1].content, 'summary');
 });
 
 test('documentation canonicals follow sitemap index routes; demo aliases have static social metadata', async () => {
@@ -180,7 +176,7 @@ test('documentation canonicals follow sitemap index routes; demo aliases have st
   assert.equal((html.match(/name="description"/g) ?? []).length, 1);
   assert.ok(html.includes('Fire &amp; smoke — RZMPS Demo'));
   assert.ok(html.includes('An &quot;example&quot; &lt;effect&gt;.'));
-  assert.ok(html.includes('property="og:video"'));
+  assert.ok(!html.includes('property="og:video"'));
   assert.ok(html.includes(`href="https://rzmps.rzmay.com/docs/examples/${example.id}.html"`));
   assert.deepEqual(sitemapItems([{ url: '' }, { url: '404.html' }]), [
     { url: 'https://rzmps.rzmay.com/' },
