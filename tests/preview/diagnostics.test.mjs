@@ -120,9 +120,16 @@ test('WebGPU instrumentation records failures and pipeline timing without replac
     assert.equal(pass.setPipeline({ label: 'kernel' }), 'bound');
     assert.equal(pass.dispatchWorkgroups(2, 3, 1), 42);
     assert.equal(result.queue.submit([]), 'submitted');
-    await result.queue.onSubmittedWorkDone();
+    const completion = result.queue.onSubmittedWorkDone();
+    result.queue.submit([]);
+    await completion;
     assert.deepEqual(events.find(event => event.phase === 'compute-dispatch').dimensions, [2, 3, 1]);
     assert.ok(events.some(event => event.phase === 'queue-complete' && event.dispatches === 1));
+    assert.equal(
+      events.find(event => event.phase === 'queue-complete').submissions,
+      1,
+      'a fence cannot complete work submitted after that fence was requested',
+    );
     result.createShaderModule({ label: 'example', code: 'invalid' });
     assert.equal(result.createRenderPipeline({ label: 'render' }), pipeline);
     const descriptor = { label: 'compute' };
@@ -130,6 +137,28 @@ test('WebGPU instrumentation records failures and pipeline timing without replac
     descriptor.label = 'reset by renderer';
     assert.equal(await pending, pipeline);
     assert.ok(events.some(event => event.phase === 'pipeline-ready' && event.label === 'compute'));
+    assert.equal(
+      events.find(event => event.phase === 'pipeline-ready' && event.label === 'render').completion,
+      'api-return',
+    );
+    assert.equal(
+      events.find(event => event.phase === 'pipeline-ready' && event.label === 'compute').completion,
+      'compiled',
+    );
+    let finishMap;
+    const operation = globalThis.rzmpsPreviewOperation(
+      'readback fixture',
+      () =>
+        new Promise(resolve => {
+          finishMap = resolve;
+        }),
+    );
+    const waiting = events.find(event => event.phase === 'operation-start' && event.operation === 'readback fixture');
+    assert.ok(waiting);
+    assert.ok(!events.some(event => event.phase === 'operation-ready' && event.operationId === waiting.operationId));
+    finishMap(42);
+    assert.equal(await operation, 42);
+    assert.ok(events.some(event => event.phase === 'operation-ready' && event.operationId === waiting.operationId));
     callbacks.get('uncapturederror')({ error: { name: 'GPUValidationError', message: 'invalid buffer' } });
     lost({ reason: 'unknown', message: 'Instance dropped' });
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -151,6 +180,7 @@ test('WebGPU instrumentation records failures and pipeline timing without replac
     if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
     else delete globalThis.navigator;
     delete globalThis.rzmpsPreviewReport;
+    delete globalThis.rzmpsPreviewOperation;
   }
 });
 

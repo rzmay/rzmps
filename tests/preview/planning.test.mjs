@@ -74,6 +74,26 @@ test('current media skips; missing, unknown or forced WebGL media still regenera
   assert.equal(planner.decide(examples[0], remote('fire'), true).action, 'generate');
 });
 
+test('GPU-only first-frame preparation and encoder tracing preserve existing WebGL input bytes', () => {
+  for (const file of ['scripts/preview/harness.js', 'scripts/preview/startVideoStream.mjs']) {
+    const before = source({ [file]: 'function capture() {\n  return 1;\n}\n' });
+    const after = source({
+      [file]:
+        'function capture() {\n' +
+        '  // #region webgpu-preview\n  prepareGPU();\n  // #endregion webgpu-preview\n' +
+        '  return 1;\n}\n',
+    });
+    assert.equal(
+      previewFingerprints(examples, tools, before).inputs.get('fire'),
+      previewFingerprints(examples, tools, after).inputs.get('fire'),
+    );
+    assert.notEqual(
+      previewFingerprints(examples, tools, before).inputs.get('gas'),
+      previewFingerprints(examples, tools, after).inputs.get('gas'),
+    );
+  }
+});
+
 test('GPU browser configuration and marked arguments preserve WebGL identity only', () => {
   const file = 'scripts/browser/launch.utils.mjs';
   const original = source({ [file]: 'export function args({ value } = {}) { return [value]; }' });

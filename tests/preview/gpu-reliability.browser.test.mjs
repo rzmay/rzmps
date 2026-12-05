@@ -39,3 +39,32 @@ for (const example of presets) {
     assert.deepEqual(events.failures, []);
   });
 }
+
+test(
+  'GPU video settles particle-light readback before a single scene draw per frame',
+  { timeout: 180000 },
+  async () => {
+    const output = path.resolve('tests/output/preview-diagnostics/light-readback-video-reliability');
+    const result = await capturePreview(
+      parseOptions([
+        '--example=gpuLightReadback',
+        '--backend=webgpu',
+        '--format=mp4',
+        '--frames=3',
+        '--warmup=2',
+        '--width=64',
+        '--height=48',
+        `--output=${output}`,
+      ]),
+    );
+    assert.equal(result.actualBackend, 'webgpu');
+    assert.equal(result.captures.length, 3);
+    assert.ok(result.captures.every(frame => frame.systems[0].gpuProcessingActive));
+    assert.deepEqual(result.browserDiagnostics.failures, []);
+    const renders = result.measurement.metrics['capture/sceneRenders'];
+    assert.equal(renders.min, renders.max, 'readback must not trigger an extra complete scene render');
+    assert.equal(result.measurement.metrics['capture/renderSubmission'].count, 3);
+    assert.ok(result.preparationMeasurement.metrics['capture/populatedRenderPreparation'].sum > 0);
+    assert.ok(result.measurement.metrics['capture/lightReadback'].count > 0);
+  },
+);

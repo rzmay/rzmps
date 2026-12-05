@@ -182,25 +182,46 @@ Cold GPU preparation (initial scene shaders and the first completed simulation u
 completions and completed warmup steps renew inactivity. Duplicate completion events, submissions,
 browser heartbeats and console messages do not. The 30-minute absolute cap never moves.
 Once ready, the ordinary 60-second progress watchdog applies; encoding has its own bounded deadline.
-GPU warmup yields after each completed update so asynchronous preparation/readback can settle and
+GPU warmup renders the first populated simulation step once, while still in preparation. An empty
+initial scene does not exercise the visible volume, particle materials or deferred driver graphics work.
+The remaining warmup steps retain their configured simulation timing and yield after each completed
+update so asynchronous preparation/readback can settle and
 software adapters do not accumulate thirty updates before the first completion check. Shader creation,
 submission and console messages never count as completed warmup.
 
 `diagnostics.json` preserves actual adapter/device limits and features, submission/dispatch counts,
 the latest queue wait/completion, pending graph/pipeline/error-scope operations, and CPU simulation-update duration.
+`pendingOperations` also identifies buffer mapping, canvas PNG encoding, HTTP frame upload and encoder
+backpressure. `firstFrameOperations` retains completed frame-zero timings after the rolling trace fills.
+Synchronous pipeline creation is labeled `api-return`: it does not establish that the queued draw has
+finished. Shader validation succeeding likewise does not mean pixels are ready. A pending
+`GPUBuffer.mapAsync` for the frame-size buffer can represent earlier graphics work still executing.
 Graph build stages distinguish synchronous JavaScript generation from GPU pipeline compilation. Shader sources and Chromium
 stderr remain in the failure artifact. GPU workers also enable `RZMPS_PREVIEW_GPU_TRACE=true`, which
-adds completion checkpoints for the first 128 submissions. Its bounded pending-submission list helps
+adds completion checkpoints for the first 128 submissions. Frame zero also records checkpoints for its
+actual submissions, so completed lighting/depth work counts even after a long simulation warmup.
+Its bounded pending-submission list helps
 distinguish an unfinished shader/dispatch from rendering or image export. Local captures can enable
 the same diagnostic without changing simulation or media settings:
 
 ```sh
 RZMPS_PREVIEW_GPU_TRACE=true node scripts/preview/publish.mjs capture --example flipFluid --force
 
-# Focused checks, with packages built and Chrome installed.
+# Focused checks, with packages built and Chrome/FFmpeg installed.
 node --test tests/preview/readback.browser.test.mjs tests/preview/gpu-reliability.browser.test.mjs
 RZMPS_GPU_CAPTURE_EXTENDED=true node --test tests/preview/gpu-reliability.browser.test.mjs
 ```
+
+Offline capture settles particle-light readback before submitting scene graphics. Waiting for light
+data after an expensive draw can otherwise cause a second complete scene render of the same frame.
+The delayed grouped-light fixture verifies three captured frames require three capture render
+submissions, rather than six. PNG video frames stream to FFmpeg; production capture does not use
+WebCodecs or wait for encoded output from each individual input frame.
+
+The Linux runner uses the same asynchronous PNG-blob/HTTP browser export path for videos. Its
+receiver retains PNGs for host-side FFmpeg finalization; the production worker streams them directly
+to FFmpeg. The existing stream tests separately verify ordering, bounded input backpressure and
+finalized video equivalence.
 
 The extended checks include FLIP, volumetric smoke and volumetric fire. They reduce only the diagnostic
 image dimensions and clip length; preset simulation quality remains unchanged. For finer separation,

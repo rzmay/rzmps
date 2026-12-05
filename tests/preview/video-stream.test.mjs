@@ -73,6 +73,8 @@ for (const format of ['mp4', 'webm']) {
           output,
         ]);
         stream = startVideoStream(options);
+        const operations = [];
+        stream.onOperation = event => operations.push(event);
         for (let index = 0; index < 6; index++) {
           const bytes = await fs.readFile(path.join(reference, `frame-${String(index).padStart(3, '0')}.png`));
           const request = Readable.from([bytes.subarray(0, 7), bytes.subarray(7)]);
@@ -83,6 +85,7 @@ for (const format of ['mp4', 'webm']) {
           assert.equal(result.status, 200, result.message);
         }
         assert.equal(stream.frames, 6);
+        assert.ok(operations.some(event => event.operation === 'encoder.receive' && event.phase === 'operation-ready'));
         await stream.finish();
         await finishStreamedVideo({ ...options, audio: true });
         await encodeVideo({ ...options, output: reference, audio: true });

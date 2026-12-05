@@ -23,6 +23,7 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
   const completions = new Set();
   const pending = new Map();
   const graphs = new Map();
+  const operations = new Map();
   const samples = [{ time: started, frames: 0 }];
   function report(event) {
     phase = event.phase;
@@ -41,6 +42,8 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
     if (phase === 'pipeline-ready' || phase === 'pipeline-failed') pending.delete(event.pipelineId);
     if (phase === 'graph-start') graphs.set(event.graphId, event.name);
     if (phase === 'graph-ready' || phase === 'graph-failed') graphs.delete(event.graphId);
+    if (phase === 'operation-start') operations.set(event.operationId, event.operation);
+    if (phase === 'operation-ready' || phase === 'operation-failed') operations.delete(event.operationId);
     const completed =
       phase === 'pipeline-ready'
         ? event.pipelineId
@@ -48,7 +51,9 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
           ? event.shader
           : phase === 'graph-ready'
             ? event.graphId
-            : null;
+            : phase === 'operation-ready'
+              ? event.operationId
+              : null;
     if (Number.isSafeInteger(completed) && completed > 0) {
       const key = `${phase}:${completed}`;
       if (!completions.has(key)) {
@@ -94,6 +99,7 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
       stage: gpuPreparation ? 'shader preparation' : stage,
       pendingPipelines: [...pending.values()].slice(0, 4),
       pendingGraphs: [...graphs.values()].slice(0, 4),
+      pendingOperations: [...operations.values()].slice(0, 8),
       completedFrames: frame + 1,
       totalFrames: options.frames,
       rollingFPS: fps,
@@ -114,7 +120,8 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
           const failure = gpuPreparation
             ? 'GPU preparation timed out with no meaningful progress'
             : 'made no meaningful progress';
-          const pendingNames = [...state.pendingPipelines, ...state.pendingGraphs].join(', ') || 'none';
+          const pendingNames =
+            [...state.pendingPipelines, ...state.pendingGraphs, ...state.pendingOperations].join(', ') || 'none';
           if (remaining <= 0)
             reject(
               new Error(

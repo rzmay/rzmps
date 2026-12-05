@@ -249,6 +249,10 @@ export async function capturePreview(options, { mode: requestedMode, reference =
       browserDiagnostics = await attachBrowserDiagnostics(browser, page, options, args, event =>
         watchdog?.report(event),
       );
+      // #region webgpu-preview
+      if (options.backend === 'webgpu' && videoStream)
+        videoStream.onOperation = event => browserDiagnostics.report(event);
+      // #endregion webgpu-preview
       await browserDiagnostics.snapshot();
       page.on('console', message => {
         if (['error', 'warn'].includes(message.type())) {

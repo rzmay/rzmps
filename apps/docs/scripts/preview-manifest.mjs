@@ -89,6 +89,10 @@ function relevant(file, backend) {
 }
 /** Keep backend-only regions out of WebGL identity, while retaining every shared executable change. */
 function fingerprintBytes(file, bytes, backend) {
+  if (['scripts/preview/harness.js', 'scripts/preview/startVideoStream.mjs'].includes(file) && backend === 'webgl')
+    return bytes
+      .toString()
+      .replace(/^[ \t]*\/\/ #region webgpu-preview\r?\n[\s\S]*?^[ \t]*\/\/ #endregion webgpu-preview[^\n]*\n?/gm, '');
   if (file === 'scripts/config/browser.json') {
     const configuration = JSON.parse(bytes);
     if (backend === 'webgl') delete configuration.profiles.preview.webgpuLinuxCi;

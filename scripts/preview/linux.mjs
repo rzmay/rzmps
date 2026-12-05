@@ -13,6 +13,9 @@ import { attachBrowserDiagnostics } from './browserDiagnostics.mjs';
 async function runInLinux() {
   const puppeteer = createRequire('/home/pptruser/package.json')('puppeteer');
   const options = JSON.parse(await fs.readFile('/options.json', 'utf8'));
+  const binaryVideo = options.format !== 'png';
+  let framesReceived = 0;
+  let diagnostics;
   const types = {
     '.html': 'text/html',
     '.js': 'text/javascript',
@@ -22,6 +25,25 @@ async function runInLinux() {
   };
   const server = http.createServer(async (req, res) => {
     try {
+      if (binaryVideo && req.url?.startsWith('/__rzmps_frames?')) {
+        const frame = Number(new URL(req.url, 'http://localhost').searchParams.get('frame'));
+        if (req.method !== 'POST' || frame !== framesReceived || frame >= options.frames) {
+          res.writeHead(400).end('Invalid frame');
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > options.width * options.height * 4 + 1024 * 1024) throw new Error('Frame too large');
+          chunks.push(chunk);
+        }
+        await fs.writeFile(`/output/frame-${String(frame).padStart(3, '0')}.png`, Buffer.concat(chunks));
+        framesReceived++;
+        diagnostics.report({ phase: 'frame-complete', frame });
+        res.writeHead(200).end('ok');
+        return;
+      }
       const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
       const file = path.resolve('/site', '.' + (pathname === '/' ? '/index.html' : pathname));
       if (!file.startsWith('/site/')) {
@@ -36,10 +58,10 @@ async function runInLinux() {
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  let browser, diagnostics;
+  let browser;
   const watchdog = createCaptureWatchdog(options, { heartbeat: state => console.log(JSON.stringify(state)) });
   try {
-    const args = browserArguments({ platform: 'linux', ci: true, backend: options.backend });
+    const args = browserArguments({ platform: 'linux', ci: true, backend: options.backend, vsync: false });
     browser = await puppeteer.launch({
       ...browserLaunchOptions('preview'),
       headless: true,
@@ -67,7 +89,15 @@ async function runInLinux() {
     await page.goto(`http://127.0.0.1:${server.address().port}/preview.html`, { waitUntil: 'networkidle0' });
     await page.waitForFunction(() => window.rzmpsPreview);
     const result = await watchdog.run(() =>
-      page.evaluate(options => window.rzmpsPreview.capture({ ...options, streamFrames: true }), options),
+      page.evaluate(
+        options =>
+          window.rzmpsPreview.capture({
+            ...options,
+            streamFrames: true,
+            ...(options.format !== 'png' ? { captureMode: 'H', frameEndpoint: '/__rzmps_frames' } : {}),
+          }),
+        options,
+      ),
     );
     diagnostics.state.capture = watchdog.snapshot();
     if (result.backend !== options.backend) throw new Error('Requested rendering backend was not used');
@@ -107,6 +137,7 @@ async function reproduce() {
     .concat([
       { id: 'gpuBenchmark', previewSettings: { backend: 'webgpu' } },
       { id: 'gpuKill', previewSettings: { backend: 'webgpu' } },
+      { id: 'gpuLightReadback', previewSettings: { backend: 'webgpu' } },
     ])
     .find(entry => entry.id === (exampleIndex >= 0 ? argv[exampleIndex + 1] : 'fireflies'));
   if (!example) throw new Error('Unknown example');

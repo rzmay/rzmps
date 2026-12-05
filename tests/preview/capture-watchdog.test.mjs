@@ -20,6 +20,23 @@ function setEnvironment(t, name, value) {
 
 const defaults = { frames: 10, progressTimeoutMs: 60000, timeoutMs: 1800000 };
 
+test('first-frame pending awaits survive unrelated shader completions and only unique completions advance', () => {
+  let time = 0;
+  const watchdog = createCaptureWatchdog(defaults, { now: () => time });
+  assert.equal(watchdog.report({ phase: 'operation-start', operationId: 1, operation: 'pngReadback' }), false);
+  assert.equal(watchdog.report({ phase: 'operation-start', operationId: 2, operation: 'GPUBuffer.mapAsync' }), false);
+  watchdog.report({ phase: 'shader-ready', shader: 200 });
+  assert.deepEqual(watchdog.snapshot().pendingOperations, ['pngReadback', 'GPUBuffer.mapAsync']);
+  time = 20;
+  assert.equal(watchdog.report({ phase: 'operation-ready', operationId: 2 }), true);
+  time = 40;
+  assert.equal(watchdog.report({ phase: 'operation-ready', operationId: 2 }), false);
+  assert.equal(watchdog.snapshot().idleMs, 20);
+  assert.deepEqual(watchdog.snapshot().pendingOperations, ['pngReadback']);
+  assert.equal(watchdog.report({ phase: 'operation-failed', operationId: 1 }), false);
+  assert.deepEqual(watchdog.snapshot().pendingOperations, []);
+});
+
 test('timeout defaults, compatibility, environment and CLI precedence', t => {
   for (const name of ['RZMPS_PREVIEW_TIMEOUT_MS', 'RZMPS_PREVIEW_INIT_TIMEOUT_MS', 'RZMPS_PREVIEW_PROGRESS_TIMEOUT_MS'])
     setEnvironment(t, name, undefined);

@@ -19,6 +19,7 @@ export async function attachBrowserDiagnostics(browser, page, options, args, onE
     events: [],
     lastCompleted: {},
     failures: [],
+    firstFrameOperations: [],
     progress: null,
     chromium: '',
   };
@@ -53,7 +54,7 @@ export async function attachBrowserDiagnostics(browser, page, options, args, onE
     // Keep device identity and the last execution boundary even after verbose shader events roll off.
     if (['adapter-ready', 'device-ready', 'queue-wait', 'queue-complete', 'compute-dispatch'].includes(event.phase))
       (state.gpu ??= {})[event.phase] = entry;
-    if (event.phase === 'queue-submit' && process.env.RZMPS_PREVIEW_GPU_TRACE === 'true') {
+    if (event.phase === 'queue-submit' && (process.env.RZMPS_PREVIEW_GPU_TRACE === 'true' || event.frame === 0)) {
       const pending = ((state.gpu ??= {}).pendingSubmissions ??= {});
       if (Object.keys(pending).length < 128) pending[event.submissions] = entry;
     }
@@ -83,6 +84,16 @@ export async function attachBrowserDiagnostics(browser, page, options, args, onE
     } else if (event.phase === 'scope-complete') {
       delete state.gpu?.pendingScopes?.[event.scopeId];
     }
+    if (event.phase === 'operation-start') {
+      const pending = ((state.gpu ??= {}).pendingOperations ??= {});
+      if (Object.keys(pending).length < 128) pending[event.operationId] = entry;
+    } else if (event.phase === 'operation-ready' || event.phase === 'operation-failed') {
+      delete state.gpu?.pendingOperations?.[event.operationId];
+      const timings = ((state.gpu ??= {}).operationTimings ??= []);
+      timings.push(entry);
+      if (timings.length > 256) timings.shift();
+      if (event.frame === 0 && state.firstFrameOperations.length < 128) state.firstFrameOperations.push(entry);
+    }
     state.events.push(entry);
     if (state.events.length > 300) state.events.shift();
     if (onEvent(entry)) state.progress = entry;
@@ -100,7 +111,7 @@ export async function attachBrowserDiagnostics(browser, page, options, args, onE
       const { code, ...details } = event;
       const hash = createHash('sha256').update(code).digest('hex');
       const file = `shaders/${hash}.wgsl`;
-      if (shaders.has(hash) || shaders.size < 128) {
+      if (shaders.has(hash) || shaders.size < 256) {
         if (!shaders.has(hash)) {
           shaders.add(hash);
           await fs.mkdir(path.join(options.output, 'shaders'), { recursive: true });

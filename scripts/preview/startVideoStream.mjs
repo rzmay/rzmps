@@ -31,6 +31,34 @@ export function startVideoStream(options) {
   });
 
   return {
+    // #region webgpu-preview
+    set onOperation(report) {
+      let operationId = 0;
+      const trace = async (operation, run) => {
+        const details = { operationId: `encoder:${++operationId}`, operation, frame: frames };
+        const started = performance.now();
+        report({ phase: 'operation-start', ...details });
+        try {
+          const result = await run();
+          report({ phase: 'operation-ready', ...details, durationMs: performance.now() - started });
+          return result;
+        } catch (error) {
+          report({ phase: 'operation-failed', ...details, message: error.message });
+          throw error;
+        }
+      };
+      const write = child.stdin.write.bind(child.stdin);
+      child.stdin.write = (...args) => {
+        const accepted = write(...args);
+        if (!accepted) void trace('encoder.stdin.drain', () => once(child.stdin, 'drain')).catch(() => {});
+        return accepted;
+      };
+      const receive = this.receive.bind(this),
+        finish = this.finish.bind(this);
+      this.receive = (...args) => trace('encoder.receive', () => receive(...args));
+      this.finish = () => trace('encoder.finish', finish);
+    },
+    // #endregion webgpu-preview
     get frames() {
       return frames;
     },

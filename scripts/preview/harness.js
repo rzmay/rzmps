@@ -30,6 +30,9 @@ async function capture(options) {
   const mode = options.captureMode ?? (options.frameEndpoint ? 'H' : 'G');
   const fullCapture = mode === 'G' || mode === 'H';
   const harnessStarted = performance.now();
+  // #region webgpu-preview
+  let captureFrame = -1;
+  // #endregion webgpu-preview
   const measurements = new Benchmarks().start();
   const record = (name, value, type = 'span') =>
     measurements.record(`capture/${name}`, value, {
@@ -40,6 +43,10 @@ async function capture(options) {
   const timed = async (name, operation) => {
     const started = performance.now();
     try {
+      // #region webgpu-preview
+      if (options.backend === 'webgpu' && captureFrame <= 0 && name !== 'diagnostics' && window.rzmpsPreviewOperation)
+        return await window.rzmpsPreviewOperation(name, operation, { frame: captureFrame });
+      // #endregion webgpu-preview
       return await operation();
     } finally {
       record(name, performance.now() - started);
@@ -90,6 +97,9 @@ async function capture(options) {
       eventScopes: () => import('../../tests/preview/fixtures/eventScopes.js'),
       gpuKill: () => import('../../tests/preview/fixtures/gpuKill.js'),
       gpuBenchmark: () => import('../../tests/preview/fixtures/gpuBenchmark.js'),
+      // #region webgpu-preview
+      gpuLightReadback: () => import('../../tests/preview/fixtures/gpuLightReadback.js'),
+      // #endregion webgpu-preview
       simulationSpaces: () => import('../../tests/preview/fixtures/simulationSpaces.js'),
     };
     const example = Object.hasOwn(fixtures, options.example)
@@ -251,6 +261,13 @@ async function capture(options) {
           await report('warmup-submit');
           await timed('warmupSynchronization', () => renderer.backend.device.queue.onSubmittedWorkDone());
           await new Promise(resolve => setTimeout(resolve, 0));
+          // #region webgpu-preview
+          if (fullCapture && warmup && step === 1) {
+            // Exercise populated materials before the first recorded frame.
+            // Compilation alone leaves driver graphics work deferred.
+            await timed('populatedRenderPreparation', () => render());
+          }
+          // #endregion webgpu-preview
           if (warmup && step === 1) await report('gpu-prepared');
         }
         if (
@@ -274,6 +291,10 @@ async function capture(options) {
     const preparationMeasurement = measurements.stop();
     measurements.start({ maxSamples: Math.max(256, options.frames * 32) });
     for (let index = 0; index < options.frames; index++) {
+      // #region webgpu-preview
+      captureFrame = index;
+      if (options.backend === 'webgpu') window.rzmpsPreviewFrame = index;
+      // #endregion webgpu-preview
       const frameStarted = performance.now(),
         simulationStarted = performance.now();
       const stepBefore = step,
@@ -290,6 +311,24 @@ async function capture(options) {
         } else await advance(options.interval);
       }
       record('simulation', performance.now() - simulationStarted);
+      // #region webgpu-preview
+      if (fullCapture && options.backend === 'webgpu' && !options.referenceCapture) {
+        const lightViews = [];
+        system.traverse(object => {
+          for (const view of object.renderers ?? []) if (Array.isArray(view.lights)) lightViews.push(view);
+        });
+        if (lightViews.some(view => view._gpuReadbackPending)) {
+          await timed('lightReadback', async () => {
+            // Settle CPU light inputs before graphics, rather than queueing a stale draw and then redrawing it.
+            await synchronize();
+            while (lightViews.some(view => view._gpuReadbackPending)) {
+              if (deviceLost) throw deviceLost;
+              await new Promise(resolve => setTimeout(resolve, 0));
+            }
+          });
+        }
+      }
+      // #endregion webgpu-preview
       // Live reflections follow simulation time, not offline rendering wall time.
       const cubemapStarted = performance.now();
       if (mode !== 'A')
