@@ -8,6 +8,14 @@ import { packRGBA } from '../../scripts/preview/readback.utils.mjs';
 import { installWebGPUDiagnostics } from '../../scripts/preview/webgpuDiagnostics.mjs';
 import { attachBrowserDiagnostics } from '../../scripts/preview/browserDiagnostics.mjs';
 
+test('optimizing-JIT workaround is scoped to software WebGPU previews', () => {
+  const options = { platform: 'linux', ci: true, backend: 'webgpu' };
+  const flag = '--js-flags=--no-maglev --no-turbofan';
+  assert.ok(browserArguments(options).includes(flag));
+  for (const overrides of [{ backend: 'webgl' }, { software: false }, { profile: 'test' }, { profile: 'benchmark' }])
+    assert.ok(!browserArguments({ ...options, ...overrides }).includes(flag));
+});
+
 test('software flags are limited to Linux CI; native previews keep their graphics backend', () => {
   const linux = browserArguments({ platform: 'linux', ci: true });
   assert.ok(linux.includes('--use-webgpu-adapter=swiftshader'));
@@ -185,15 +193,23 @@ test('progress and stderr survive failure and optional GPU diagnostics can fail 
     await diagnostics.snapshot();
     await bindings.get('rzmpsPreviewReport')({ phase: 'adapter-ready', info: { vendor: 'verified' } });
     await bindings.get('rzmpsPreviewReport')({ phase: 'warmup-submit', step: 30 });
+    await bindings.get('rzmpsPreviewReport')({ phase: 'simulation-updated', nextStep: 31 });
+    await bindings.get('rzmpsPreviewReport')({ phase: 'pipeline-ready', pipelineId: 1, durationMs: 125 });
+    await bindings.get('rzmpsPreviewReport')({ phase: 'gpu-error', message: 'validation fixture' });
     for (let frame = 0; frame < 100; frame++)
       await bindings.get('rzmpsPreviewReport')({ phase: 'frame-complete', step: 31 + frame, frame });
+    for (let index = 0; index < 350; index++) diagnostics.report({ phase: 'graph-stage', name: 'shader' });
     stderr(Buffer.from('GPU process crashed'));
     await diagnostics.save();
     const saved = JSON.parse(await fs.readFile(path.join(output, 'diagnostics.json'), 'utf8'));
     assert.equal(saved.gpu['adapter-ready'].info.vendor, 'verified');
     assert.equal(saved.progress.step, 130);
     assert.equal(saved.progress.frame, 99);
-    assert(messages.length <= 2, 'per-frame diagnostics must remain in the artifact, not the console');
+    assert.equal(saved.lastCompleted['simulation-updated'].nextStep, 31);
+    assert.equal(saved.lastCompleted['frame-complete'].frame, 99);
+    assert.equal(saved.gpu.pipelineTimings[0].durationMs, 125);
+    assert.equal(saved.failures[0].message, 'validation fixture');
+    assert(messages.length <= 3, 'per-frame diagnostics must remain in the artifact, not the console');
     assert.match(saved.systemInfoError, /unavailable/);
     assert.match(await fs.readFile(path.join(output, 'chromium.log'), 'utf8'), /GPU process crashed/);
   } finally {

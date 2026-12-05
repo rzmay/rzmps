@@ -205,7 +205,13 @@ export async function capturePreview(options, { mode: requestedMode, reference =
       preview: { host: '127.0.0.1', port: 0 },
     });
     const address = server.httpServer.address();
-    const args = browserArguments({ vsync: reference, ...(software ? { software: true } : {}) });
+    const args = browserArguments({
+      vsync: reference,
+      ...(software ? { software: true } : {}),
+      // #region webgpu-preview
+      backend: options.backend,
+      // #endregion webgpu-preview
+    });
     const launch = browserLaunchOptions('preview');
     const launchStarted = performance.now();
     let initExpired = false;
@@ -311,6 +317,9 @@ export async function capturePreview(options, { mode: requestedMode, reference =
     if (result.contactSheet) await png('contact-sheet.png', result.contactSheet);
     if (result.audio) await fs.writeFile(path.join(options.output, 'audio.wav'), Buffer.from(result.audio, 'base64'));
     const encodingStarted = performance.now();
+    // #region webgpu-preview
+    if (options.backend === 'webgpu') browserDiagnostics.report({ phase: 'encoding-start' });
+    // #endregion webgpu-preview
     if (binaryVideo) {
       const drainStarted = performance.now();
       await withDeadline(() => videoStream.finish(), 180000, 'Finishing video encoding');
@@ -323,6 +332,9 @@ export async function capturePreview(options, { mode: requestedMode, reference =
         recordTiming: record,
       });
     record('finalEncodingMuxAndValidation', performance.now() - encodingStarted);
+    // #region webgpu-preview
+    if (options.backend === 'webgpu') browserDiagnostics.report({ phase: 'encoding-complete' });
+    // #endregion webgpu-preview
     Object.assign(metadata, {
       status: 'complete',
       captureMode: mode ?? 'G',

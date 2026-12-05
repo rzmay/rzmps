@@ -14,16 +14,56 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
   const started = now();
   let lastProgress = started,
     phase = 'capture-start',
+    stage = 'initialization',
     frame = -1,
     warmupStep = 0,
     initStage = -1,
-    gpuPreparation = null;
+    gpuPreparation = false,
+    completedSubmissions = 0;
+  const completions = new Set();
+  const pending = new Map();
+  const graphs = new Map();
   const samples = [{ time: started, frames: 0 }];
   function report(event) {
     phase = event.phase;
-    if (phase === 'gpu-preparation' && gpuPreparation === null) gpuPreparation = now();
-    if (phase === 'gpu-prepared') gpuPreparation = null;
+    if (phase === 'warmup' || phase === 'warmup-progress') stage = 'warmup';
+    if (phase === 'frame-render' || phase === 'frame-complete') stage = 'capture';
+    if (phase === 'encoding-start') stage = 'encoding';
+    if (phase === 'encoding-complete') stage = 'complete';
     let advanced = false;
+    if (phase === 'gpu-preparation') gpuPreparation = true;
+    if (phase === 'gpu-prepared' && gpuPreparation) {
+      gpuPreparation = false;
+      advanced = true;
+    }
+    if (phase === 'pipeline-start' && Number.isSafeInteger(event.pipelineId) && pending.size < 128)
+      pending.set(event.pipelineId, event.label ?? 'unnamed pipeline');
+    if (phase === 'pipeline-ready' || phase === 'pipeline-failed') pending.delete(event.pipelineId);
+    if (phase === 'graph-start') graphs.set(event.graphId, event.name);
+    if (phase === 'graph-ready' || phase === 'graph-failed') graphs.delete(event.graphId);
+    const completed =
+      phase === 'pipeline-ready'
+        ? event.pipelineId
+        : phase === 'shader-ready'
+          ? event.shader
+          : phase === 'graph-ready'
+            ? event.graphId
+            : null;
+    if (Number.isSafeInteger(completed) && completed > 0) {
+      const key = `${phase}:${completed}`;
+      if (!completions.has(key)) {
+        completions.add(key);
+        advanced = true;
+      }
+    }
+    if (
+      (phase === 'queue-complete' || phase === 'queue-checkpoint') &&
+      Number.isSafeInteger(event.submissions) &&
+      event.submissions > completedSubmissions
+    ) {
+      completedSubmissions = event.submissions;
+      advanced = true;
+    }
     if (event.phase === 'frame-complete' && Number.isSafeInteger(event.frame) && event.frame > frame) {
       frame = event.frame;
       const time = now();
@@ -35,9 +75,9 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
       warmupStep = event.step;
       advanced = true;
     }
-    const stage = initializationStages.indexOf(event.phase);
-    if (frame < 0 && stage > initStage) {
-      initStage = stage;
+    const initialized = initializationStages.indexOf(event.phase);
+    if (frame < 0 && initialized > initStage) {
+      initStage = initialized;
       advanced = true;
     }
     if (advanced) lastProgress = now();
@@ -51,6 +91,9 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
       phase,
       elapsedMs: time - started,
       idleMs: time - lastProgress,
+      stage: gpuPreparation ? 'shader preparation' : stage,
+      pendingPipelines: [...pending.values()].slice(0, 4),
+      pendingGraphs: [...graphs.values()].slice(0, 4),
       completedFrames: frame + 1,
       totalFrames: options.frames,
       rollingFPS: fps,
@@ -65,18 +108,20 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
       const idle = new Promise((_, reject) => {
         const check = () => {
           const state = snapshot();
-          // Cold shader/driver preparation has one bounded initialization budget, not a frame-idle budget.
-          const remaining =
-            gpuPreparation === null
-              ? options.progressTimeoutMs - state.idleMs
-              : (options.initTimeoutMs ?? 120000) - (now() - gpuPreparation);
+          // Successful compilation renews preparation inactivity, while the absolute limit never moves.
+          const budget = gpuPreparation ? (options.initTimeoutMs ?? 120000) : options.progressTimeoutMs;
+          const remaining = budget - state.idleMs;
+          const failure = gpuPreparation
+            ? 'GPU preparation timed out with no meaningful progress'
+            : 'made no meaningful progress';
+          const pendingNames = [...state.pendingPipelines, ...state.pendingGraphs].join(', ') || 'none';
           if (remaining <= 0)
             reject(
               new Error(
-                `Preview ${gpuPreparation === null ? 'made no meaningful progress' : 'GPU preparation timed out'} ` +
-                  `for ${gpuPreparation === null ? options.progressTimeoutMs : (options.initTimeoutMs ?? 120000)}ms ` +
+                `Preview ${failure} ` +
+                  `for ${budget}ms ` +
                   `(${state.phase}, ` +
-                  `${state.completedFrames}/${options.frames} frames)`,
+                  `${state.completedFrames}/${options.frames} frames; pending: ${pendingNames})`,
               ),
             );
           else idleTimer = setTimeout(check, remaining);

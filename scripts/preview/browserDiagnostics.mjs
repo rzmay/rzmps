@@ -17,6 +17,8 @@ export async function attachBrowserDiagnostics(browser, page, options, args, onE
       args,
     },
     events: [],
+    lastCompleted: {},
+    failures: [],
     progress: null,
     chromium: '',
   };
@@ -26,6 +28,28 @@ export async function attachBrowserDiagnostics(browser, page, options, args, onE
   const urgent = event => /error|failed|lost|crash/.test(event.phase) || event.phase === 'complete';
   const report = event => {
     const entry = { elapsedMs: Date.now() - started, ...event };
+    if (
+      urgent(event) &&
+      event.phase !== 'complete' &&
+      !(event.phase === 'device-lost' && event.reason === 'destroyed')
+    ) {
+      state.failures.push(entry);
+      if (state.failures.length > 32) state.failures.shift();
+    }
+    // Keep completed execution boundaries when cold shader traffic rolls out of the bounded event log.
+    if (
+      [
+        'initial-render-complete',
+        'simulation-prepared',
+        'gpu-prepared',
+        'simulation-updated',
+        'warmup-progress',
+        'warmup-complete',
+        'frame-complete',
+        'encoding-complete',
+      ].includes(event.phase)
+    )
+      state.lastCompleted[event.phase] = entry;
     // Keep device identity and the last execution boundary even after verbose shader events roll off.
     if (['adapter-ready', 'device-ready', 'queue-wait', 'queue-complete', 'compute-dispatch'].includes(event.phase))
       (state.gpu ??= {})[event.phase] = entry;
@@ -43,6 +67,21 @@ export async function attachBrowserDiagnostics(browser, page, options, args, onE
       if (Object.keys(pending).length < 32) pending[event.pipelineId] = entry;
     } else if (event.phase === 'pipeline-ready' || event.phase === 'pipeline-failed') {
       delete state.gpu?.pendingPipelines?.[event.pipelineId];
+      const timings = ((state.gpu ??= {}).pipelineTimings ??= []);
+      timings.push(entry);
+      if (timings.length > 512) timings.shift();
+    }
+    if (event.phase === 'graph-start') {
+      const pending = ((state.gpu ??= {}).pendingGraphs ??= {});
+      if (Object.keys(pending).length < 32) pending[event.graphId] = entry;
+    } else if (event.phase === 'graph-ready' || event.phase === 'graph-failed') {
+      delete state.gpu?.pendingGraphs?.[event.graphId];
+    }
+    if (event.phase === 'scope-wait') {
+      const pending = ((state.gpu ??= {}).pendingScopes ??= {});
+      if (Object.keys(pending).length < 32) pending[event.scopeId] = entry;
+    } else if (event.phase === 'scope-complete') {
+      delete state.gpu?.pendingScopes?.[event.scopeId];
     }
     state.events.push(entry);
     if (state.events.length > 300) state.events.shift();
@@ -73,7 +112,7 @@ export async function attachBrowserDiagnostics(browser, page, options, args, onE
     report(event);
     // Checkpoint at most once per second; save() flushes the latest state on completion or failure.
     const now = Date.now();
-    if (!verbose && !urgent(event) && now - lastCheckpoint < 1000) return;
+    if (!verbose && !urgent(event) && event.phase !== 'graph-start' && now - lastCheckpoint < 1000) return;
     lastCheckpoint = now;
     const contents = JSON.stringify(state, null, 2) + '\n';
     progressWrite = progressWrite.then(() => fs.writeFile(path.join(options.output, 'diagnostics.json'), contents));

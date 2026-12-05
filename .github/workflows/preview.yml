@@ -59,6 +59,9 @@ jobs:
         env:
           PUPPETEER_SKIP_DOWNLOAD: 'true'
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Load pinned WebGL compatibility inputs
+        if: vars.PREVIEW_MEDIA_BASE_URL != ''
+        run: node scripts/preview/readPreviewRevision.mjs --fetch
       - name: Discover missing or stale previews
         id: plan
         env:

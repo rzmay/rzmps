@@ -1,7 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createCaptureWatchdog } from './captureWatchdog.utils.mjs';
+import { closeBrowser } from '../process/lifecycle.utils.mjs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { browserArguments, browserLaunchOptions } from '../browser/launch.utils.mjs';
@@ -33,17 +36,20 @@ async function runInLinux() {
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  let browser, diagnostics, timeout;
+  let browser, diagnostics;
+  const watchdog = createCaptureWatchdog(options, { heartbeat: state => console.log(JSON.stringify(state)) });
   try {
-    const args = browserArguments({ platform: 'linux', ci: true });
+    const args = browserArguments({ platform: 'linux', ci: true, backend: options.backend });
     browser = await puppeteer.launch({
       ...browserLaunchOptions('preview'),
       headless: true,
+      timeout: options.initTimeoutMs,
+      protocolTimeout: options.timeoutMs,
       args,
       defaultViewport: { width: options.width, height: options.height, deviceScaleFactor: 1 },
     });
     const page = await browser.newPage();
-    diagnostics = await attachBrowserDiagnostics(browser, page, options, args);
+    diagnostics = await attachBrowserDiagnostics(browser, page, options, args, event => watchdog.report(event));
     await diagnostics.snapshot();
     page.on('console', message => {
       if (['warn', 'error'].includes(message.type())) console.warn(`[browser ${message.type()}] ${message.text()}`);
@@ -51,31 +57,35 @@ async function runInLinux() {
     page.on('pageerror', error => diagnostics.report({ phase: 'page-error', message: error.stack }));
     // Video capture streams PNGs instead of returning their data in result.frames.
     await page.exposeFunction('rzmpsWriteFrame', async (index, _observation, data) => {
-      await fs.writeFile(`/output/frame-${index}.png`, Buffer.from(data.split(',')[1], 'base64'));
+      await fs.writeFile(
+        `/output/frame-${String(index).padStart(3, '0')}.png`,
+        Buffer.from(data.split(',')[1], 'base64'),
+      );
+      diagnostics.report({ phase: 'frame-complete', frame: index });
     });
     diagnostics.report({ phase: 'page-navigation' });
-    await page.goto(`http://127.0.0.1:${server.address().port}/?preview=1`, { waitUntil: 'networkidle0' });
+    await page.goto(`http://127.0.0.1:${server.address().port}/preview.html`, { waitUntil: 'networkidle0' });
     await page.waitForFunction(() => window.rzmpsPreview);
-    const result = await Promise.race([
+    const result = await watchdog.run(() =>
       page.evaluate(options => window.rzmpsPreview.capture({ ...options, streamFrames: true }), options),
-      new Promise((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('Capture exceeded 180 seconds')), 180000);
-      }),
-    ]);
+    );
+    diagnostics.state.capture = watchdog.snapshot();
     if (result.backend !== options.backend) throw new Error('Requested rendering backend was not used');
-    const { frames, contactSheet, ...metadata } = result;
+    const { frames, contactSheet, audio, ...metadata } = result;
+    if (audio) await fs.writeFile('/output/audio.wav', Buffer.from(audio, 'base64'));
     await fs.writeFile(
       '/output/result.json',
-      JSON.stringify({ ...metadata, captures: frames.map(({ data, ...frame }) => frame) }, null, 2) + '\n',
+      JSON.stringify({ ...metadata, audio: !!audio, captures: frames.map(({ data, ...frame }) => frame) }, null, 2) +
+        '\n',
     );
     console.log(`PASS: ${options.example}, ${result.backend}, ${frames.length} frame(s)`);
   } catch (error) {
     console.error(error.stack);
     process.exitCode = 1;
   } finally {
-    clearTimeout(timeout);
+    if (diagnostics) diagnostics.state.capture = watchdog.snapshot();
     await diagnostics?.save();
-    await browser?.close();
+    await closeBrowser(browser, 5000).catch(error => console.error(error.message));
     await new Promise(resolve => server.close(resolve));
   }
 }
@@ -93,37 +103,31 @@ async function reproduce() {
   const { discoverExamples } = await import('../../apps/docs/scripts/examples.mjs');
   const { previewArguments } = await import('../../apps/docs/scripts/preview-settings.mjs');
   const exampleIndex = argv.indexOf('--example');
-  const example = discoverExamples().find(
-    entry => entry.id === (exampleIndex >= 0 ? argv[exampleIndex + 1] : 'fireflies'),
-  );
+  const example = discoverExamples()
+    .concat([
+      { id: 'gpuBenchmark', previewSettings: { backend: 'webgpu' } },
+      { id: 'gpuKill', previewSettings: { backend: 'webgpu' } },
+    ])
+    .find(entry => entry.id === (exampleIndex >= 0 ? argv[exampleIndex + 1] : 'fireflies'));
   if (!example) throw new Error('Unknown example');
   const defaults = parseOptions(previewArguments(example, path.join(root, 'tests/output/preview-linux')));
-  // CLI options override metadata defaults; parseArgs rejects duplicate options, so merge option pairs first.
-  const pairs = new Map(
-    previewArguments(example, defaults.output).reduce((all, value, index, values) => {
-      if (index % 2 === 0) all.push([value, values[index + 1]]);
-      return all;
-    }, []),
-  );
-  for (let index = 0; index < argv.length; index += 2) pairs.set(argv[index], argv[index + 1]);
-  const options = parseOptions([...pairs].flat());
+  // parseArgs keeps the last scalar option, including inline negative vectors from preset metadata.
+  const options = parseOptions([...previewArguments(example, defaults.output), ...argv]);
   await fs.mkdir(options.output, { recursive: true });
-  if (!site) {
-    const { build } = await import('vite');
-    site = path.join(options.output, 'site');
-    await build({
-      root: path.join(root, 'apps/demo'),
-      configFile: path.join(root, 'apps/demo/vite.config.mjs'),
-      build: { outDir: site, emptyOutDir: true },
-    });
-  }
-  await fs.access(path.join(site, 'index.html'));
+  for (const file of await fs.readdir(options.output))
+    if (/^frame-\d+\.png$|^(poster|contact-sheet)\.png$|^preview\.(mp4|webm)$|^audio\.wav$|^result\.json$/.test(file))
+      await fs.rm(path.join(options.output, file));
+  const { preparePreviewBuild } = await import('./build.mjs');
+  site = await preparePreviewBuild(site ? { site } : { output: path.join(options.output, 'site') });
   const configuration = path.join(options.output, 'options.json');
   await fs.writeFile(configuration, JSON.stringify({ ...options, output: '/output' }));
   const version = createRequire(import.meta.url)('puppeteer/package.json').version;
   const image = `ghcr.io/puppeteer/puppeteer:${version}`;
+  const container = `rzmps-preview-${randomUUID()}`;
   const args = [
     'run',
+    '--name',
+    container,
     '--rm',
     '--platform',
     'linux/amd64',
@@ -157,16 +161,30 @@ async function reproduce() {
   const child = spawn('docker', args, { stdio: 'inherit' });
   let timer;
   try {
-    timer = setTimeout(() => {
-      child.kill('SIGTERM');
-    }, 300000);
+    timer = setTimeout(
+      () => {
+        child.kill('SIGTERM');
+      },
+      options.timeoutMs + options.initTimeoutMs + 10000,
+    );
     const code = await new Promise((resolve, reject) => {
       child.once('error', reject);
       child.once('exit', resolve);
     });
     if (code !== 0) throw new Error(`Linux reproduction failed (exit ${code}); diagnostics: ${options.output}`);
+    if (options.format !== 'png') {
+      console.log(`Encoding ${options.example}: ${options.frames} completed frames`);
+      const { encodeVideo } = await import('./media.mjs');
+      const metadataFile = path.join(options.output, 'result.json');
+      const metadata = JSON.parse(await fs.readFile(metadataFile, 'utf8'));
+      const encodingStarted = performance.now();
+      metadata.video = await encodeVideo({ ...options, audio: metadata.audio });
+      metadata.encodingMs = performance.now() - encodingStarted;
+      await fs.writeFile(metadataFile, JSON.stringify(metadata, null, 2) + '\n');
+    }
   } finally {
     clearTimeout(timer);
+    spawnSync('docker', ['rm', '--force', container], { stdio: 'ignore', timeout: 10000 });
   }
 }
 

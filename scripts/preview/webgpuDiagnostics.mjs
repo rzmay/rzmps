@@ -13,6 +13,8 @@ export function installWebGPUDiagnostics({ trace = false } = {}) {
     report('gpu-unavailable');
     return;
   }
+  if (typeof document !== 'undefined')
+    setInterval(() => report('browser-heartbeat', { visibility: document.visibilityState }), 10000);
   const requestAdapter = navigator.gpu.requestAdapter.bind(navigator.gpu);
   navigator.gpu.requestAdapter = async options => {
     report('adapter-request', { options });
@@ -49,6 +51,24 @@ export function installWebGPUDiagnostics({ trace = false } = {}) {
       device.addEventListener('uncapturederror', event => {
         report('gpu-error', { name: event.error.name, message: event.error.message });
       });
+      let scopeId = 0;
+      const scopes = [];
+      const pushScope = device.pushErrorScope?.bind(device),
+        popScope = device.popErrorScope?.bind(device);
+      if (pushScope && popScope) {
+        device.pushErrorScope = filter => {
+          scopes.push(++scopeId);
+          return pushScope(filter);
+        };
+        device.popErrorScope = async () => {
+          const id = scopes.pop(),
+            started = performance.now();
+          report('scope-wait', { scopeId: id });
+          const error = await popScope();
+          report('scope-complete', { scopeId: id, durationMs: performance.now() - started, error: error?.message });
+          return error;
+        };
+      }
       const programs = new WeakMap(),
         pipelines = new WeakMap();
       let shaderIndex = 0,
@@ -120,6 +140,7 @@ export function installWebGPUDiagnostics({ trace = false } = {}) {
       }
       const createShader = device.createShaderModule.bind(device);
       device.createShaderModule = descriptor => {
+        const started = performance.now();
         const module = createShader(descriptor);
         const shader = ++shaderIndex;
         programs.set(module, shader);
@@ -127,6 +148,8 @@ export function installWebGPUDiagnostics({ trace = false } = {}) {
         void module
           .getCompilationInfo()
           .then(info => {
+            if (!info.messages.some(message => message.type === 'error'))
+              report('shader-ready', { shader, label: descriptor.label, durationMs: performance.now() - started });
             for (const message of info.messages) {
               if (message.type === 'error')
                 report('shader-error', {

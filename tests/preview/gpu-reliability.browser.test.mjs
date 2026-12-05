@@ -33,8 +33,9 @@ for (const example of presets) {
     assert.ok((await fs.stat(path.join(output, 'frame-000.png'))).size > 100);
     const events = result.browserDiagnostics;
     assert.ok(events.gpu['device-ready']);
-    assert.ok(events.events.some(event => event.phase === 'simulation-updated'));
-    assert.ok(events.events.some(event => event.phase === 'warmup-progress' && event.step === 2));
+    assert.ok(events.lastCompleted['simulation-updated']);
+    assert.equal(events.lastCompleted['warmup-progress'].step, 2);
     assert.ok(!events.events.some(event => ['gpu-error', 'device-request-failed'].includes(event.phase)));
+    assert.deepEqual(events.failures, []);
   });
 }

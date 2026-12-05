@@ -75,6 +75,16 @@ The planner lists skipped/planned IDs, and each worker summary lists generated/v
 or failed status, duration and failure reason. Failed captures preserve diagnostics for seven days.
 Publishing failures do not remove the previously successful media.
 
+Planning records the backend and reason for every decision. GPU-only implementation, diagnostics and
+browser changes invalidate WebGPU previews without invalidating WebGL media. Shared visual inputs,
+preset settings and toolchain changes still invalidate the affected captures normally.
+
+Older WebGL publications retain their original hashes and assets through a pinned compatibility check:
+their current visual inputs must match revision `88dc4d98`, and their existing hash must exactly match
+the old fingerprint algorithm at `562e2202` or `88dc4d98` with the current tool versions. The planning
+job fetches these two revisions explicitly. Missing compatibility history is an actionable error, rather
+than silently scheduling the entire WebGL collection again. This bridge does not rewrite remote manifests.
+
 ## Publication and retention
 
 Each preset owns `previews/<id>/manifest.json`. It records version, preset ID, input fingerprint,
@@ -167,14 +177,18 @@ use the same pinned Chrome and preview launch profile as the real capture. Backe
 explicit: a WebGL fallback fails the check. Production preset quality, duration and frame spacing
 remain controlled by preset metadata.
 
-Cold GPU preparation (initial scene shaders and the first completed simulation update) uses the
-120-second initialization budget. Once ready, the ordinary 60-second progress watchdog applies.
+Cold GPU preparation (initial scene shaders and the first completed simulation update) uses a
+120-second inactivity budget. Unique successful shader, pipeline and graph completions, advancing queue
+completions and completed warmup steps renew inactivity. Duplicate completion events, submissions,
+browser heartbeats and console messages do not. The 30-minute absolute cap never moves.
+Once ready, the ordinary 60-second progress watchdog applies; encoding has its own bounded deadline.
 GPU warmup yields after each completed update so asynchronous preparation/readback can settle and
 software adapters do not accumulate thirty updates before the first completion check. Shader creation,
 submission and console messages never count as completed warmup.
 
 `diagnostics.json` preserves actual adapter/device limits and features, submission/dispatch counts,
-the latest queue wait/completion, and CPU simulation-update duration. Shader sources and Chromium
+the latest queue wait/completion, pending graph/pipeline/error-scope operations, and CPU simulation-update duration.
+Graph build stages distinguish synchronous JavaScript generation from GPU pipeline compilation. Shader sources and Chromium
 stderr remain in the failure artifact. GPU workers also enable `RZMPS_PREVIEW_GPU_TRACE=true`, which
 adds completion checkpoints for the first 128 submissions. Its bounded pending-submission list helps
 distinguish an unfinished shader/dispatch from rendering or image export. Local captures can enable

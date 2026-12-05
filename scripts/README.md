@@ -53,7 +53,7 @@ preview media. The [independent publishing workflow](preview/publishing.md) capt
 in parallel and publishes verified media to Cloudflare R2. `PREVIEW_MEDIA_BASE_URL` configures
 runtime resolution; unavailable media never blocks deployment.
 
-Local preview generation remains explicit. Capture defaults are 120 seconds for initialization,
+Local preview generation remains explicit. Capture defaults are 120 seconds of initialization/preparation inactivity,
 60 seconds without meaningful progress, and 30 minutes absolute; the deadline options and progress
 heartbeats are documented in the publishing guide. Detailed capture artifacts remain in
 `tests/output/preview-diagnostics/`; `RZMPS_PREVIEW_VERBOSE=true` enables full console traces.
@@ -83,9 +83,11 @@ that example in the matching Puppeteer Docker image, using Linux/amd64, SwiftSha
 two CPUs and 7 GB RAM. Docker must be running. On ARM hosts this uses x86 emulation;
 it is useful for reproducing Linux failures but is not identical to native Ubuntu CI.
 It does not generate documentation or install dependencies. Build the packages first.
-Use `--site /path/to/production/demo` to reuse a bundle. Standard capture options such
+Use `--site /path/to/preview-site` to reuse a bundle containing `preview.html`, built with
+`node scripts/preview/build.mjs --output /path/to/preview-site`. Standard capture options such
 as `--width`, `--height`, `--warmup`, `--backend` and `--output` override example metadata.
-Default output is ignored `tests/output/preview-linux/`.
+Default output is ignored `tests/output/preview-linux/`. Video formats are encoded on the host
+after the container exports every frame; FFmpeg must be installed on the host for these captures.
 
 Captures record the browser version and flags, adapter/device features and limits,
 GPU errors and device loss, shader/pipeline timings, the last simulation/render phase,
@@ -104,15 +106,16 @@ orientation, and an unaligned width before CI attempts the example collection.
 `npm test -- --skip-build --set diagnostics` tests logging and row packing without a browser.
 
 Linux software captures disable Chrome's GPU watchdog because software shader work
-can exceed its hardware-oriented deadline. The capture retains its own 180-second
-timeout. This follows the mitigation in
+can exceed its hardware-oriented deadline. Capture still has preparation/frame inactivity deadlines
+and a 30-minute absolute cap. Successful shader, pipeline and graph completions renew inactivity;
+diagnostic heartbeats and submissions do not. This follows the mitigation in
 [Three.js PR #33650](https://github.com/mrdoob/three.js/pull/33650).
 [Chromium's SwiftShader documentation](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/gpu/swiftshader.md)
 and [Chrome's headless WebGPU guide](https://developer.chrome.com/blog/supercharge-web-ai-testing)
 explain the graphics backend configuration. Additional Vulkan flags alone are not
 proof of a working capture; use the pixel preflight and a complete example capture.
 
-### Investigation results
+### Earlier rendering and Maglev investigation
 
 Using Puppeteer 25.12.0 / Chrome 154.0.8037.57 in the cached Debian Linux/amd64
 container on an ARM Mac, the original fireflies capture reproduced the exact
@@ -136,11 +139,19 @@ fireflies, attached glow pulses, active lights, and valid source attachments. Th
 images were inspected. Native Mac WebGPU also passed. No preset or light renderer
 was removed or reduced in the final code.
 
-The workaround is limited to Linux CI automation browsers; baseline/TurboFan JIT,
-WebAssembly, and WebGPU remain enabled. Interactive rendering is unchanged. Both revisions in benchmark comparisons use the same
+That workaround disables Maglev in Linux CI automation browsers. WebGPU previews additionally disable
+TurboFan: complex pressure graphs can stall during JavaScript generation even with Maglev disabled.
+This additional flag applies only to software WebGPU previews; WebGL, native captures and benchmark
+profiles retain their existing flags. WebAssembly and WebGPU remain enabled. Interactive rendering is unchanged.
+Both revisions in benchmark comparisons use the same
 automation browser profile. The pixel preflight additionally exercises the
 actual Three.js shader constant formatter repeatedly. Ubuntu runner and Puppeteer
 versions are pinned, and failure diagnostics remain uploaded for native CI results.
+
+Pressure divergence also required graph-local, axis-specialized functions and reused sparse addresses:
+the expanded dynamic-component shader could validate successfully yet stall SwiftShader pipeline compilation.
+Graph completion and GPU compilation are tracked separately so future failures identify the pending operation.
+Optional full pressure diagnostics are prepared only when requested; ordinary captures retain the solver work.
 
 Documentation media lives in `apps/docs/public/previews/` and is ignored by Git.
 `npm run generate:previews --workspace @rzmps/docs` generates the complete set; use

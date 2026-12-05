@@ -21,7 +21,8 @@
       "launch": {
         "timeout": 30000,
         "protocolTimeout": 240000
-      }
+      },
+      "webgpuLinuxCi": ["--js-flags=--no-maglev --no-turbofan"]
     },
     "benchmark": {
       "args": ["--enable-precise-memory-info"],

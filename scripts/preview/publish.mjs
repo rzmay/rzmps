@@ -15,6 +15,7 @@ import { generatePreviews } from '../../apps/docs/scripts/generate-previews.mjs'
 import { inspectMedia, toolVersions } from './media.mjs';
 import { createPreviewStore } from './createPreviewStore.mjs';
 import { fetchPublishedPreview, publishPreview, cleanupPreview } from './publication.utils.mjs';
+import { createPreviewPlanner } from './createPreviewPlanner.mjs';
 
 const [task, ...args] = process.argv.slice(2);
 const { values } = parseArgs({
@@ -31,9 +32,11 @@ await fs.mkdir(output, { recursive: true });
 const examples = discoverExamples();
 const started = Date.now();
 const requiresMediaTools = ['plan', 'capture', 'validate', 'publish'].includes(task);
-const expected = requiresMediaTools
-  ? previewInputs(examples, { ...toolVersions(), chrome: PUPPETEER_REVISIONS.chrome })
-  : new Map(examples.map(example => [example.id, null]));
+const tools = requiresMediaTools ? { ...toolVersions(), chrome: PUPPETEER_REVISIONS.chrome } : {};
+const planner = task === 'plan' ? createPreviewPlanner(examples, tools) : null;
+const expected =
+  planner?.expected ??
+  (requiresMediaTools ? previewInputs(examples, tools) : new Map(examples.map(example => [example.id, null])));
 const selected = values.presets.trim() ? values.presets.trim().split(/[\s,]+/) : examples.map(entry => entry.id);
 for (const id of [values.example, ...selected].filter(Boolean))
   if (!expected.has(id)) throw new Error(`Unknown preview preset: ${id}`);
@@ -62,9 +65,14 @@ async function save(result) {
       summary,
       `| ${values.example ?? 'plan'} | ${result.status} | ${(Date.now() - started) / 1000}s | ${text} |\n`,
     );
-    for (const id of result.skipped ?? [])
+    for (const decision of result.decisions ?? [])
+      await fs.appendFile(
+        summary,
+        `| ${decision.id} (${decision.backend}) | ${decision.action} | — | ${decision.reason} |\n`,
+      );
+    for (const id of result.decisions ? [] : (result.skipped ?? []))
       await fs.appendFile(summary, `| ${id} | skipped | — | current or unconfigured |\n`);
-    for (const entry of result.include ?? [])
+    for (const entry of result.decisions ? [] : (result.include ?? []))
       await fs.appendFile(summary, `| ${entry.id} | planned | — | stale or missing |\n`);
   }
 }
@@ -124,18 +132,20 @@ try {
         );
     } else {
       const include = [],
-        skipped = [];
+        skipped = [],
+        decisions = [];
       for (const id of [...new Set(selected)]) {
         const remote = values.force ? null : await fetchPublishedPreview(base, id);
-        if (remote?.inputHash === expected.get(id)) skipped.push(id);
-        else
-          include.push({
-            id,
-            inputHash: expected.get(id),
-            backend: examples.find(example => example.id === id).previewSettings?.backend ?? previewDefaults.backend,
-          });
+        const decision = planner.decide(
+          examples.find(example => example.id === id),
+          remote,
+          values.force,
+        );
+        decisions.push(decision);
+        if (decision.action === 'skip') skipped.push(id);
+        else include.push({ id, inputHash: decision.inputHash, backend: decision.backend });
       }
-      await save({ status: 'planned', include, skipped });
+      await save({ status: 'planned', include, skipped, decisions });
       if (process.env.GITHUB_OUTPUT)
         await fs.appendFile(
           process.env.GITHUB_OUTPUT,

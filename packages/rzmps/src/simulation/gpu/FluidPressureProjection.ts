@@ -463,9 +463,10 @@ export default class FluidPressureProjection {
       this.initialize(collector, output);
       if (before) this.captureBefore(collector, before);
       this.solve(collector, input, output, iterations);
-      // Profiling/adaptive controls can be enabled after cold preparation.
-      this.measure(collector, output, false);
-      this.measureVelocity(collector, output);
+      // Warm only requested diagnostics; full residual sampling is substantially larger than the solver.
+      const diagnostics = this.controls?.();
+      if (diagnostics?.diagnostics) this.measure(collector, output, false);
+      else if (diagnostics?.measureVelocity) this.measureVelocity(collector, output);
       this.multigrid?.prepareAllLevels(collector);
       this.namePrograms(input, before);
       const programs = [...new Set(nodes)];
@@ -665,7 +666,8 @@ export default class FluidPressureProjection {
     return vec3(coordinate).greaterThanEqual(vec3(0)).all().and(vec3(coordinate).lessThan(this.dimensionsNode).all());
   }
 
-  private occupied(coordinate: Node<'ivec3'>): Node<'bool'> {
+  private occupied(coordinate: Node<'ivec3'>, cachedIndex?: Node<'uint'>): Node<'bool'> {
+    const index = cachedIndex ?? this.cell(coordinate).toVar();
     const wall = (['x', 'y', 'z'] as const)
       .map(axis =>
         float(coordinate[axis])
@@ -680,11 +682,11 @@ export default class FluidPressureProjection {
       .reduce((a, b) => a.or(b));
     return wall.or(
       this.inside(coordinate)
-        .and(this.grid ? this.grid.active(this.cell(coordinate)) : this.inside(coordinate))
+        .and(this.grid ? this.grid.active(index) : this.inside(coordinate))
         .and(
           this.openness
-            ? this.openness.element(this.cell(coordinate)).w.lessThanEqual(0)
-            : this.solid.element(this.cell(coordinate)).greaterThanEqual(0.5),
+            ? this.openness.element(index).w.lessThanEqual(0)
+            : this.solid.element(index).greaterThanEqual(0.5),
         ),
     );
   }
@@ -709,30 +711,32 @@ export default class FluidPressureProjection {
   }
 
   private open(face: Node<'ivec3'>, axis: number | Node<'int'>): Node<'float'> {
-    const lower = face.sub(this.axis(axis));
-    if (!this.openness) return this.occupied(lower).or(this.occupied(face)).select(float(0), float(1));
+    const lower = face.sub(this.axis(axis)).toVar();
+    const faceIndex = this.cell(face).toVar();
+    const lowerIndex = this.cell(lower).toVar();
+    if (!this.openness)
+      return this.occupied(lower, lowerIndex).or(this.occupied(face, faceIndex)).select(float(0), float(1));
     const outside = this.inside(face)
       .not()
-      .or(this.grid ? this.grid.active(this.cell(face)).not() : this.inside(face).not());
-    const closed = this.occupied(lower).or(this.occupied(face));
-    return closed.select(
-      float(0),
-      outside.select(float(1), this.component(this.openness.element(this.cell(face)), axis)),
-    );
+      .or(this.grid ? this.grid.active(faceIndex).not() : this.inside(face).not());
+    const closed = this.occupied(lower, lowerIndex).or(this.occupied(face, faceIndex));
+    return closed.select(float(0), outside.select(float(1), this.component(this.openness.element(faceIndex), axis)));
   }
 
   private wall(face: Node<'ivec3'>, axis: number | Node<'int'>): Node<'float'> {
     if (!this.wallVelocity) return float(0);
-    const lower = face.sub(this.axis(axis));
-    const velocity = this.component(this.wallVelocity.element(this.cell(face)), axis);
+    const lower = face.sub(this.axis(axis)).toVar();
+    const faceIndex = this.cell(face).toVar();
+    const lowerIndex = this.cell(lower).toVar();
+    const velocity = this.component(this.wallVelocity.element(faceIndex), axis);
     if (!this.openness) return this.inside(face).select(velocity, float(0));
     // A lower solid voxel may close a geometrically clear face owned by the fluid voxel.
     // Its rigid velocity, rather than the fluid owner's zero, defines that conservative wall.
-    const useLower = this.occupied(lower).and(
-      this.component(this.openness.element(this.cell(face)), axis).greaterThanEqual(1),
+    const useLower = this.occupied(lower, lowerIndex).and(
+      this.component(this.openness.element(faceIndex), axis).greaterThanEqual(1),
     );
     return this.inside(face).select(
-      useLower.select(this.component(this.wallVelocity.element(this.cell(lower)), axis), velocity),
+      useLower.select(this.component(this.wallVelocity.element(lowerIndex), axis), velocity),
       float(0),
     );
   }
@@ -754,10 +758,16 @@ export default class FluidPressureProjection {
     const measured = change?.y.greaterThan(0);
     const wallFactor = measured ? measured.select(0, 1) : float(1);
     const divergence = float(0).toVar();
-    Loop(3, ({ i }) => {
-      divergence.addAssign(this.flux(c.add(this.axis(i)), i, wallFactor));
-      divergence.subAssign(this.flux(c, i, wallFactor));
-    });
+    // Specialize vector components before sparse lookup expansion; own functions per shader graph.
+    for (let axis = 0; axis < 3; axis++) {
+      const flux = Fn(([face, factor]: [Node<'ivec3'>, Node<'float'>]) => this.flux(face, axis, factor), {
+        face: 'ivec3',
+        factor: 'float',
+        return: 'float',
+      });
+      divergence.addAssign(flux(c.add(this.axis(axis)), wallFactor));
+      divergence.subAssign(flux(c, wallFactor));
+    }
     return divergence.div(this.h).add(change && measured ? measured.select(change.x, 0) : float(0));
   }
 
@@ -1152,11 +1162,12 @@ export default class FluidPressureProjection {
       }
     }
     this.divergenceNode ??= this.compute(index => {
-      const c = this.coordinate(index, this.n);
+      const c = this.coordinate(index, this.n).toVar();
+      const active = this.active(c).toVar();
       const divergence = this.divergenceAt(c, index);
       const target = this.targetDivergence ? this.targetDivergence(index) : float(0);
-      this.divergence.element(index).assign(this.active(c).select(divergence.sub(target), float(0)));
-      If(this.active(c).not(), () => {
+      this.divergence.element(index).assign(active.select(divergence.sub(target), float(0)));
+      If(active.not(), () => {
         this.pressure.element(index).assign(0);
       });
     });

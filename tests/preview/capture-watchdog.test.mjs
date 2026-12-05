@@ -76,6 +76,10 @@ test('only advancing completed work refreshes idle time', () => {
   assert.equal(watchdog.snapshot().completedFrames, 2);
   assert.ok(watchdog.snapshot().rollingFPS > 0);
   assert.ok(watchdog.snapshot().etaMs > 0);
+  assert.equal(watchdog.report({ phase: 'encoding-start' }), false);
+  assert.equal(watchdog.snapshot().stage, 'encoding');
+  assert.equal(watchdog.report({ phase: 'encoding-complete' }), false);
+  assert.equal(watchdog.snapshot().stage, 'complete');
 });
 
 function fixture(t, options = defaults) {
@@ -187,4 +191,36 @@ test('shader logging cannot extend the cold GPU initialization deadline', async 
   watchdog.report({ phase: 'gpu-preparation' });
   await advance(60000);
   await failure;
+});
+
+test('completed pipelines renew preparation inactivity beyond 120 seconds; duplicate completions do not', async t => {
+  const { watchdog, advance } = fixture(t, { ...defaults, initTimeoutMs: 120000 });
+  let finish;
+  const run = watchdog.run(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      }),
+  );
+  await advance(0);
+  watchdog.report({ phase: 'gpu-preparation' });
+  for (let pipelineId = 1; pipelineId <= 4; pipelineId++) {
+    await advance(100000);
+    assert.equal(watchdog.report({ phase: 'pipeline-ready', pipelineId }), true);
+    await advance(1);
+    assert.equal(watchdog.report({ phase: 'pipeline-ready', pipelineId }), false);
+    assert.equal(watchdog.snapshot().idleMs, 1);
+  }
+  finish('ready');
+  assert.equal(await run, 'ready');
+});
+
+test('only unique completed shaders and advancing queue completions count as GPU progress', () => {
+  const watchdog = createCaptureWatchdog(defaults);
+  assert.equal(watchdog.report({ phase: 'shader-module', shader: 1 }), false);
+  assert.equal(watchdog.report({ phase: 'shader-ready', shader: 1 }), true);
+  assert.equal(watchdog.report({ phase: 'shader-ready', shader: 1 }), false);
+  assert.equal(watchdog.report({ phase: 'queue-submit', submissions: 10 }), false);
+  assert.equal(watchdog.report({ phase: 'queue-complete', submissions: 10 }), true);
+  assert.equal(watchdog.report({ phase: 'queue-checkpoint', submissions: 9 }), false);
 });

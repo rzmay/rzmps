@@ -7,6 +7,9 @@ export function browserArguments({
   profile = 'preview',
   vsync = true,
   software = ci && platform === 'linux',
+  // #region webgpu-preview
+  backend,
+  // #endregion webgpu-preview
 } = {}) {
   const selected = config.profiles[profile];
   if (!selected) throw new Error(`Unknown browser profile: ${profile}`);
@@ -17,6 +20,9 @@ export function browserArguments({
       ...config.environments[software ? 'linuxCi' : 'native'],
       ...selected.args,
       ...(software ? selected.linuxCi : []),
+      // #region webgpu-preview
+      ...(software && backend === 'webgpu' ? (selected.webgpuLinuxCi ?? []) : []),
+      // #endregion webgpu-preview
       ...(!vsync ? config.uncapped : []),
     ]),
   ];

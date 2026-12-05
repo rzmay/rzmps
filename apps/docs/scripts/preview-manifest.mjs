@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import ts from 'typescript';
 import { root } from './examples.mjs';
 import { previewDefaults } from './preview-settings.mjs';
 export const previewDirectory = path.join(root, 'apps/docs/public/previews');
@@ -17,39 +18,147 @@ function tree(directory) {
       return entry.isDirectory() ? tree(file) : [file];
     });
 }
-export function previewInputs(examples, tools = {}) {
-  const sharedFiles = [
-    ...['rzmps', 'ammo', 'jolt', 'rapier'].flatMap(name => tree(path.join(root, 'packages', name, 'src'))),
-    ...tree(path.join(root, 'examples/assets')),
-    ...tree(path.join(root, 'examples/scenes')),
-    ...tree(path.join(root, 'examples/utils')),
-    ...tree(path.join(root, 'apps/demo/src/rendering')),
-    ...tree(path.join(root, 'scripts/preview')).filter(
-      file =>
-        !file.endsWith('.md') &&
-        !['benchmark.mjs', 'publish.mjs', 'publication.utils.mjs', 'createPreviewStore.mjs'].includes(
-          path.basename(file),
-        ),
+const groups = [
+  ...['rzmps', 'ammo', 'jolt', 'rapier'].map(name => `packages/${name}/src/`),
+  'examples/assets/',
+  'examples/scenes/',
+  'examples/utils/',
+  'apps/demo/src/rendering/',
+  'scripts/preview/',
+];
+const direct = [
+  'apps/docs/scripts/generate-previews.mjs',
+  'apps/docs/scripts/preview-settings.mjs',
+  'apps/demo/vite.config.mjs',
+  'apps/demo/preview.html',
+  'scripts/browser/launch.utils.mjs',
+  'scripts/config/browser.json',
+  'package-lock.json',
+];
+const publishing = new Set(['benchmark.mjs', 'publish.mjs', 'publication.utils.mjs', 'createPreviewStore.mjs']);
+const webglCapture = new Set([
+  'capture.mjs',
+  'harness.js',
+  'audioCapture.mjs',
+  'readback.utils.mjs',
+  'media.mjs',
+  'startVideoStream.mjs',
+  'resolveScene.mjs',
+  'build.mjs',
+]);
+const planning = new Set(['linux.mjs', 'readPreviewRevision.mjs', 'createPreviewPlanner.mjs']);
+function orderedFiles(source) {
+  const compare = (a, b) => {
+    const left = a.split('/'),
+      right = b.split('/');
+    for (let i = 0; i < Math.min(left.length, right.length); i++) {
+      const order = left[i].localeCompare(right[i], 'en');
+      if (order) return order;
+    }
+    return left.length - right.length;
+  };
+  return [
+    ...groups.flatMap(prefix =>
+      source.files
+        .filter(
+          file =>
+            file.startsWith(prefix) &&
+            !file.split('/').some(part => part.startsWith('.')) &&
+            !file.endsWith('.md') &&
+            (!prefix.startsWith('scripts/preview') || !publishing.has(path.basename(file))),
+        )
+        .sort(compare),
     ),
-    ...[
-      'apps/docs/scripts/generate-previews.mjs',
-      'apps/docs/scripts/preview-settings.mjs',
-      'apps/demo/vite.config.mjs',
-      'apps/demo/preview.html',
-      'scripts/browser/launch.utils.mjs',
-      'scripts/config/browser.json',
-      'package-lock.json',
-    ].map(f => path.join(root, f)),
+    ...direct,
   ];
-  const common = createHash('sha256').update(JSON.stringify(tools));
-  for (const file of sharedFiles) common.update(path.relative(root, file)).update(fs.readFileSync(file));
-  const sharedHash = common.digest('hex');
-  return new Map(
-    examples.map(example => [
-      example.id,
-      checksum(sharedHash + fs.readFileSync(path.join(root, 'examples', example.file), 'utf8')),
-    ]),
-  );
+}
+function relevant(file, backend) {
+  if (file.startsWith('scripts/preview/')) {
+    const name = path.basename(file);
+    if (planning.has(name)) return false;
+    if (backend === 'webgl' && !webglCapture.has(name)) return false;
+  }
+  if (
+    backend === 'webgl' &&
+    (file.includes('/gpu/') ||
+      /^packages\/rzmps\/src\/modules\/(GasSimulation|FLIPSimulation|FluidSimulation)/.test(file) ||
+      file.endsWith('/createWebGPURenderer.js'))
+  )
+    return false;
+  return true;
+}
+/** Keep backend-only regions out of WebGL identity, while retaining every shared executable change. */
+function fingerprintBytes(file, bytes, backend) {
+  if (file === 'scripts/config/browser.json') {
+    const configuration = JSON.parse(bytes);
+    if (backend === 'webgl') delete configuration.profiles.preview.webgpuLinuxCi;
+    return JSON.stringify(configuration);
+  }
+  if (file === 'scripts/browser/launch.utils.mjs' || file === 'scripts/preview/capture.mjs') {
+    let code = bytes.toString();
+    if (backend === 'webgl')
+      code = code.replace(
+        /^[ \t]*\/\/ #region webgpu-preview\r?\n[\s\S]*?^[ \t]*\/\/ #endregion webgpu-preview[^\n]*\n?/gm,
+        '',
+      );
+    const ast = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    const printed = ts.createPrinter({ removeComments: true }).printFile(ast);
+    const formatted = ts.createSourceFile(file, printed, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    const tokens = [];
+    const visit = node => {
+      const children = node.getChildren(formatted);
+      if (children.length) children.forEach(visit);
+      else if (node.kind !== ts.SyntaxKind.EndOfFileToken) tokens.push([node.kind, node.getText(formatted)]);
+    };
+    visit(formatted);
+    const closing = [ts.SyntaxKind.CloseBraceToken, ts.SyntaxKind.CloseBracketToken, ts.SyntaxKind.CloseParenToken];
+    return JSON.stringify(
+      tokens.filter(
+        ([kind], index) =>
+          kind !== ts.SyntaxKind.CommaToken ||
+          !closing.includes(tokens[index + 1]?.[0]) ||
+          tokens[index - 1]?.[0] === ts.SyntaxKind.OmittedExpression,
+      ),
+    );
+  }
+  return bytes;
+}
+function localSource() {
+  return {
+    files: groups.flatMap(prefix => tree(path.join(root, prefix)).map(file => path.relative(root, file))),
+    read: file => fs.readFileSync(path.join(root, file)),
+  };
+}
+/** Backend-scoped fingerprints plus tool-independent source identities for a conservative legacy bridge. */
+export function previewFingerprints(examples, tools = {}, source = localSource(), legacy = false) {
+  const files = orderedFiles(source),
+    inputs = new Map(),
+    sources = new Map();
+  for (const backend of new Set(examples.map(example => example.previewSettings?.backend ?? previewDefaults.backend))) {
+    const selected = legacy ? files : files.filter(file => relevant(file, backend));
+    const common = createHash('sha256').update(JSON.stringify(tools));
+    const visual = createHash('sha256');
+    if (!legacy) common.update(`preview-v2:${backend}`);
+    for (const file of selected) {
+      const original = source.read(file);
+      const bytes = legacy ? original : fingerprintBytes(file, original, backend);
+      common.update(file).update(bytes);
+      visual.update(file).update(bytes);
+    }
+    const sharedHash = common.digest('hex'),
+      visualHash = visual.digest('hex');
+    for (const example of examples.filter(
+      entry => (entry.previewSettings?.backend ?? previewDefaults.backend) === backend,
+    )) {
+      const code = source.read(`examples/${example.file}`).toString();
+      inputs.set(example.id, checksum(sharedHash + code));
+      sources.set(example.id, checksum(visualHash + code));
+    }
+  }
+  return { inputs, sources };
+}
+export function previewInputs(examples, tools = {}) {
+  return previewFingerprints(examples, tools).inputs;
 }
 export function readPreviewManifest() {
   const file = path.join(previewDirectory, 'manifest.json');
