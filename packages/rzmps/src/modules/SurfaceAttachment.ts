@@ -164,7 +164,9 @@ export default class SurfaceAttachment extends Module {
           particle.velocity.assign(transformDirectionGPU(velocity, this.toSimulation).div(particle.speed));
         });
       }).Else(() => {
-        If(this.kill.greaterThan(0), () => particle.alive.assign(uint(0)));
+        If(this.kill.greaterThan(0), () => {
+          particle.alive.assign(uint(0));
+        });
       });
     });
   }

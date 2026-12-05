@@ -158,3 +158,41 @@ capture assets, then `RZMPS_PREVIEW_SITE=<directory>` skips rebuilding them. The
 
 Cloud resources and credentials are not provisioned by this change. Validate a real one-preset
 publication and runtime refresh after configuring R2 before expanding the first production batch.
+
+## WebGPU failure isolation
+
+GPU workers first check minimal compute/readback and scene rendering, then the standard 10k GPU
+benchmark workload and a lightweight GPU particle fixture through the preview harness. These checks
+use the same pinned Chrome and preview launch profile as the real capture. Backend verification is
+explicit: a WebGL fallback fails the check. Production preset quality, duration and frame spacing
+remain controlled by preset metadata.
+
+Cold GPU preparation (initial scene shaders and the first completed simulation update) uses the
+120-second initialization budget. Once ready, the ordinary 60-second progress watchdog applies.
+GPU warmup yields after each completed update so asynchronous preparation/readback can settle and
+software adapters do not accumulate thirty updates before the first completion check. Shader creation,
+submission and console messages never count as completed warmup.
+
+`diagnostics.json` preserves actual adapter/device limits and features, submission/dispatch counts,
+the latest queue wait/completion, and CPU simulation-update duration. Shader sources and Chromium
+stderr remain in the failure artifact. GPU workers also enable `RZMPS_PREVIEW_GPU_TRACE=true`, which
+adds completion checkpoints for the first 128 submissions. Its bounded pending-submission list helps
+distinguish an unfinished shader/dispatch from rendering or image export. Local captures can enable
+the same diagnostic without changing simulation or media settings:
+
+```sh
+RZMPS_PREVIEW_GPU_TRACE=true node scripts/preview/publish.mjs capture --example flipFluid --force
+
+# Focused checks, with packages built and Chrome installed.
+node --test tests/preview/readback.browser.test.mjs tests/preview/gpu-reliability.browser.test.mjs
+RZMPS_GPU_CAPTURE_EXTENDED=true node --test tests/preview/gpu-reliability.browser.test.mjs
+```
+
+The extended checks include FLIP, volumetric smoke and volumetric fire. They reduce only the diagnostic
+image dimensions and clip length; preset simulation quality remains unchanged. For finer separation,
+the existing A–H capture diagnostic separates simulation-only frames, rendering, queue completion and
+image export. Diagnostic captures are never substituted for published previews.
+
+A successful native GPU capture does not establish hosted SwiftShader throughput. Compare adapter,
+Chrome version, completed dispatches and queue timing before attributing a software-runner timeout
+to simulation correctness; an emulated Linux/x64 container is also not a native Actions timing baseline.

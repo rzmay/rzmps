@@ -142,11 +142,11 @@ class FLIPSimulation extends FluidSimulation {
     const condition: SubSystemGPUCondition = (particle, dt, context) => {
       const selected = activity(particle, dt, context).toVar();
       if (options.samplerGPU) {
-        If(selected, () =>
+        If(selected, () => {
           selected.assign(
             liquidSurfaceConditionGPU(particle, context.system, options.samplerGPU!, { minimumDeformity }),
-          ),
-        );
+          );
+        });
       }
 
       const grid = context.spatialGrid;
@@ -157,9 +157,9 @@ class FLIPSimulation extends FluidSimulation {
           .mul(neighborRadius)
           .max(1e-5);
         grid.forEachParticleInRadius(particle.position, radius, neighbor => {
-          If(neighbor.index.notEqual(particle.index).or(neighbor.generation.notEqual(particle.generation)), () =>
-            count.addAssign(1),
-          );
+          If(neighbor.index.notEqual(particle.index).or(neighbor.generation.notEqual(particle.generation)), () => {
+            count.addAssign(1);
+          });
         });
         selected.assign(count.greaterThanEqual(minimumNeighbors).and(count.lessThanEqual(maximumNeighbors)));
       });

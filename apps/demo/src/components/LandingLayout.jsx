@@ -7,7 +7,7 @@ import { ChevronLeft, Menu } from 'lucide-react';
 const CONTRIBUTORS = ['rzmay'];
 
 export default function LandingLayout({ children, onExampleSelect }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(() => !window.matchMedia('(max-width: 959px)').matches);
   const toggleRef = useRef(null);
 
   useEffect(() => {

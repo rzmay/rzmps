@@ -128,7 +128,12 @@ try {
       for (const id of [...new Set(selected)]) {
         const remote = values.force ? null : await fetchPublishedPreview(base, id);
         if (remote?.inputHash === expected.get(id)) skipped.push(id);
-        else include.push({ id, inputHash: expected.get(id) });
+        else
+          include.push({
+            id,
+            inputHash: expected.get(id),
+            backend: examples.find(example => example.id === id).previewSettings?.backend ?? previewDefaults.backend,
+          });
       }
       await save({ status: 'planned', include, skipped });
       if (process.env.GITHUB_OUTPUT)

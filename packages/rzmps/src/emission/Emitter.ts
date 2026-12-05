@@ -925,7 +925,9 @@ class Emitter extends EventReceiver {
           runtime.distance.xyz.assign(emitterPosition);
         }).Else(() => {
           runtime.distance.xyz.assign(emitterPosition);
-          If(rateOverDistance.lessThanEqual(float(0)), () => runtime.timing.z.assign(float(0)));
+          If(rateOverDistance.lessThanEqual(float(0)), () => {
+            runtime.timing.z.assign(float(0));
+          });
         });
       }
 

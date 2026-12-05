@@ -127,6 +127,7 @@ jobs:
       RZMPS_PREVIEW_PROGRESS_TIMEOUT_MS: '60000'
       RZMPS_PREVIEW_TIMEOUT_MS: '1800000'
       PUPPETEER_SKIP_DOWNLOAD: 'true'
+      RZMPS_PREVIEW_GPU_TRACE: ${{ matrix.backend == 'webgpu' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -152,6 +153,11 @@ jobs:
       - run: >-
           sudo env "PATH=$PATH" "PUPPETEER_CACHE_DIR=$HOME/.cache/puppeteer"
           npx --no-install puppeteer browsers install chrome --install-deps
+      - name: Verify WebGPU compute, rendering and benchmark-to-preview parity
+        if: matrix.backend == 'webgpu'
+        run: >-
+          node --test --test-concurrency=1 tests/preview/readback.browser.test.mjs
+          tests/preview/gpu-reliability.browser.test.mjs
       - name: Capture one preset
         run: node scripts/preview/publish.mjs capture --example "$PREVIEW_ID" --force
       - name: Validate media

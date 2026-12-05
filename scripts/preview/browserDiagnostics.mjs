@@ -26,6 +26,24 @@ export async function attachBrowserDiagnostics(browser, page, options, args, onE
   const urgent = event => /error|failed|lost|crash/.test(event.phase) || event.phase === 'complete';
   const report = event => {
     const entry = { elapsedMs: Date.now() - started, ...event };
+    // Keep device identity and the last execution boundary even after verbose shader events roll off.
+    if (['adapter-ready', 'device-ready', 'queue-wait', 'queue-complete', 'compute-dispatch'].includes(event.phase))
+      (state.gpu ??= {})[event.phase] = entry;
+    if (event.phase === 'queue-submit' && process.env.RZMPS_PREVIEW_GPU_TRACE === 'true') {
+      const pending = ((state.gpu ??= {}).pendingSubmissions ??= {});
+      if (Object.keys(pending).length < 128) pending[event.submissions] = entry;
+    }
+    if (event.phase === 'queue-checkpoint') {
+      (state.gpu ??= {}).lastCompletedSubmission = event.submissions;
+      for (const key of Object.keys(state.gpu.pendingSubmissions ?? {}))
+        if (Number(key) <= event.submissions) delete state.gpu.pendingSubmissions[key];
+    }
+    if (event.phase === 'pipeline-start') {
+      const pending = ((state.gpu ??= {}).pendingPipelines ??= {});
+      if (Object.keys(pending).length < 32) pending[event.pipelineId] = entry;
+    } else if (event.phase === 'pipeline-ready' || event.phase === 'pipeline-failed') {
+      delete state.gpu?.pendingPipelines?.[event.pipelineId];
+    }
     state.events.push(entry);
     if (state.events.length > 300) state.events.shift();
     if (onEvent(entry)) state.progress = entry;
@@ -61,7 +79,7 @@ export async function attachBrowserDiagnostics(browser, page, options, args, onE
     progressWrite = progressWrite.then(() => fs.writeFile(path.join(options.output, 'diagnostics.json'), contents));
     await progressWrite;
   });
-  await page.evaluateOnNewDocument(installWebGPUDiagnostics);
+  await page.evaluateOnNewDocument(installWebGPUDiagnostics, { trace: process.env.RZMPS_PREVIEW_GPU_TRACE === 'true' });
   const stderr = chunk => {
     state.chromium = (state.chromium + chunk.toString()).slice(-256 * 1024);
   };

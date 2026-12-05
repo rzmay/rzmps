@@ -89,6 +89,7 @@ async function capture(options) {
       nativeEvents: () => import('../../tests/preview/fixtures/nativeEvents.js'),
       eventScopes: () => import('../../tests/preview/fixtures/eventScopes.js'),
       gpuKill: () => import('../../tests/preview/fixtures/gpuKill.js'),
+      gpuBenchmark: () => import('../../tests/preview/fixtures/gpuBenchmark.js'),
       simulationSpaces: () => import('../../tests/preview/fixtures/simulationSpaces.js'),
     };
     const example = Object.hasOwn(fixtures, options.example)
@@ -104,8 +105,7 @@ async function capture(options) {
     const rendererStarted = performance.now();
     await report('renderer-init');
     if (options.backend === 'webgpu') {
-      if (!navigator.gpu || !(await navigator.gpu.requestAdapter()))
-        throw new Error('WebGPU is unavailable; no fallback was attempted');
+      if (!navigator.gpu) throw new Error('WebGPU is unavailable; no fallback was attempted');
       renderer = await createWebGPURenderer({ antialias: true, forceWebGL: false });
       if (!renderer.backend.isWebGPUBackend) throw new Error('WebGPU initialization used an unexpected backend');
       const backend = renderer.backend;
@@ -218,9 +218,17 @@ async function capture(options) {
       }
       firstRender = false;
     };
+    if (options.backend === 'webgpu') await report('gpu-preparation');
     await report('initial-render');
     await render(); // Establish RZMPS camera/renderer context before the first step.
     await report('initial-render-complete');
+    if (options.backend === 'webgpu') {
+      // Match the demo and fluid benchmarks: compile against finalized bindings before advancing time.
+      await report('simulation-prepare');
+      await timed('simulationPreparation', () => system.prepare(renderer));
+      await report('simulation-prepared');
+    }
+    if (options.backend === 'webgpu' && options.warmup === 0) await report('gpu-prepared');
     async function advance(count, deltaTime = options.deltaTime, warmup = false) {
       let lastWarmupReport = performance.now();
       for (let i = 0; i < count; i++) {
@@ -230,18 +238,28 @@ async function capture(options) {
         scene.traverse(object => {
           if (typeof object.advanceFrames === 'function' && !object.isSubSystem) roots.push(object);
         });
+        const updateStarted = performance.now();
+        await report('simulation-update', { nextStep: step + 1, systems: roots.length });
         for (const root of roots) root.advanceFrames(1, deltaTime);
+        await report('simulation-updated', { nextStep: step + 1, durationMs: performance.now() - updateStarted });
         await audioCapture?.advance(deltaTime);
         step++;
         // Let asynchronous GPU lifecycle consumers (including persistent decals)
         // observe frames during warmup, as they do in a real animation loop.
-        if (options.backend === 'webgpu' && step % 30 === 0) {
+        if (options.backend === 'webgpu' && (warmup || step % 30 === 0)) {
           if (deviceLost) throw deviceLost;
           await report('warmup-submit');
-          await renderer.backend.device.queue.onSubmittedWorkDone();
+          await timed('warmupSynchronization', () => renderer.backend.device.queue.onSubmittedWorkDone());
           await new Promise(resolve => setTimeout(resolve, 0));
+          if (warmup && step === 1) await report('gpu-prepared');
         }
-        if (warmup && (step % 30 === 0 || i === count - 1 || performance.now() - lastWarmupReport >= 1000)) {
+        if (
+          warmup &&
+          (options.backend === 'webgpu' ||
+            step % 30 === 0 ||
+            i === count - 1 ||
+            performance.now() - lastWarmupReport >= 1000)
+        ) {
           await report('warmup-progress');
           lastWarmupReport = performance.now();
         }

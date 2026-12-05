@@ -150,7 +150,11 @@ class ParticleSystem extends THREE.Object3D {
     // Store these here so that other renderers/modules can access easily.
     // The dummy renders no color, but avoids frustum culling so offscreen roots
     // can still capture the active renderer, scene, and camera.
-    this._contextCaptureDummy = new THREE.Mesh();
+    // A degenerate triangle preserves render callbacks on both backends without contributing pixels or depth.
+    const contextGeometry = new THREE.BufferGeometry();
+    contextGeometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+    const contextMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+    this._contextCaptureDummy = new THREE.Mesh(contextGeometry, contextMaterial);
     this._contextCaptureDummy.frustumCulled = false;
     this.add(this._contextCaptureDummy);
 
@@ -912,7 +916,7 @@ class ParticleSystem extends THREE.Object3D {
 
   private readonly _rendererObjects = new Set<THREE.Object3D>();
   private readonly _worldRendererRoot = new THREE.Group();
-  private _contextCaptureDummy: THREE.Mesh;
+  private _contextCaptureDummy: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private readonly _simulationDistanceWorldPos = new THREE.Vector3();
   private readonly _simulationDistanceCameraWorldPos = new THREE.Vector3();
   private readonly _emitterContextWorldPosition = new THREE.Vector3();
@@ -1895,6 +1899,8 @@ class ParticleSystem extends THREE.Object3D {
     this.cleanup();
     this._materialCopyRegistry?.dispose();
     this._materialCopyRegistry = undefined;
+    this._contextCaptureDummy.geometry.dispose();
+    this._contextCaptureDummy.material.dispose();
     this.dispatchEvent({ type: 'destroyed' } as unknown as Parameters<typeof this.dispatchEvent>[0]);
   }
 

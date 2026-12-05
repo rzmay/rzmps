@@ -77,6 +77,7 @@ export class ParticleSystemGUI {
       width: options.width ?? 360,
       container: options.container,
     });
+    if (window.matchMedia('(max-width: 959px)').matches) this.gui.close();
     this.injectStyles();
     this.gui.onChange(() => {
       this.emitCode();

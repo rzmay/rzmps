@@ -14,6 +14,7 @@ test('full demo builds the system GUI, exports code, and switches scenes', { tim
     await server.watcher.close();
     browser = await puppeteer.launch(browserLaunchOptions('test'));
     const page = await browser.newPage(), errors = [];
+    await page.setViewport({ width: 1280, height: 800 });
     page.on('pageerror', error => errors.push(error.message));
     await page.setRequestInterception(true);
     page.on('request', request => {
@@ -21,8 +22,11 @@ test('full demo builds the system GUI, exports code, and switches scenes', { tim
       else request.continue();
     });
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
-    await page.goto(`${origin}/?preset=Snow&scene=Checkerboard&renderer=webgl`, { waitUntil: 'networkidle0' });
+    await page.goto(`${origin}/?preset=Snow&scene=Checkerboard&renderer=webgl`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.psgui-renderers', { timeout: 30000 });
+    assert.equal(await page.$eval('.lil-gui.lil-root', gui => gui.classList.contains('lil-closed')), false,
+      'desktop controls remain expanded');
+    assert.equal(await page.$eval('.sidebar-toggle', button => button.getAttribute('aria-expanded')), 'true');
     const controls = await page.$$eval('.psgui-system .lil-name', nodes => nodes.map(node => node.textContent));
     assert(controls.includes('Max Catchup'), 'the root GUI must delegate generic value editing');
     assert(controls.includes('Substep Delta Time'));
@@ -49,6 +53,18 @@ test('full demo builds the system GUI, exports code, and switches scenes', { tim
     await page.waitForNetworkIdle();
     await page.waitForSelector('.psgui-renderers');
     assert.deepEqual(errors, [], 'scene replacement must preserve GUI and export initialization');
+
+    await page.setViewport({ width: 390, height: 844 });
+    await page.goto(`${origin}/?preset=Snow&scene=Checkerboard&renderer=webgl`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.psgui-renderers');
+    assert.equal(await page.$eval('.lil-gui.lil-root', gui => gui.classList.contains('lil-closed')), true,
+      'mobile controls start collapsed');
+    assert.equal(await page.$eval('.sidebar-toggle', button => button.getAttribute('aria-expanded')), 'false');
+    await page.click('.lil-gui.lil-root > .lil-title');
+    await page.waitForFunction(() => !document.querySelector('.lil-gui.lil-root').classList.contains('lil-closed'));
+    assert.equal(await page.$eval('.lil-gui.lil-root', gui => gui.classList.contains('lil-closed')), false,
+      'mobile users can expand the controls');
+    assert.deepEqual(errors, [], 'mobile initialization must complete');
   } finally {
     await browser?.close();
     await server.close();

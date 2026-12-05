@@ -155,3 +155,36 @@ test('prebuilt site is validated and returned without building', async t => {
   assert.equal(await preparePreviewBuild(), directory);
   assert.equal(await fs.readFile(path.join(directory, 'preview.html'), 'utf8'), 'fixture');
 });
+
+test('cold GPU preparation uses a bounded initialization budget rather than the frame idle budget', async t => {
+  const { watchdog, advance } = fixture(t, { ...defaults, initTimeoutMs: 120000 });
+  let finish;
+  const run = watchdog.run(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      }),
+  );
+  await advance(0);
+  watchdog.report({ phase: 'gpu-preparation' });
+  await advance(70000);
+  watchdog.report({ phase: 'gpu-prepared' });
+  watchdog.report({ phase: 'warmup-progress', step: 1 });
+  await advance(10000);
+  finish('ready');
+  assert.equal(await run, 'ready');
+});
+
+test('shader logging cannot extend the cold GPU initialization deadline', async t => {
+  const { watchdog, advance } = fixture(t, { ...defaults, initTimeoutMs: 120000 });
+  const failure = assert.rejects(
+    watchdog.run(() => new Promise(() => {})),
+    /GPU preparation timed out/,
+  );
+  watchdog.report({ phase: 'gpu-preparation' });
+  await advance(60000);
+  watchdog.report({ phase: 'shader-module' });
+  watchdog.report({ phase: 'gpu-preparation' });
+  await advance(60000);
+  await failure;
+});

@@ -16,10 +16,13 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
     phase = 'capture-start',
     frame = -1,
     warmupStep = 0,
-    initStage = -1;
+    initStage = -1,
+    gpuPreparation = null;
   const samples = [{ time: started, frames: 0 }];
   function report(event) {
     phase = event.phase;
+    if (phase === 'gpu-preparation' && gpuPreparation === null) gpuPreparation = now();
+    if (phase === 'gpu-prepared') gpuPreparation = null;
     let advanced = false;
     if (event.phase === 'frame-complete' && Number.isSafeInteger(event.frame) && event.frame > frame) {
       frame = event.frame;
@@ -62,11 +65,17 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
       const idle = new Promise((_, reject) => {
         const check = () => {
           const state = snapshot();
-          const remaining = options.progressTimeoutMs - state.idleMs;
+          // Cold shader/driver preparation has one bounded initialization budget, not a frame-idle budget.
+          const remaining =
+            gpuPreparation === null
+              ? options.progressTimeoutMs - state.idleMs
+              : (options.initTimeoutMs ?? 120000) - (now() - gpuPreparation);
           if (remaining <= 0)
             reject(
               new Error(
-                `Preview made no meaningful progress for ${options.progressTimeoutMs}ms (${state.phase}, ` +
+                `Preview ${gpuPreparation === null ? 'made no meaningful progress' : 'GPU preparation timed out'} ` +
+                  `for ${gpuPreparation === null ? options.progressTimeoutMs : (options.initTimeoutMs ?? 120000)}ms ` +
+                  `(${state.phase}, ` +
                   `${state.completedFrames}/${options.frames} frames)`,
               ),
             );

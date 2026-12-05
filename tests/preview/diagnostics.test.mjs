@@ -79,6 +79,14 @@ test('WebGPU instrumentation records failures and pipeline timing without replac
     createShaderModule: () => ({
       getCompilationInfo: async () => ({ messages: [{ type: 'error', message: 'bad shader', lineNum: 3 }] }),
     }),
+    queue: { submit: () => 'submitted', onSubmittedWorkDone: async () => {} },
+    createCommandEncoder: () => ({
+      beginComputePass: () => ({
+        setPipeline: () => 'bound',
+        dispatchWorkgroups: () => 42,
+        dispatchWorkgroupsIndirect: () => 43,
+      }),
+    }),
     createRenderPipeline: () => pipeline,
     createComputePipeline: () => pipeline,
     createRenderPipelineAsync: async () => pipeline,
@@ -100,6 +108,13 @@ test('WebGPU instrumentation records failures and pipeline timing without replac
     const selected = await navigator.gpu.requestAdapter({ featureLevel: 'compatibility' });
     const result = await selected.requestDevice({});
     assert.equal(result, device);
+    const pass = result.createCommandEncoder().beginComputePass();
+    assert.equal(pass.setPipeline({ label: 'kernel' }), 'bound');
+    assert.equal(pass.dispatchWorkgroups(2, 3, 1), 42);
+    assert.equal(result.queue.submit([]), 'submitted');
+    await result.queue.onSubmittedWorkDone();
+    assert.deepEqual(events.find(event => event.phase === 'compute-dispatch').dimensions, [2, 3, 1]);
+    assert.ok(events.some(event => event.phase === 'queue-complete' && event.dispatches === 1));
     result.createShaderModule({ label: 'example', code: 'invalid' });
     assert.equal(result.createRenderPipeline({ label: 'render' }), pipeline);
     const descriptor = { label: 'compute' };
@@ -165,14 +180,17 @@ test('progress and stderr survive failure and optional GPU diagnostics can fail 
       page,
       { example: 'fixture', backend: 'webgpu', output },
       [],
+      event => event.phase === 'frame-complete',
     );
     await diagnostics.snapshot();
+    await bindings.get('rzmpsPreviewReport')({ phase: 'adapter-ready', info: { vendor: 'verified' } });
     await bindings.get('rzmpsPreviewReport')({ phase: 'warmup-submit', step: 30 });
     for (let frame = 0; frame < 100; frame++)
-      await bindings.get('rzmpsPreviewReport')({ phase: 'frame-export', step: 31 + frame, frame });
+      await bindings.get('rzmpsPreviewReport')({ phase: 'frame-complete', step: 31 + frame, frame });
     stderr(Buffer.from('GPU process crashed'));
     await diagnostics.save();
     const saved = JSON.parse(await fs.readFile(path.join(output, 'diagnostics.json'), 'utf8'));
+    assert.equal(saved.gpu['adapter-ready'].info.vendor, 'verified');
     assert.equal(saved.progress.step, 130);
     assert.equal(saved.progress.frame, 99);
     assert(messages.length <= 2, 'per-frame diagnostics must remain in the artifact, not the console');

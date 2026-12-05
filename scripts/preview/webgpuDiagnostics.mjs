@@ -1,5 +1,5 @@
 /** Runs before page scripts, so initialization failures are observed as well as rendering failures. */
-export function installWebGPUDiagnostics() {
+export function installWebGPUDiagnostics({ trace = false } = {}) {
   const report = (phase, details = {}) => {
     void globalThis.rzmpsPreviewReport?.({ phase, ...details });
   };
@@ -49,10 +49,81 @@ export function installWebGPUDiagnostics() {
       device.addEventListener('uncapturederror', event => {
         report('gpu-error', { name: event.error.name, message: event.error.message });
       });
+      const programs = new WeakMap(),
+        pipelines = new WeakMap();
+      let shaderIndex = 0,
+        pipelineIndex = 0;
+      // Observe existing submissions/fences without adding synchronization or changing dispatch sizes.
+      let submissions = 0,
+        dispatches = 0,
+        lastDispatch;
+      if (device.queue) {
+        const submit = device.queue.submit.bind(device.queue);
+        device.queue.submit = buffers => {
+          submissions++;
+          if ((trace && submissions <= 128) || submissions <= 16 || submissions % 100 === 0)
+            report('queue-submit', { submissions, dispatches, lastDispatch });
+          const result = submit(buffers);
+          if (trace && submissions <= 128) {
+            const count = submissions;
+            void complete().then(
+              () => report('queue-checkpoint', { submissions: count }),
+              error => report('queue-failed', { submissions: count, message: error.message }),
+            );
+          }
+          return result;
+        };
+        const complete = device.queue.onSubmittedWorkDone.bind(device.queue);
+        device.queue.onSubmittedWorkDone = async () => {
+          const started = performance.now();
+          report('queue-wait', { submissions, dispatches });
+          await complete();
+          report('queue-complete', { submissions, dispatches, durationMs: performance.now() - started });
+        };
+      }
+      if (device.createCommandEncoder) {
+        const createEncoder = device.createCommandEncoder.bind(device);
+        device.createCommandEncoder = descriptor => {
+          const encoder = createEncoder(descriptor);
+          const begin = encoder.beginComputePass.bind(encoder);
+          encoder.beginComputePass = descriptor => {
+            const pass = begin(descriptor);
+            let pipeline, shader;
+            const setPipeline = pass.setPipeline.bind(pass);
+            pass.setPipeline = value => {
+              pipeline = value.label;
+              shader = pipelines.get(value);
+              return setPipeline(value);
+            };
+            for (const method of ['dispatchWorkgroups', 'dispatchWorkgroupsIndirect']) {
+              const dispatch = pass[method].bind(pass);
+              pass[method] = (...args) => {
+                dispatches++;
+                const dimensions = method === 'dispatchWorkgroups' ? args : undefined;
+                lastDispatch = { pipeline, shader, method, dimensions };
+                if ((trace && dispatches <= 128) || dispatches <= 32 || dispatches % 100 === 0)
+                  report('compute-dispatch', {
+                    dispatches,
+                    pipeline,
+                    shader,
+                    method,
+                    dimensions: method === 'dispatchWorkgroups' ? args : undefined,
+                    offset: method === 'dispatchWorkgroupsIndirect' ? args[1] : undefined,
+                  });
+                return dispatch(...args);
+              };
+            }
+            return pass;
+          };
+          return encoder;
+        };
+      }
       const createShader = device.createShaderModule.bind(device);
       device.createShaderModule = descriptor => {
         const module = createShader(descriptor);
-        report('shader-module', { label: descriptor.label, code: descriptor.code });
+        const shader = ++shaderIndex;
+        programs.set(module, shader);
+        report('shader-module', { shader, label: descriptor.label, code: descriptor.code });
         void module
           .getCompilationInfo()
           .then(info => {
@@ -78,13 +149,18 @@ export function installWebGPUDiagnostics() {
         const original = device[name].bind(device);
         device[name] = descriptor => {
           const label = descriptor.label;
-          report('pipeline-start', { method: name, label });
+          const shader = programs.get(descriptor.compute?.module);
+          const pipelineId = ++pipelineIndex;
+          report('pipeline-start', { pipelineId, shader, method: name, label });
           const started = performance.now();
           const result = original(descriptor);
           if (result?.then)
             return result.then(
               pipeline => {
+                if (shader !== undefined) pipelines.set(pipeline, shader);
                 report('pipeline-ready', {
+                  pipelineId,
+                  shader,
                   method: name,
                   label,
                   durationMs: performance.now() - started,
@@ -92,11 +168,18 @@ export function installWebGPUDiagnostics() {
                 return pipeline;
               },
               error => {
-                report('pipeline-failed', { method: name, message: error.message });
+                report('pipeline-failed', { pipelineId, shader, method: name, message: error.message });
                 throw error;
               },
             );
-          report('pipeline-ready', { method: name, label, durationMs: performance.now() - started });
+          if (shader !== undefined) pipelines.set(result, shader);
+          report('pipeline-ready', {
+            pipelineId,
+            shader,
+            method: name,
+            label,
+            durationMs: performance.now() - started,
+          });
           return result;
         };
       }

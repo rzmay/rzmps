@@ -558,7 +558,9 @@ export default class SparseVolumeGrid extends SpatialGrid {
       this.counters.element(3).assign(fresh);
       this.counters.element(4).assign(atomicLoad(this.requests.element(base.add(18))));
       If(active.notEqual(previousActive).or(fresh.greaterThan(0))
-        .or(this.counters.element(4).greaterThan(0)), () => this.counters.element(11).addAssign(1));
+        .or(this.counters.element(4).greaterThan(0)), () => {
+        this.counters.element(11).addAssign(1);
+      });
       this.counters.element(5).assign(active);
       for (let command = 0; command < 4; command++) {
         const args = storage(this.dispatchAttributes[command], 'uint', 3);
