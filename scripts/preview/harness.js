@@ -169,6 +169,13 @@ async function capture(options) {
     await report('example-init');
     system = await example.create(options.exampleOptions);
     await report('example-ready');
+    // #region webgpu-preview
+    // Offline frames have no real-time budget: adaptive volume resolution would tie image quality to host speed.
+    if (options.backend === 'webgpu')
+      system.traverse(object => {
+        for (const view of object.renderers ?? []) if ('dynamicResolution' in view) view.dynamicResolution = false;
+      });
+    // #endregion webgpu-preview
     system.traverse(object => {
       for (const view of object.renderers ?? []) {
         if (!Array.isArray(view.lights)) continue;
@@ -465,6 +472,16 @@ async function capture(options) {
         simulationSpeed: system.simulationSpeed,
         simulatedSeconds: time * Math.max(0, system.simulationSpeed),
       };
+      // #region webgpu-preview
+      if (options.backend === 'webgpu') {
+        const scales = [];
+        system.traverse(object => {
+          for (const view of object.renderers ?? [])
+            if (view.dynamicTarget) scales.push(view.dynamicTarget.resolutionScale);
+        });
+        if (scales.length) observation.volumeResolutionScales = scales;
+      }
+      // #endregion webgpu-preview
       record('metadata', performance.now() - metadataStarted);
       if (options.streamFrames && data && (mode === 'F' || fullCapture))
         await timed('pngTransfer', () => window.rzmpsWriteFrame(index, observation, data));

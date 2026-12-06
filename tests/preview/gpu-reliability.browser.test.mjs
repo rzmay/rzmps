@@ -30,6 +30,8 @@ for (const example of presets) {
     assert.equal(result.actualBackend, 'webgpu');
     assert.equal(result.captures.length, 1);
     if (example === 'gpuBenchmark') assert.equal(result.captures[0].particles, 10000);
+    // Offline volumes render at full resolution regardless of how slowly the host executes them.
+    if (example.startsWith('volumetric')) assert.deepEqual(result.captures[0].volumeResolutionScales, [1]);
     assert.ok((await fs.stat(path.join(output, 'frame-000.png'))).size > 100);
     const events = result.browserDiagnostics;
     assert.ok(events.gpu['device-ready']);

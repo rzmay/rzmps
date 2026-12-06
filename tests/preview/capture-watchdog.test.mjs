@@ -150,16 +150,35 @@ test('diagnostic noise and duplicate frames cannot keep a stalled capture alive'
   await failed;
 });
 
-test('absolute deadline still terminates a progressing capture', async t => {
-  const { watchdog, advance } = fixture(t, { ...defaults, timeoutMs: 100000 });
+test('absolute deadline still terminates a progressing capture whose projection fitted', async t => {
+  const { watchdog, advance } = fixture(t, { ...defaults, frames: 4, timeoutMs: 100000 });
   const failed = assert.rejects(
     watchdog.run(() => new Promise(() => {})),
     /Absolute preview capture timed out/,
   );
-  for (let frame = 0; frame < 3; frame++) {
-    await advance(30000);
+  for (const [frame, delay] of [10000, 10000, 30000].entries()) {
+    await advance(delay);
     watchdog.report({ phase: 'frame-complete', frame });
   }
+  assert.ok(watchdog.snapshot().projectedMs <= 100000);
+  await advance(50000);
+  await failed;
+});
+
+test('a progressing capture projected beyond its budget ends early as insufficient budget', async t => {
+  const { watchdog, advance } = fixture(t, { ...defaults, frames: 100, timeoutMs: 3600000 });
+  const failed = assert.rejects(
+    watchdog.run(() => new Promise(() => {})),
+    /budget insufficient.*not a stall/,
+  );
+  // 19 frames is below the 20% evidence threshold, so even a pessimistic projection keeps running.
+  for (let frame = 0; frame < 19; frame++) {
+    await advance(50000);
+    watchdog.report({ phase: 'frame-complete', frame });
+  }
+  assert.ok(watchdog.snapshot().projectedMs > 3600000);
+  await advance(10000);
+  watchdog.report({ phase: 'frame-complete', frame: 19 });
   await advance(10000);
   await failed;
 });

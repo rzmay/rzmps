@@ -54,8 +54,8 @@ in parallel and publishes verified media to Cloudflare R2. `PREVIEW_MEDIA_BASE_U
 runtime resolution; unavailable media never blocks deployment.
 
 Local preview generation remains explicit. Capture defaults are 120 seconds of initialization/preparation inactivity,
-60 seconds without meaningful progress, and 30 minutes absolute; the deadline options and progress
-heartbeats are documented in the publishing guide. Detailed capture artifacts remain in
+60 seconds without meaningful progress, and 30 minutes absolute (300 minutes for WebGPU Actions captures); the deadline
+options and progress heartbeats are documented in the publishing guide. Detailed capture artifacts remain in
 `tests/output/preview-diagnostics/`; `RZMPS_PREVIEW_VERBOSE=true` enables full console traces.
 
 Use `check:source`, `check:dependencies`, `check:site`, `check:docs` or `check:agents` for focused
@@ -107,7 +107,7 @@ orientation, and an unaligned width before CI attempts the example collection.
 
 Linux software captures disable Chrome's GPU watchdog because software shader work
 can exceed its hardware-oriented deadline. Capture still has preparation/frame inactivity deadlines
-and a 30-minute absolute cap. Successful shader, pipeline and graph completions renew inactivity;
+and an absolute cap. Successful shader, pipeline and graph completions renew inactivity;
 diagnostic heartbeats and submissions do not. This follows the mitigation in
 [Three.js PR #33650](https://github.com/mrdoob/three.js/pull/33650).
 [Chromium's SwiftShader documentation](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/gpu/swiftshader.md)

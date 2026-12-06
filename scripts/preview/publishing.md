@@ -117,8 +117,16 @@ Capture quality and deterministic simulation remain unchanged. Defaults now sepa
 
 - Browser initialization: 120 seconds.
 - No meaningful progress: 60 seconds.
-- Absolute capture duration: 30 minutes.
-- Actions capture job: 45 minutes, including setup, encoding, validation and upload.
+- Absolute capture duration: 30 minutes locally and for WebGL Actions captures; 300 minutes for WebGPU
+  Actions captures, which run on SwiftShader.
+- Actions capture job: 45 minutes for WebGL and 345 minutes for WebGPU, including setup, encoding,
+  validation and upload, under the hosted runner's 360-minute job limit.
+
+Once 20% of the frames are complete, a capture whose projected duration exceeds its absolute limit stops
+with `Preview capture budget insufficient ... not a stall`. The projection uses whole-capture throughput at
+the last completed frame, so an in-flight frame or a single slow compile does not shorten a healthy capture.
+Inactivity, insufficient budget and the absolute limit are reported distinctly. None is retried
+automatically; only WebGPU device loss is retried in a fresh browser.
 
 Only completed initialization stages, advancing warmup steps, or acknowledged completed frames
 extend the idle limit. Shader/light/log messages do not. Heartbeats include phase, elapsed/idle time,
@@ -180,7 +188,7 @@ remain controlled by preset metadata.
 Cold GPU preparation (initial scene shaders and the first completed simulation update) uses a
 120-second inactivity budget. Unique successful shader, pipeline and graph completions, advancing queue
 completions and completed warmup steps renew inactivity. Duplicate completion events, submissions,
-browser heartbeats and console messages do not. The 30-minute absolute cap never moves.
+browser heartbeats and console messages do not. The absolute cap never moves.
 Once ready, the ordinary 60-second progress watchdog applies; encoding has its own bounded deadline.
 GPU warmup renders the first populated simulation step once, while still in preparation. An empty
 initial scene does not exercise the visible volume, particle materials or deferred driver graphics work.
@@ -231,3 +239,30 @@ image export. Diagnostic captures are never substituted for published previews.
 A successful native GPU capture does not establish hosted SwiftShader throughput. Compare adapter,
 Chrome version, completed dispatches and queue timing before attributing a software-runner timeout
 to simulation correctness; an emulated Linux/x64 container is also not a native Actions timing baseline.
+
+## Software WebGPU throughput
+
+GPU execution dominates software WebGPU captures. CPU-side simulation submission and render submission
+take about 11 ms per Volumetric Smoke frame; nearly all remaining frame time is spent waiting for the
+frame's readback, which completes only after the queued simulation and rendering have executed.
+The library's own small readbacks (allocation, grid and event counters) are asynchronous and do not
+block frame submission. Their `GPUBuffer.mapAsync` durations measure queued GPU work ahead of them, so
+pending readbacks in a slow capture are a symptom of GPU load, not a separate synchronization cost.
+
+Volumetric 1080p raymarching is the principal cost. On SwiftShader, 300 production frames of Volumetric
+Smoke took about 72 seconds simulation-only (capture mode A, fenced) and 402 seconds with rendering and
+export. At a quarter of the pixels, the same frames took 166 seconds, which places about 90% of rendering
+cost in per-pixel ray marching. Frame cost grows as the plume fills the volume. The raymarch already skips
+empty space, skips lighting for transparent strata and terminates on opacity; previews retain the preset's
+step count, sample spacing, procedural density noise and resolution.
+
+`VolumeRenderer.dynamicResolution` adapts interactive rendering to a real-time GPU budget. An offline capture
+has no such budget, so the harness disables it for WebGPU captures and records each frame's
+`volumeResolutionScales` in the capture metadata. Previously a slow software adapter lowered the volume's
+resolution while a fast native GPU did not, and adaptation added timestamp queries and a reduced-resolution
+pipeline compiled mid-capture. In one 300-frame native SwiftShader comparison, fixed full resolution reduced
+frame time from 458 to 402 seconds.
+
+These measurements are from Chrome 154 SwiftShader on a 14-core Apple M4 Pro, single runs each. Hosted
+four-vCPU runners were roughly four to nine times slower per frame at comparable plume development, so the
+remaining WebGPU limit reflects software-rendering throughput rather than avoidable orchestration.

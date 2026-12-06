@@ -19,7 +19,9 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
     warmupStep = 0,
     initStage = -1,
     gpuPreparation = false,
-    completedSubmissions = 0;
+    completedSubmissions = 0,
+    firstFrameTime = null,
+    lastFrameTime = null;
   const completions = new Set();
   const pending = new Map();
   const graphs = new Map();
@@ -72,6 +74,8 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
     if (event.phase === 'frame-complete' && Number.isSafeInteger(event.frame) && event.frame > frame) {
       frame = event.frame;
       const time = now();
+      firstFrameTime ??= time;
+      lastFrameTime = time;
       samples.push({ time, frames: frame + 1 });
       while (samples.length > 2 && samples[1].time < time - 10000) samples.shift();
       advanced = true;
@@ -87,6 +91,12 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
     }
     if (advanced) lastProgress = now();
     return advanced;
+  }
+  // Whole-capture throughput at the last completed frame, not the rolling rate: one slow compile must not end a
+  // healthy capture early, and an unfinished frame is left to the inactivity and absolute limits.
+  function projected() {
+    if (frame < 1 || lastFrameTime <= firstFrameTime) return null;
+    return lastFrameTime - started + ((options.frames - frame - 1) * (lastFrameTime - firstFrameTime)) / frame;
   }
   function snapshot() {
     const time = now();
@@ -104,6 +114,7 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
       totalFrames: options.frames,
       rollingFPS: fps,
       etaMs: fps > 0 ? (Math.max(0, options.frames - frame - 1) / fps) * 1000 : null,
+      projectedMs: projected(),
     };
   }
   return {
@@ -135,10 +146,29 @@ export function createCaptureWatchdog(options, { now = () => performance.now(), 
         };
         idleTimer = setTimeout(check, options.progressTimeoutMs);
       });
-      heartbeatTimer = setInterval(() => heartbeat(snapshot()), 10000);
+      // Healthy but slow captures continue while their projection fits; a known overrun ends early and is labeled.
+      const budget = new Promise((_, reject) => {
+        heartbeatTimer = setInterval(() => {
+          const state = snapshot();
+          heartbeat(state);
+          const minimumFrames = Math.max(2, Math.ceil(options.frames * 0.2));
+          if (
+            state.completedFrames >= minimumFrames &&
+            state.completedFrames < options.frames &&
+            state.projectedMs > options.timeoutMs
+          )
+            reject(
+              new Error(
+                `Preview capture budget insufficient: projected ${Math.round(state.projectedMs / 60000)} minutes ` +
+                  `exceeds the ${Math.round(options.timeoutMs / 60000)}-minute absolute limit ` +
+                  `(${state.completedFrames}/${options.frames} frames progressing; not a stall)`,
+              ),
+            );
+        }, 10000);
+      });
       try {
         return await withDeadline(
-          () => Promise.race([Promise.resolve().then(operation), idle]),
+          () => Promise.race([Promise.resolve().then(operation), idle, budget]),
           options.timeoutMs,
           'Absolute preview capture',
         );

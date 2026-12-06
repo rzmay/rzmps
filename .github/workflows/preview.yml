@@ -114,7 +114,9 @@ jobs:
     needs: [plan, prepare]
     if: needs.plan.outputs.count != '0'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Software WebGPU captures are GPU-bound and slow but progressing; 345 minutes leaves setup, encoding and
+    # publication room under the hosted runner's 360-minute job limit. WebGL keeps its original bound.
+    timeout-minutes: ${{ matrix.backend == 'webgpu' && 345 || 45 }}
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(vars.PREVIEW_MAX_PARALLEL || '10') }}
@@ -128,7 +130,7 @@ jobs:
       RZMPS_PREVIEW_SITE: tests/output/preview-site
       RZMPS_PREVIEW_INIT_TIMEOUT_MS: '120000'
       RZMPS_PREVIEW_PROGRESS_TIMEOUT_MS: '60000'
-      RZMPS_PREVIEW_TIMEOUT_MS: '1800000'
+      RZMPS_PREVIEW_TIMEOUT_MS: ${{ matrix.backend == 'webgpu' && '18000000' || '1800000' }}
       PUPPETEER_SKIP_DOWNLOAD: 'true'
       RZMPS_PREVIEW_GPU_TRACE: ${{ matrix.backend == 'webgpu' && 'true' || 'false' }}
     steps:
