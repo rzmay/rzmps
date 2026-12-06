@@ -110,7 +110,8 @@ GPU solver callback. Mutate nodes with assign/addAssign/mulAssign, not JavaScrip
 optional modifyRenderGPU?: GasRenderModuleUpdate;
 ```
 
-GPU ray-sample callback. All changes are transient. Native WebGPU only.
+GPU ray-sample callback for existing gas. All changes are transient. Native WebGPU only.
+Samples without simulated density, including skipped empty space, do not invoke it.
 
 ***
 

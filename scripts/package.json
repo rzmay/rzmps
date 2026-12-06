@@ -16,6 +16,7 @@
     "dev": "node processes.mjs dev",
     "preview": "node preview/capture.mjs",
     "preview:linux": "node preview/linux.mjs",
+    "preview:publish": "node preview/publish.mjs local",
     "serve:site": "node site/serve.mjs",
     "presets:add-author": "node add-preset-author.mjs",
     "pr:prepare": "node processes.mjs pr:prepare",

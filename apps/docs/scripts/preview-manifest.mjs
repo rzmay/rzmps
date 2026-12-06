@@ -47,6 +47,10 @@ const webglCapture = new Set([
   'build.mjs',
 ]);
 const planning = new Set(['linux.mjs', 'readPreviewRevision.mjs', 'createPreviewPlanner.mjs']);
+// TSL-only members of shared renderers. WebGL captures use their GLSL materials, so these members cannot affect them.
+const webgpuOnlyMembers = new Map([
+  ['packages/rzmps/src/rendering/renderers/VolumeRenderer.ts', new Set(['canSkipEmptySpace', 'sampleVolume'])],
+]);
 function orderedFiles(source) {
   const compare = (a, b) => {
     const left = a.split('/'),
@@ -81,7 +85,7 @@ function relevant(file, backend) {
   if (
     backend === 'webgl' &&
     (file.includes('/gpu/') ||
-      /^packages\/rzmps\/src\/modules\/(GasSimulation|FLIPSimulation|FluidSimulation)/.test(file) ||
+      /^packages\/rzmps\/src\/modules\/(GasModule|GasSimulation|FLIPSimulation|FluidSimulation)/.test(file) ||
       file.endsWith('/createWebGPURenderer.js'))
   )
     return false;
@@ -93,6 +97,27 @@ function fingerprintBytes(file, bytes, backend) {
     return bytes
       .toString()
       .replace(/^[ \t]*\/\/ #region webgpu-preview\r?\n[\s\S]*?^[ \t]*\/\/ #endregion webgpu-preview[^\n]*\n?/gm, '');
+  if (file === 'package-lock.json') {
+    // Workspace release versions do not change captured output; dependency versions still do.
+    const lock = JSON.parse(bytes);
+    delete lock.version;
+    for (const [key, entry] of Object.entries(lock.packages ?? {}))
+      if (!key.includes('node_modules')) delete entry.version;
+    return JSON.stringify(lock);
+  }
+  if (backend === 'webgl' && webgpuOnlyMembers.has(file)) {
+    const code = bytes.toString();
+    const names = webgpuOnlyMembers.get(file);
+    const removed = [];
+    const visit = node => {
+      if (ts.isClassElement(node) && node.name && names.has(node.name.getText(ast)))
+        removed.push([node.getFullStart(), node.getEnd()]);
+      else ts.forEachChild(node, visit);
+    };
+    const ast = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    visit(ast);
+    return removed.reduceRight((text, [start, end]) => text.slice(0, start) + text.slice(end), code);
+  }
   if (file === 'scripts/config/browser.json') {
     const configuration = JSON.parse(bytes);
     if (backend === 'webgl') delete configuration.profiles.preview.webgpuLinuxCi;

@@ -14,10 +14,20 @@ import {
 import { generatePreviews } from '../../apps/docs/scripts/generate-previews.mjs';
 import { inspectMedia, toolVersions } from './media.mjs';
 import { createPreviewStore } from './createPreviewStore.mjs';
-import { fetchPublishedPreview, publishPreview, cleanupPreview } from './publication.utils.mjs';
+import {
+  fetchPublishedPreview,
+  publishPreview,
+  cleanupPreview,
+  manifestKey,
+  validatePublication,
+} from './publication.utils.mjs';
 import { createPreviewPlanner } from './createPreviewPlanner.mjs';
 
+const root = path.resolve(import.meta.dirname, '../..');
 const [task, ...args] = process.argv.slice(2);
+// Local publication reads R2 credentials from the ignored root .env; Actions supplies them as secrets.
+if (task === 'local' && (await fs.stat(path.join(root, '.env')).catch(() => null)))
+  process.loadEnvFile(path.join(root, '.env'));
 const { values } = parseArgs({
   args,
   options: {
@@ -27,13 +37,14 @@ const { values } = parseArgs({
     output: { type: 'string', default: 'tests/output/preview-publication' },
   },
 });
-const output = path.resolve(values.output);
+const output = path.resolve(root, values.output);
 await fs.mkdir(output, { recursive: true });
 const examples = discoverExamples();
 const started = Date.now();
-const requiresMediaTools = ['plan', 'capture', 'validate', 'publish'].includes(task);
+const requiresMediaTools = ['plan', 'capture', 'validate', 'publish', 'local'].includes(task);
 const tools = requiresMediaTools ? { ...toolVersions(), chrome: PUPPETEER_REVISIONS.chrome } : {};
-const planner = task === 'plan' ? createPreviewPlanner(examples, tools) : null;
+const planner =
+  task === 'plan' || task === 'local' ? createPreviewPlanner(examples, tools, { local: task === 'local' }) : null;
 const expected =
   planner?.expected ??
   (requiresMediaTools ? previewInputs(examples, tools) : new Map(examples.map(example => [example.id, null])));
@@ -98,6 +109,30 @@ async function validateLocal(id) {
   return entry;
 }
 
+const git = (...command) => execFileSync('git', command, { cwd: root, encoding: 'utf8' }).trim();
+
+/** Upload one validated local capture; Actions and the Mac share this path and its R2 ordering. */
+async function publishCapture(id, generation) {
+  const entry = await validateLocal(id);
+  const files = {
+    poster: await fs.readFile(path.join(previewDirectory, `${id}.png`)),
+    video: await fs.readFile(path.join(previewDirectory, `${id}.${entry.format}`)),
+    metadata: await fs.readFile(path.join(previewDirectory, `${id}.metadata.json`)),
+  };
+  const settings = { ...previewDefaults, ...examples.find(example => example.id === id).previewSettings };
+  const result = await publishPreview({
+    store,
+    id,
+    inputHash: entry.inputHash,
+    format: entry.format,
+    settings,
+    generation,
+    files,
+    isCurrent: () => currentRelease(generation.commit),
+  });
+  return { status: result.status, id, inputHash: entry.inputHash };
+}
+
 async function currentRelease(commit) {
   const repository = process.env.GITHUB_REPOSITORY;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '')) throw new Error('Publication requires GITHUB_REPOSITORY');
@@ -152,6 +187,53 @@ try {
           `matrix=${JSON.stringify({ include })}\ncount=${include.length}\nconfigured=true\n`,
         );
     }
+  } else if (task === 'local') {
+    // Native GPU capture on a developer machine covers presets Actions could not publish.
+    if (git('status', '--porcelain')) throw new Error('Commit or stash local changes; publications must match release');
+    const commit = git('rev-parse', 'HEAD');
+    if (!(await currentRelease(commit)))
+      throw new Error('Check out the current origin/release commit before publishing');
+    const base = process.env.PREVIEW_MEDIA_BASE_URL;
+    if (!base) throw new Error('Set PREVIEW_MEDIA_BASE_URL in .env');
+    store = createPreviewStore();
+    execFileSync('npm', ['run', 'scripts', 'build:packages'], { cwd: root, stdio: 'inherit' });
+    const results = [];
+    for (const id of [...new Set(selected)]) {
+      const example = examples.find(entry => entry.id === id);
+      const decision = planner.decide(
+        example,
+        values.force ? null : await fetchPublishedPreview(base, id),
+        values.force,
+      );
+      if (decision.action === 'skip') {
+        results.push({ id, status: 'skipped', reason: decision.reason });
+        continue;
+      }
+      try {
+        await generatePreviews({ ids: [id], force: true, skipBuild: true });
+        // Order after the current publication; any later Actions run (a larger run ID) supersedes this one.
+        const current = await store.get(manifestKey(id));
+        let previous = null;
+        try {
+          previous = current ? validatePublication(JSON.parse(current.body), id).generation : null;
+        } catch {
+          /* A corrupt pointer is replaced after complete asset verification, as in Actions. */
+        }
+        const generation = {
+          commit,
+          runId: previous?.runId ?? 1,
+          runAttempt: (previous?.runAttempt ?? 0) + 1,
+          local: true,
+        };
+        results.push(await publishCapture(id, generation));
+      } catch (error) {
+        results.push({ id, status: 'failed', reason: error.message });
+      }
+      console.log(JSON.stringify(results.at(-1)));
+    }
+    console.table(results);
+    await save({ status: results.some(entry => entry.status === 'failed') ? 'failed' : 'complete', results });
+    if (results.some(entry => entry.status === 'failed')) process.exitCode = 1;
   } else if (task === 'check-store') {
     store = createPreviewStore();
     await store.list('previews/');
@@ -192,33 +274,15 @@ try {
       await validateLocal(id);
       await save({ status: 'validated', id });
     } else if (task === 'publish') {
-      const entry = await validateLocal(id);
       const generation = {
-        commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+        commit: git('rev-parse', 'HEAD'),
         runId: Number(process.env.GITHUB_RUN_ID),
         runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
       };
       if (!Number.isSafeInteger(generation.runId) || !Number.isSafeInteger(generation.runAttempt))
         throw new Error('Publication requires GitHub workflow run identity; use workflow_dispatch');
       store = createPreviewStore();
-      const metadataPath = path.join(previewDirectory, `${id}.metadata.json`);
-      const files = {
-        poster: await fs.readFile(path.join(previewDirectory, `${id}.png`)),
-        video: await fs.readFile(path.join(previewDirectory, `${id}.${entry.format}`)),
-        metadata: await fs.readFile(metadataPath),
-      };
-      const settings = { ...previewDefaults, ...examples.find(example => example.id === id).previewSettings };
-      const result = await publishPreview({
-        store,
-        id,
-        inputHash: entry.inputHash,
-        format: entry.format,
-        settings,
-        generation,
-        files,
-        isCurrent: () => currentRelease(generation.commit),
-      });
-      await save({ status: result.status, id, inputHash: entry.inputHash });
+      await save(await publishCapture(id, generation));
     } else if (task === 'cleanup') {
       store = createPreviewStore();
       const usage = await cleanupPreview({ store, id });

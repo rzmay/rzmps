@@ -23,15 +23,21 @@ const tree = revision =>
       }),
   );
 
-/** Read pinned compatibility inputs from Git; unchanged large assets stay streamed from the checkout. */
+/** Read a publication's inputs from Git; unchanged large assets stay streamed from the checkout. */
 export function readPreviewRevision(revision) {
   if (cache.has(revision)) return cache.get(revision);
-  if (!previewCompatibilityRevisions.includes(revision)) throw new Error('Unknown preview compatibility revision');
+  if (!/^[a-f0-9]{40}$/i.test(revision)) throw new Error('Preview revisions must be full commit hashes');
   let files;
   try {
     files = tree(revision);
   } catch {
-    throw new Error('Missing preview compatibility history. Run node scripts/preview/readPreviewRevision.mjs --fetch');
+    // Shallow CI checkouts lack published commits; fetch just the one a manifest records.
+    try {
+      git(['fetch', '--no-tags', '--depth=1', 'origin', revision]);
+      files = tree(revision);
+    } catch {
+      throw new Error(`Missing preview revision ${revision}. Run node scripts/preview/readPreviewRevision.mjs --fetch`);
+    }
   }
   const head = tree('HEAD');
   const dirty = new Set(git(['diff', '--name-only', '-z', 'HEAD']).toString().split('\0'));

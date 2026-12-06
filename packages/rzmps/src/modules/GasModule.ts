@@ -106,7 +106,10 @@ export interface GasModuleOptions extends Partial<Pick<ModuleOptions, 'priority'
   initializeGPU?: GPUGasInitializer;
   /** GPU solver callback. Mutate nodes with assign/addAssign/mulAssign, not JavaScript assignment. */
   modifyGPU?: GasModuleUpdate;
-  /** GPU ray-sample callback. All changes are transient. Native WebGPU only. */
+  /**
+   * GPU ray-sample callback for existing gas. All changes are transient. Native WebGPU only.
+   * Samples without simulated density, including skipped empty space, do not invoke it.
+   */
   modifyRenderGPU?: GasRenderModuleUpdate;
   /** Captured configuration dependencies; replace entries or set needsUpdate after changing captured objects. */
   deps?: readonly unknown[] | (() => readonly unknown[]);

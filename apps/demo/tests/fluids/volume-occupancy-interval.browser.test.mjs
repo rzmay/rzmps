@@ -68,11 +68,35 @@ test('cached occupancy intervals preserve jittered rays through empty regions an
           volume.sampleVolume = sampleVolume;
           volume.emptySpaceSkipping = true;
         }
-        return scenarios;
+        // Render modules shade existing gas, so they must not disable empty-space skipping or change its pixels.
+        const { GasModule, system } = window.volumeFixture;
+        system.addModule(new GasModule({ modifyRenderGPU(cell, context) {
+          context.color.mulAssign(0.5);
+          context.opacity.mulAssign(cell.density.add(0.5));
+        } }));
+        volume.generateChildren = false;
+        camera.position.set(0, 0, 6);
+        camera.lookAt(-0.89, 0, -1);
+        await window.renderVolume(['red']);
+        const skipping = volume.canSkipEmptySpace(), skipped = capture();
+        volume.emptySpaceSkipping = false;
+        await window.renderVolume(['red']);
+        const full = capture();
+        volume.emptySpaceSkipping = true;
+        let maximum = 0, visible = 0;
+        for (let i = 0; i < skipped.length; i++) {
+          maximum = Math.max(maximum, Math.abs(skipped[i] - full[i]));
+          if (i % 4 !== 3 && skipped[i] > 0) visible++;
+        }
+        return { scenarios, module: { skipping, maximum, visible } };
       });
       console.log('Occupancy reconstruction:', JSON.stringify(result));
-      assert(result.every(row => row.visible > 100), 'all views exercise visible density');
-      assert(result.every(row => row.maximum <= 2 && row.changed === 0), 'cache preserves the reference sampling lattice');
+      const { scenarios, module } = result;
+      assert(scenarios.every(row => row.visible > 100), 'all views exercise visible density');
+      assert(scenarios.every(row => row.maximum <= 2 && row.changed === 0),
+        'cache preserves the reference sampling lattice');
+      assert(module.skipping, 'render GasModules keep empty-space skipping enabled');
+      assert(module.visible > 100 && module.maximum <= 2, 'skipping with a render module matches full marching');
       assert.deepEqual(errors, []);
     } finally { await browser?.close(); await server.close(); }
   });

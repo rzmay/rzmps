@@ -154,6 +154,27 @@ Publication expects GitHub run identity and checks the current `release` ref; us
 for real publishing. Planning needs the public base; publishing/maintenance need the R2 variables
 and secrets. These commands never create buckets or change public-access/CORS configuration.
 
+### Publishing from a Mac
+
+Actions remains the primary publisher. A Mac with a native GPU can publish presets that Actions could
+not finish (for example, WebGPU captures over the SwiftShader budget) to the same R2 manifests:
+
+```sh
+npm run scripts preview:publish                          # every preset that needs a publication
+npm run scripts preview:publish -- --presets heatLaser   # selected presets
+npm run scripts preview:publish -- --presets heatLaser --force
+```
+
+The command reads R2 settings from the repository-root `.env` (ignored by git): `R2_ACCOUNT_ID`,
+`R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `PREVIEW_MEDIA_BASE_URL` and
+`GITHUB_REPOSITORY`. It requires a clean checkout whose `HEAD` is the current `release` commit. It
+builds packages once, then captures, validates and publishes each planned preset, printing a summary.
+
+Local and Actions encoders differ, so their input hashes differ. Each accepts the other's publication
+when the visual sources at the publishing commit match the current sources, so neither replaces the
+other's unchanged previews. Local publications are marked `generation.local`; ordinary manifest
+ordering still applies, and a later Actions publication for changed sources replaces them.
+
 For another capture host, `node scripts/preview/build.mjs --output <directory>` builds reusable
 capture assets, then `RZMPS_PREVIEW_SITE=<directory>` skips rebuilding them. The retained
 [A–H diagnostic](README.md) remains independent of publishing and deployment.
@@ -263,6 +284,22 @@ resolution while a fast native GPU did not, and adaptation added timestamp queri
 pipeline compiled mid-capture. In one 300-frame native SwiftShader comparison, fixed full resolution reduced
 frame time from 458 to 402 seconds.
 
+Render-stage `GasModule`s previously disabled empty-space skipping for the whole volume. Volumetric Fire's
+noise-contrast module therefore marched every ray step through empty space. Render modules now run only for
+samples containing gas, and skipping remains active: the first 90 SwiftShader frames of Volumetric Fire took
+116 seconds rather than 254. Fire's simulation is not bitwise repeatable between runs, so whole-video
+comparisons differ by about 31 dB PSNR even between two identical runs. The occupancy browser test instead
+verifies that skipping with a render module is pixel-identical to full marching.
+
+Software rendering inverts the usual cost balance. With a native Metal adapter, the same 300 Volumetric Smoke
+frames took about 3.8 ms of simulation and 5.8 ms of fenced 1080p rendering per frame. On SwiftShader they
+took about 240 ms and 1.1 s. The simulation is roughly a hundred small dependent dispatches per step over a
+sparse grid, so a hardware GPU spends much of that time on launch and barrier latency that costs little on a
+CPU. Ray marching evaluates millions of pixels with 3D texture filtering and procedural noise, which hardware
+texture units and thousands of GPU lanes absorb but SwiftShader executes as CPU instructions on a few cores.
+Interactive rendering also usually uses a smaller canvas and adaptive volume resolution; previews use 1080p.
+
 These measurements are from Chrome 154 SwiftShader on a 14-core Apple M4 Pro, single runs each. Hosted
-four-vCPU runners were roughly four to nine times slower per frame at comparable plume development, so the
-remaining WebGPU limit reflects software-rendering throughput rather than avoidable orchestration.
+four-vCPU runners were roughly 4–9 times slower per frame for Volumetric Smoke and about 17 times slower
+over Volumetric Fire's first frames, so the remaining WebGPU limit reflects software-rendering throughput
+rather than avoidable orchestration.

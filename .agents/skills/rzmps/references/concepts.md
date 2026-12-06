@@ -2743,6 +2743,9 @@ sites: velocity transport commits velocity, scalar transport commits density/tem
 and confinement reads its local strength. Keep callbacks deterministic shader operations; do not
 assume a once-per-frame JavaScript invocation or accumulate JavaScript side effects.
 
+Render callbacks shade existing gas. Ray samples without simulated density, including empty space that
+`VolumeRenderer` skips, do not invoke them, so a render module cannot create gas where none exists.
+
 ### Source-aware gas initialization
 
 `GasModule` also accepts `initialize(particles, emission, context)` and a TSL counterpart,

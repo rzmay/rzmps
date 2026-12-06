@@ -17,6 +17,7 @@ function source(overrides = {}) {
     'examples/presets/fire.js': 'fire',
     'examples/presets/gas.js': 'gas',
     'scripts/config/browser.json': JSON.stringify({ profiles: { preview: {} } }),
+    'package-lock.json': JSON.stringify({ packages: {} }),
     ...overrides,
   };
   return { files: Object.keys(files), read: file => Buffer.from(files[file] ?? file) };
@@ -129,4 +130,78 @@ test('normalization preserves executable strings, regular expressions and automa
       before,
     );
   }
+});
+
+test('workspace release versions and WebGPU-only renderer members do not invalidate WebGL fingerprints', () => {
+  const lock = (workspace, dependency) =>
+    JSON.stringify({
+      version: workspace,
+      packages: {
+        '': { version: workspace },
+        'packages/rzmps': { version: workspace },
+        'node_modules/three': { version: dependency },
+      },
+    });
+  const volume = (gpu, shared) =>
+    `class VolumeRenderer {\n  private sampleVolume() { return '${gpu}'; }\n  update() { return '${shared}'; }\n}\n`;
+  const fingerprints = (overrides = {}) =>
+    previewFingerprints(
+      examples,
+      tools,
+      source({
+        'package-lock.json': lock('3.0.0', '0.186.0'),
+        'packages/rzmps/src/rendering/renderers/VolumeRenderer.ts': volume('skip', 'glsl'),
+        'packages/rzmps/src/modules/GasModule.ts': 'render callbacks',
+        ...overrides,
+      }),
+    ).inputs;
+  const old = fingerprints();
+  const released = fingerprints({ 'package-lock.json': lock('3.0.1', '0.186.0') });
+  assert.equal(released.get('fire'), old.get('fire'));
+  assert.equal(released.get('gas'), old.get('gas'));
+  assert.notEqual(fingerprints({ 'package-lock.json': lock('3.0.0', '0.187.0') }).get('fire'), old.get('fire'));
+  const gpuOnly = fingerprints({
+    'packages/rzmps/src/rendering/renderers/VolumeRenderer.ts': volume('skip empty gas', 'glsl'),
+    'packages/rzmps/src/modules/GasModule.ts': 'render callbacks for existing gas',
+  });
+  assert.equal(gpuOnly.get('fire'), old.get('fire'));
+  assert.notEqual(gpuOnly.get('gas'), old.get('gas'));
+  const shared = fingerprints({
+    'packages/rzmps/src/rendering/renderers/VolumeRenderer.ts': volume('skip', 'changed glsl'),
+  });
+  assert.notEqual(shared.get('fire'), old.get('fire'));
+});
+
+test('Mac and Actions accept each other’s publications of unchanged sources despite different encoders', () => {
+  const macTools = { chrome: '154', ffmpeg: '8.1' };
+  const published = 'a'.repeat(40),
+    older = 'b'.repeat(40);
+  const revisions = { [published]: baseline, [older]: source({ 'packages/rzmps/src/core/ParticleSystem.ts': 'old' }) };
+  const readRevision = commit => {
+    if (!revisions[commit]) throw new Error('missing revision');
+    return revisions[commit];
+  };
+  const publication = (id, hostTools, commit, local) => ({
+    inputHash: previewFingerprints(examples, hostTools, revisions[commit]).inputs.get(id),
+    generation: { commit, runId: 1, runAttempt: 1, ...(local ? { local: true } : {}) },
+  });
+  const actions = createPreviewPlanner(examples, tools, { source: baseline, readRevision });
+  const mac = createPreviewPlanner(examples, macTools, { source: baseline, readRevision, local: true });
+
+  // Actions keeps a current Mac publication but replaces a stale one.
+  assert.equal(actions.decide(examples[1], publication('gas', macTools, published, true)).action, 'skip');
+  assert.equal(actions.decide(examples[1], publication('gas', macTools, older, true)).action, 'generate');
+  // Actions still regenerates its own publications when its toolchain changes.
+  assert.equal(
+    actions.decide(examples[1], publication('gas', { ...tools, ffmpeg: '7' }, published)).action,
+    'generate',
+  );
+
+  // The Mac skips current Actions publications, including WebGL, and covers stale, missing or unreadable ones.
+  assert.equal(mac.decide(examples[0], publication('fire', tools, published)).action, 'skip');
+  assert.equal(mac.decide(examples[1], publication('gas', tools, published)).action, 'skip');
+  assert.equal(mac.decide(examples[1], publication('gas', tools, older)).action, 'generate');
+  assert.equal(mac.decide(examples[1], null).action, 'generate');
+  const unreadable = { ...publication('gas', tools, published), generation: { commit: 'c'.repeat(40) } };
+  assert.equal(mac.decide(examples[1], unreadable).action, 'generate');
 });

@@ -1531,7 +1531,8 @@ class VolumeRenderer extends Renderer {
   }
 
   private canSkipEmptySpace(): boolean {
-    return this.emptySpaceSkipping && !this.gasModules.length && this.layers.every(layer => !!layer.density.occupancy);
+    // Render GasModules shade existing gas; occupancy is conservative for every nonzero field sample.
+    return this.emptySpaceSkipping && this.layers.every(layer => !!layer.density.occupancy);
   }
 
   /** Empty advance and distance to the next coarse boundary across every source/copy transform. */
@@ -1826,9 +1827,10 @@ class VolumeRenderer extends Renderer {
       }
     }
     // Ordinary appearance multipliers cannot restore opacity below the density-remap floor.
-    // Custom render modules can change density, so they must still run for these samples.
-    if (onTransparent && !this.gasModules.length) {
-      If(result.a.mul(this.gpuDensityGain).lessThanEqual(this.gpuDensityRange.x), onTransparent);
+    // Custom render modules can raise low density, but they only modify existing gas, never empty samples.
+    if (onTransparent) {
+      if (this.gasModules.length) If(result.a.lessThanEqual(0), onTransparent);
+      else If(result.a.mul(this.gpuDensityGain).lessThanEqual(this.gpuDensityRange.x), onTransparent);
     }
     const physical = parameters.div(max(result.a, 1e-6));
     const values = [physical.x, result.a.mul(this.gpuDensityGain), physical.y, physical.z];
