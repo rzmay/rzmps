@@ -241,6 +241,12 @@ The generated compute and render shaders must fit the default eight-storage-buff
 
 Custom renderers implement `_update` for CPU input and `_updateGPU` for native GPU input. The public `update` and `updateGPU` methods perform base-class preprocessing before calling these hooks.
 
+A renderer is updated only for simulation steps that can be drawn. Catch-up substeps and the earlier
+steps of one `advanceFrames()` call skip it, and readback-driven renderers update when a readback
+arrives. Renderers with their own clocks, such as animated noise or aging state, should advance by
+`this.takeSteppedTime(deltaTime)` rather than `deltaTime`: it returns all simulation time since the
+renderer's previous draw, or `deltaTime` itself when the renderer is updated outside system steps.
+
 ## Migration
 
 Remove the former update-rate LOD settings from systems, emitters, modules, and renderers. Put distance/falloff/quality settings in `ParticleSystem.lod`. Replace renderer size compensation with `compensation: CompensationMode.Size`, or choose `Children` for density approximation. Emitter and renderer count selection are now coordinated by the simulated population; modules always update survivors at their normal frequency.

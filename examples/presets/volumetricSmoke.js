@@ -22,7 +22,7 @@ export default async function createVolumetricSmoke() {
     new Emitter({
       source: EmissionShape.Sphere(0.45, 18, 10),
       rate: 100,
-      radialSpeed: 1.5,
+      radialSpeed: 0.5,
       initialValues: {
         lifetime: 0.7,
         mass: 1,
@@ -44,7 +44,7 @@ export default async function createVolumetricSmoke() {
       collisionOptions: { surfaceThickness: 0.02, bakedFieldResolution: 32 },
       pressureIterations: 16,
       externalForce: new THREE.Vector3(0, 0.05, 0),
-      densityDissipation: 0.35,
+      densityDissipation: 0.75,
       temperatureDissipation: 1.2,
       colorDissipation: 0.9,
       velocityDissipation: 0.3,
@@ -59,14 +59,14 @@ export default async function createVolumetricSmoke() {
       turbulenceNoiseStrength: 0.5,
       vorticityStrength: 10,
 
-      turbulenceNoiseFrequency: 1.5,
+      turbulenceNoiseFrequency: 3,
       turbulenceNoiseSpeed: 2,
       turbulenceNoiseOctaves: 1,
       automaticPadding: true,
       spatialGridOptions: {
-        brickSubdivisions: 3,
+        brickSubdivisions: 4,
         cellSubdivisions: 3,
-        // Demonstrate automatic quality between 0.125 and 0.25 world units per cell (reference / 64).
+        // Demonstrate automatic quality between 0.0625 and 0.125 world units per cell (reference / 128).
         minVolumeQuality: 8,
         maxVolumeQuality: 16,
         powerOfTwoBounds: true,
@@ -98,7 +98,7 @@ export default async function createVolumetricSmoke() {
       densityNoiseContrast: 1,
       densityNoiseFrequency: 0.5,
       densityNoiseSpeed: 0.5,
-      densityNoiseStretch: 0.075,
+      densityNoiseStretch: 0.5,
       densityNoiseStretchBySpeed: [0, 1],
       // Masked thin structures need finer ray sampling than the standard one-sample tier.
       samplesPerVoxel: 4,

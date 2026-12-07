@@ -161,7 +161,7 @@ The ribbon conditions assume the original particle population; they are not suit
 particles or renderer children.
 
 
-[Source: modules:beamNoise](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L384)
+[Source: modules:beamNoise](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L386)
 
 ```js
 import * as THREE from 'three';
@@ -193,7 +193,7 @@ when the aim suddenly moves onto a nearby wall. The hit expires when contact sto
 extend into open space again.
 
 
-[Source: modules:beamCollision](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L403)
+[Source: modules:beamCollision](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L405)
 
 ```js
 import { Collision, Module } from '@rzmps/rzmps';
@@ -210,7 +210,7 @@ system.addModule(
       sweep.receiver &&
       sweep.age <= 0.1 &&
       particle.position.distanceToSquared(origin) >
-        (previous.distanceTo(origin) + Math.max(0, controls.beamLengthPadding)) ** 2,
+      (previous.distanceTo(origin) + Math.max(0, controls.beamLengthPadding)) ** 2,
   }),
 );
 ```
@@ -220,7 +220,7 @@ The contact tracker only remembers where the beam recently hit so old ribbon seg
 Decal spacing and interpolation belong to `DecalRenderer`, independently of that beam lifetime rule.
 
 
-[Source: helpers:sweep](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L809)
+[Source: helpers:sweep](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L816)
 
 ```js
 import * as THREE from 'three';
@@ -412,8 +412,10 @@ const lifetimeHeat = source => Easing.cubic.in(Math.max(0, 1 - source.age / sour
 const collidedBeams = new Set();
 const unsubscribe = system.onEvent('collision', event => {
   const hit = event.data;
-  if (!controls.enabled || !hit?.object || !hit.normal || !event.source?.tags?.includes('laser-beam')) return;
+  if (!hit?.object || !hit.normal || !event.source?.tags?.includes('laser-beam')) return;
+  // A beam still in flight after the laser is disabled has touched a surface, not expired in open space.
   collidedBeams.add(event.source.id);
+  if (!controls.enabled) return;
   collisionCount++;
   // Refresh the contacted glow and damage while distance-based placement continues independently.
   const local = hit.object.worldToLocal(hit.point.clone());
@@ -474,7 +476,7 @@ continuous ribbon, but that does not mean every one of those particles needs a f
 Explicit inheritance keeps the sparks' lifetime, scale and color independent of the beam.
 
 
-[Source: emitters:sparks](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L423)
+[Source: emitters:sparks](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L425)
 
 ```js
 import * as THREE from 'three';
@@ -568,8 +570,14 @@ The fragments bounce, fade, and tumble with speed. Initial angular velocity is z
 `RotationBySpeed` to own the tumble; an independent initial spin would continue after a fragment settles.
 The collision radius is sized from the fragment geometry so the visible pieces can land near the surface.
 
+Fragments must also start in front of the surface they came from. `impulseAffectsAlignment` turns each
+collision child's local +Y toward the contact impulse, which points out of the struck surface. The emitter
+samples only the upper hemisphere of a small sphere, so births and radial speeds face away from the surface.
+The initial position then lifts each fragment by the largest collision radius. A collision sphere that starts
+overlapping the surface it was born on could be resolved to the wrong side and fall through it.
 
-[Source: emitters:debris](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L483)
+
+[Source: emitters:debris](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L485)
 
 ```js
 import * as THREE from 'three';
@@ -599,6 +607,7 @@ const thicknesses = fragments
   })
   .sort((a, b) => a - b);
 const collisionDiameter = thicknesses[Math.floor(thicknesses.length / 2)] ?? 0.03;
+const debrisScale = [0.8, 2.5];
 const debris = new ParticleSystem({
   simulationSpace: SimulationSpace.World,
   maxParticles: 8192,
@@ -606,15 +615,18 @@ const debris = new ParticleSystem({
   looping: false,
   gravityModifier: 1,
   emitters: new Emitter({
-    source: EmissionShape.Sphere(0.03),
+    // Collision births align local +Y with the contact impulse; a hemisphere keeps fragments in front of the surface.
+    source: EmissionShape.Sphere(0.03, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2),
     radialSpeed: [0.5, 5],
     bursts: {
       time: 0,
       count: () => (Math.random() < controls.debrisRate ? 1 : 0),
     },
     initialValues: {
+      // Start the largest collision sphere clear of the contacted surface instead of straddling it.
+      position: new THREE.Vector3(0, debrisScale[1] * 0.5 * collisionDiameter, 0),
       lifetime: [1.5, 3],
-      scale: [0.8, 2.5],
+      scale: debrisScale,
       velocity: new THREE.Vector3(0, 2, 0),
       mass: 0.1,
       rotation: [new THREE.Vector3(), new THREE.Vector3(6, 6, 6)],
@@ -638,6 +650,7 @@ system.addSubSystem(debris, {
   tags: ['laser-beam'],
   ratio: 0.025,
   emitOnCollision: true,
+  impulseAffectsAlignment: true,
   emitContinuous: false,
   inheritLifetime: 0,
   inheritScale: 0,
@@ -665,7 +678,7 @@ sparse. Their scale shrinks and alpha fades to soften their contribution before 
 clocks control the ongoing emission; particle lifetime controls each contributor's brief journey.
 
 
-[Source: emitters:gas](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L702)
+[Source: emitters:gas](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L709)
 
 ```js
 import * as THREE from 'three';
@@ -755,7 +768,7 @@ GPU simulation.
 Cooling changes new deposition; gas already in the field continues to flow and dissipate normally.
 
 
-[Source: modules:cooling](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L588)
+[Source: modules:cooling](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L595)
 
 ```js
 import { float, If, uint } from 'three/tsl';
@@ -791,7 +804,7 @@ for hot sources while retaining the upward bias. Cooler sources release a gentle
 artistic emission rule separate from the gas solver's buoyancy.
 
 
-[Source: modules:spread](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L613)
+[Source: modules:spread](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L620)
 
 ```js
 import * as THREE from 'three';
@@ -800,7 +813,7 @@ import { Module } from '@rzmps/rzmps';
 
 // Fresh, hot burns spread gas outward; cool marks release a gentler plume.
 const gasSpread = new Module(Module.CPU_UNSUPPORTED, {
-  modifyGPU: () => {},
+  modifyGPU: () => { },
   // Registered decal sources stage births on the CPU before uploading them to the GPU simulation.
   initializeParticle(particle, { source }) {
     const heat = source ? (lifetimeHeat(source) * controls.temperature) / 1.2 : 0;
@@ -814,11 +827,11 @@ const gasSpread = new Module(Module.CPU_UNSUPPORTED, {
     const source = context.source;
     const heat = source
       ? float(1)
-          .sub(source.realtime.div(1000).div(source.lifetime))
-          .clamp(0, 1)
-          .pow(3)
-          .mul(controls.temperature / 1.2)
-          .clamp(0, 1)
+        .sub(source.realtime.div(1000).div(source.lifetime))
+        .clamp(0, 1)
+        .pow(3)
+        .mul(controls.temperature / 1.2)
+        .clamp(0, 1)
       : float(0);
     particle.velocity.assign(
       particle.velocity
@@ -843,7 +856,7 @@ setting keeps a consistent cell width as that domain grows. These solver setting
 we want; the flame's colors, glow and fine visual breakup belong to the renderer below.
 
 
-[Source: modules:solver](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L554)
+[Source: modules:solver](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L561)
 
 ```js
 import * as THREE from 'three';
@@ -898,7 +911,7 @@ opacity, emissive and color transitions at explicit temperature keys. Color keys
 The density-to-emissive ramp requests `Easing.linear` explicitly so it reaches one at density 0.125.
 
 
-[Source: renderers:gas](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L647)
+[Source: renderers:gas](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L654)
 
 ```js
 import * as THREE from 'three';
@@ -949,7 +962,7 @@ age, so fresh burns illuminate the scene more than cooling smoke. Grouped lights
 particle's source, making this a deliberate artistic approximation rather than a gas-cell temperature readback.
 
 
-[Source: renderers:lights](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L682)
+[Source: renderers:lights](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L689)
 
 ```js
 import * as THREE from 'three';
@@ -988,7 +1001,7 @@ It is useful for seeing marks and sources stay attached, but the preset can targ
 Clearing marks when the scene changes prevents old receivers from retaining this effect's sources.
 
 
-[Source: modules:aim](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L310)
+[Source: modules:aim](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L312)
 
 ```js
 import * as THREE from 'three';
@@ -1015,7 +1028,7 @@ const automaticTarget = () => {
   return new THREE.Vector3(0.2 + Math.sin(phase) * 1.1, 0, 2.4);
 };
 system.addModule(
-  new Module(() => {}, {
+  new Module(() => { }, {
     prepare: context => {
       const dt = context.deltaTime;
       elapsed += dt;
@@ -1081,7 +1094,7 @@ The same controls object is published as `system.userData.controls`, which the d
 under System → Preset Controls. Scene controls remain in their own folder.
 
 
-[Source: lifecycle](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L770)
+[Source: lifecycle](https://github.com/rzmay/rzmps/blob/develop/examples/presets/heatLaser.js#L777)
 
 ```js
 // Expose demo controls and release the textures, materials and event handlers owned by this preset.

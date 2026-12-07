@@ -4,6 +4,7 @@ import { Fn, float, instanceIndex, int, ivec3, mix,
   storageTexture, texture3D, textureStore, vec3, vec4 } from 'three/tsl';
 import { simplex3GPU } from '../noise/simplexGPU.utils';
 import type { ParticleSpatialGridRenderer } from '../../spatial/structures/ParticleSpatialGrid';
+import { clampFinite } from '../numericOptions.utils';
 
 export interface GPUNoiseCacheOptions {
   /** Texels along each tile axis. Defaults to 64; RGBA16F storage uses 8 bytes per texel. */
@@ -25,12 +26,9 @@ export default class GPUNoiseCache {
   private initialized = false;
 
   constructor(options: GPUNoiseCacheOptions = {}) {
-    this.resolution = options.resolution ?? 64;
-    this.period = options.period ?? 16;
-    if (!Number.isSafeInteger(this.resolution) || this.resolution < 2
-      || !Number.isFinite(this.period) || this.period <= 0) {
-      throw new RangeError('GPU noise cache requires an integer resolution >= 2 and a positive finite period.');
-    }
+    this.resolution = Math.round(clampFinite(options.resolution ?? 64, 2, 4096, 64));
+    const period = options.period ?? 16;
+    this.period = period > 0 && Number.isFinite(period) ? period : 16;
 
     this.texture = new Storage3DTexture(this.resolution, this.resolution, this.resolution);
     this.texture.type = THREE.HalfFloatType;

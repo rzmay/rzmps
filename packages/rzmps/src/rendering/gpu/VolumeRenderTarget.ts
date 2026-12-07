@@ -18,6 +18,7 @@ import {
   vec2,
   vec4,
 } from 'three/tsl';
+import { clampFinite } from '../../utils/numericOptions.utils';
 
 export interface VolumeResolutionOptions {
   /** Scene-render GPU budget in milliseconds, excluding simulation compute. Defaults to 16.7. */
@@ -121,14 +122,11 @@ export default class VolumeRenderTarget {
 
   /** Fixed screen-resolution divisor, with optional timing-based adaptation on top. */
   configure(downsample: number, dynamic: boolean): void {
-    if (!Number.isFinite(downsample) || downsample < 1) {
-      throw new RangeError('Volume downsample must be finite and at least one.');
-    }
-    this.downsample = downsample;
+    this.downsample = clampFinite(downsample, 1, Infinity, 1);
     this.dynamic = dynamic;
     if (!dynamic) {
       this.releaseTiming();
-      if (downsample === 1) {
+      if (this.downsample === 1) {
         this.targets.forEach(target => target.dispose());
         this.targets.clear();
       }
@@ -137,11 +135,9 @@ export default class VolumeRenderTarget {
 
   /** GPU time only: pipeline compilation/CPU stalls must not lower image resolution. */
   observe(milliseconds: number, options: VolumeResolutionOptions): void {
-    const budget = options.targetFrameTime ?? 16.7,
-      minimum = options.minimumScale ?? 0.5;
-    if (!(budget > 0) || !Number.isFinite(budget) || !(minimum > 0 && minimum <= 1)) {
-      throw new RangeError('Volume dynamic resolution requires a positive budget and minimumScale in (0, 1].');
-    }
+    const target = options.targetFrameTime ?? 16.7;
+    const budget = target > 0 && Number.isFinite(target) ? target : 16.7,
+      minimum = clampFinite(options.minimumScale ?? 0.5, Number.EPSILON, 1, 0.5);
     if (!Number.isFinite(milliseconds) || milliseconds <= 0) return;
     this.average = this.average ? this.average * 0.9 + milliseconds * 0.1 : milliseconds;
     if (++this.observations < 24) return;

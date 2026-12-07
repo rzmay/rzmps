@@ -38,8 +38,9 @@ test('fluid presets preserve scenes, the teapot fills, and reference gas fields 
     }
     await page.goto(`${origin}/?preset=FLIP%20Fluid`, { waitUntil: 'networkidle0' });
     await page.waitForSelector('.psgui-demo select');
+    // Without an explicit scene, a preset opens in its preferred preview scene.
     assert.ok(await page.evaluate(() => [...document.querySelectorAll('.psgui-demo select')]
-      .some(select => select.selectedOptions[0].textContent === 'Checkerboard')));
+      .some(select => select.selectedOptions[0].textContent === 'Fluid Teapot')));
 
     const fixture = path.resolve(import.meta.dirname, 'fixtures/fluid.html');
     await page.goto(`${origin}/@fs${fixture}`, { waitUntil: 'networkidle0' });
@@ -63,6 +64,10 @@ test('fluid presets preserve scenes, the teapot fills, and reference gas fields 
     assert.ok(longRunning.speed <= 6.01, 'liquid must remain bounded through 60 simulated seconds');
     assert.ok(longRunning.inContainer > longRunning.count * 0.9, 'liquid must stay in the vessel through 60 seconds');
 
+    // The preset caps the domain at maxBounds; record the settled tier before a marker escapes.
+    const capped = await page.evaluate(() => ({
+      side: window.debugFluid.flip.boundsLimit.x, cellSize: window.debugFluid.flip.cellSize,
+    }));
     await page.evaluate(() => window.moveParticle([30, 0, 0], [1, 0, 0], 2000));
     await new Promise(resolve => setTimeout(resolve, 550));
     await page.evaluate(() => window.runFrames(1));
@@ -77,8 +82,8 @@ test('fluid presets preserve scenes, the teapot fills, and reference gas fields 
       return { side: bounds.max.x - bounds.min.x, cellSize: flip.cellSize,
         escapedSpeedX: escaped?.particle.velocity.x, escapedX: escaped?.particle.position.x };
     });
-    assert.equal(bounded.side, 16, 'an escaped marker must not coarsen the entire fluid domain');
-    assert.equal(bounded.cellSize, 0.25);
+    assert.equal(bounded.side, capped.side, 'an escaped marker must not coarsen the entire fluid domain');
+    assert.equal(bounded.cellSize, capped.cellSize);
     assert.ok(bounded.escapedX > 30.5, 'escaped markers remain ballistic, not contained by an artificial wall');
     assert.ok(Math.abs(bounded.escapedSpeedX - 1) < 1e-5, 'escaped markers must not sample clamped edge velocities');
 
@@ -96,8 +101,8 @@ test('fluid presets preserve scenes, the teapot fills, and reference gas fields 
       await page.goto(`${origin}/@fs${fixture}?example=volumetricSmoke&reviewGrid=2,4`, { waitUntil: 'networkidle0' });
       await page.waitForFunction(() => window.ready);
       await page.evaluate(() => window.runFrames(30));
-      await page.evaluate(strength => {
-        window.seedGas();
+      await page.evaluate(async strength => {
+        await window.seedGas();
         window.debugFluid.flip.vorticityStrength = strength;
       }, strength);
       const stats = await page.evaluate(() => window.runFrames(120));

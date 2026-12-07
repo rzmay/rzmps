@@ -95,3 +95,21 @@ fluid.synchronizeGridBounds({ autoExpand: false, cubicBounds: false, centeredAtO
   setBounds: () => { adopted = true; },
 }, {});
 assert(adopted, 'a deferred quality tier must be applied even when rectangular bounds are unchanged');
+
+// Quality limits are clamped rather than rejected: a minimum above the maximum raises the maximum,
+// an invalid minimum uses the default of 2 and a NaN maximum is unbounded.
+const limited = resolve(new Vector3(4, 4, 4), { minVolumeQuality: 8, maxVolumeQuality: 16 });
+limited.setOptions({ minVolumeQuality: 32 });
+assert.equal(limited.minVolumeQuality, 32);
+assert.equal(limited.maxVolumeQuality, 32);
+assert.equal(resolve(new Vector3(4, 4, 4), { minVolumeQuality: 8, maxVolumeQuality: 4 }).volumeQualityTier, 8);
+const defaulted = resolve(new Vector3(4, 4, 4), { minVolumeQuality: -1, maxVolumeQuality: NaN });
+assert.deepEqual([defaulted.minVolumeQuality, defaulted.maxVolumeQuality], [2, Infinity]);
+// An interval between two power-of-two tiers resolves to the next tier above its minimum.
+assert.equal(resolve(new Vector3(4, 4, 4), { minVolumeQuality: 3, maxVolumeQuality: 3 }).volumeQualityTier, 4);
+// A zero maximum expands to one brick instead of rejecting the domain.
+const zeroCap = resolve(new Vector3(4, 4, 4), { maxBounds: 0 });
+assert(zeroCap.bounds.getSize(new Vector3()).toArray().every(side => side > 0));
+limited.setOptions({ minVolumeQuality: 16, maxVolumeQuality: 32 });
+assert.equal(limited.minVolumeQuality, 16);
+assert.equal(limited.maxVolumeQuality, 32);

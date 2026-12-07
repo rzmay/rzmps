@@ -60,10 +60,9 @@ export default class GasSourceData {
         if (value !== undefined && typeof value !== 'number' && typeof value !== 'boolean') {
           throw new TypeError(`GPU gas source metadata '${key}' must be numeric or boolean.`);
         }
-        if (typeof value === 'number' && !Number.isFinite(value)) {
-          throw new RangeError(`GPU gas source metadata '${key}' must be finite.`);
-        }
-        this.data[offset + (column + 2) * 4] = Number(value ?? 0);
+        // Non-finite metadata is written as zero, matching an omitted value.
+        const number = Number(value ?? 0);
+        this.data[offset + (column + 2) * 4] = Number.isFinite(number) ? number : 0;
       });
     }
     this.texture.needsUpdate = true;

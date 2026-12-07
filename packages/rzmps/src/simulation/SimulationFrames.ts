@@ -19,7 +19,6 @@ export interface SimulationFrameExecution {
   sourceIdentity(parent: ParticleSystem, id: string): { slot: number; generation: number };
   readback(parent: ParticleSystem, requests: GPUSelectiveReadbackRequest[]): Promise<GPUSelectiveReadbackResult[]>;
   lifecycle(): number;
-  debug(message: string, data?: unknown): void;
 }
 
 /** Owns frame rebasing, source attachments and snapshot synchronization. */
@@ -122,7 +121,8 @@ export default class SimulationFrames {
           } else record.source = { ...record.source, alive: false };
           this.system.emissionRuntime.updateSourceSnapshot(id, record.source);
         });
-      }).catch(error => { this.execution.debug('source frame readback failed', { error }); })
+      // A failed source readback keeps the previous source snapshot until the next request.
+      }).catch(() => {})
         .finally(() => { if (lifecycle === this.execution.lifecycle()) this._sourceReadbackPending = false; });
     }
   }

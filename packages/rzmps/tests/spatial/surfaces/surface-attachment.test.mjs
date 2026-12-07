@@ -62,7 +62,8 @@ test('foam and spray use ordinary independent subsystem conditions', () => {
   const foam = FLIPSimulation.FoamCondition(), spray = FLIPSimulation.SprayCondition();
   assert.equal(typeof foam, 'function'); assert.equal(typeof spray, 'function');
   assert(foam.spatialGridOptions); assert(spray.spatialGridOptions);
-  assert.throws(() => FLIPSimulation.FoamCondition({ minimumNeighbors: 10, maximumNeighbors: 3 }), /neighbor/);
-  assert.throws(() => FLIPSimulation.FoamCondition({ minimumDeformity: -1 }), /minimumDeformity/);
+  // Reversed neighbor limits and negative deformity are normalized; deformity without a sampler is not.
+  assert.equal(typeof FLIPSimulation.FoamCondition({ minimumNeighbors: 10, maximumNeighbors: 3 }), 'function');
+  assert.equal(typeof FLIPSimulation.FoamCondition({ minimumDeformity: -1 }), 'function');
   assert.throws(() => FLIPSimulation.FoamCondition({ minimumDeformity: 0.5 }), /samplerGPU/);
 });

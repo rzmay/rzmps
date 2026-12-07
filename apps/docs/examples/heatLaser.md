@@ -182,6 +182,12 @@ The fragments bounce, fade, and tumble with speed. Initial angular velocity is z
 `RotationBySpeed` to own the tumble; an independent initial spin would continue after a fragment settles.
 The collision radius is sized from the fragment geometry so the visible pieces can land near the surface.
 
+Fragments must also start in front of the surface they came from. `impulseAffectsAlignment` turns each
+collision child's local +Y toward the contact impulse, which points out of the struck surface. The emitter
+samples only the upper hemisphere of a small sphere, so births and radial speeds face away from the surface.
+The initial position then lifts each fragment by the largest collision radius. A collision sphere that starts
+overlapping the surface it was born on could be resolved to the wrong side and fall through it.
+
 <ExampleCode region="emitters:debris" />
 
 ## 5. Let each burn keep emitting after the beam leaves

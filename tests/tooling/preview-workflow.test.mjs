@@ -27,7 +27,8 @@ test('trusted release changes plan dynamic independent captures with shared buil
   assert.equal(capture.strategy['fail-fast'], false);
   assert.match(String(capture.strategy['max-parallel']), /10/);
   assert.match(capture.strategy.matrix, /needs\.plan\.outputs\.matrix/);
-  assert.equal(capture['timeout-minutes'], 45);
+  // WebGPU captures run on SwiftShader and need most of the hosted runner's 360-minute job limit.
+  assert.equal(capture['timeout-minutes'], "${{ matrix.backend == 'webgpu' && 345 || 45 }}");
   assert.match(capture.concurrency.group, /matrix\.id/);
   assert.equal(capture.concurrency['cancel-in-progress'], true);
   const commands = capture.steps.map(step => step.run ?? '').join('\n');
@@ -36,7 +37,7 @@ test('trusted release changes plan dynamic independent captures with shared buil
   assert.match(commands, /publish\.mjs capture/);
   assert.match(commands, /publish\.mjs validate/);
   assert.match(commands, /publish\.mjs publish/);
-  assert.equal(capture.env.RZMPS_PREVIEW_TIMEOUT_MS, '1800000');
+  assert.equal(capture.env.RZMPS_PREVIEW_TIMEOUT_MS, "${{ matrix.backend == 'webgpu' && '18000000' || '1800000' }}");
   assert.equal(capture.env.RZMPS_PREVIEW_PROGRESS_TIMEOUT_MS, '60000');
   const credentialSteps = capture.steps.filter(step => step.env?.R2_SECRET_ACCESS_KEY);
   assert.equal(credentialSteps.length, 1);

@@ -40,8 +40,8 @@ test('fluid runtime changes and bounded gas transport preserve numerical invaria
     const translated = {};
     for (const method of ['SemiLagrangian', 'MacCormack']) {
       await open();
-      await page.evaluate(method => {
-        window.seedGas('gaussian');
+      await page.evaluate(async method => {
+        await window.seedGas('gaussian');
         const gas = window.debugFluid.flip;
         gas.advectionMethod = method;
         gas.vorticityStrength = 0;
@@ -63,8 +63,8 @@ test('fluid runtime changes and bounded gas transport preserve numerical invaria
     console.log('Translated Gaussian:', JSON.stringify(translated));
 
     await open();
-    await page.evaluate(() => {
-      window.seedGas('mixed');
+    await page.evaluate(async () => {
+      await window.seedGas('mixed');
       window.debugFluid.flip.advectionMethod = 'MacCormack';
       window.debugFluid.flip.vorticityStrength = 0;
     });
@@ -75,9 +75,9 @@ test('fluid runtime changes and bounded gas transport preserve numerical invaria
 
     for (const method of ['SemiLagrangian', 'MacCormack']) {
       await open();
-      await page.evaluate(method => {
+      await page.evaluate(async method => {
         window.addGasWall();
-        window.seedGas('wall');
+        await window.seedGas('wall');
         window.debugFluid.flip.advectionMethod = method;
         window.debugFluid.flip.vorticityStrength = 0;
       }, method);
@@ -132,12 +132,14 @@ test('fluid runtime changes and bounded gas transport preserve numerical invaria
     assert.equal(rebuilt.field.nonfinite, 0, 'quality rebuilds and method changes must discard obsolete cached passes');
 
     await open('volumetricFire');
+    // The source emits at sourceTemperature scaled by a lifetime factor of at most one.
+    const hottest = await page.evaluate(() => window.debugFluid.flip.sourceTemperature);
     const plume = [];
     for (let interval = 0; interval < 6; interval++) {
       const stats = await page.evaluate(() => window.runFrames(600));
       assert.equal(stats.field.negative, 0);
       assert.equal(stats.field.nonfinite, 0);
-      assert.ok(stats.field.maxTemperature <= 1.0001, 'the continuous plume cannot manufacture hotter source temperatures');
+      assert.ok(stats.field.maxTemperature <= hottest + 1e-4, 'the continuous plume cannot manufacture hotter source temperatures');
       assert.ok(stats.field.peak < 100, 'the default plume must not develop extreme density spikes');
       plume.push({ seconds: (interval + 1) * 10, ...stats.field });
     }

@@ -24,10 +24,18 @@ test('coarse world-space layout is rectangular, configurable and independent of 
   assert.equal(grid.statistics.probes, 4 ** 3 + 2 ** 3);
   assert.equal(grid.statistics.directionalEntries, 4 ** 3 * 4 + 2 ** 3 * 8);
   assert.deepEqual(grid.locate(new THREE.Vector3()).toArray(), [2, 2, 2]);
-  for (const options of [{ levels: 0 }, { directions: 0 }, { cellSize: 0 }, { levelScale: 1 },
-    { maxDistance: -1 }, { samplesPerInterval: 0 }, { scatteringIterations: -1 }, { margin: -1 }]) {
-    assert.throws(() => new LightingGrid(options), RangeError);
+  // Out-of-range tuning is clamped into the supported range or replaced by the automatic default.
+  for (const options of [{ directions: 0 }, { cellSize: 0 }, { maxDistance: -1 }, { margin: -1 }]) {
+    const normalized = new LightingGrid(options);
+    assert(normalized.statistics.probes > 0);
+    normalized.dispose();
   }
+  const clamped = new LightingGrid({ levels: 0, levelScale: 1, samplesPerInterval: 0, scatteringIterations: -1,
+    environmentIntensity: NaN });
+  assert.deepEqual([clamped.levels, clamped.levelScale, clamped.samplesPerInterval, clamped.scatteringIterations,
+    clamped.environmentIntensity], [1, 2, 1, 0, 1]);
+  clamped.dispose();
+  assert.equal(fibonacciDirections(0).length, 2);
   assert.throws(() => grid.update({ backend: {} }, new THREE.Scene(), grid.bounds), /native WebGPU/);
   grid.dispose(); grid.dispose();
 });

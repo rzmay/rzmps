@@ -17,6 +17,7 @@ import Renderer, { type RendererOptions } from '../../core/Renderer';
 import ParticleSystem from '../../core/ParticleSystem';
 import Particle from '../../core/Particle';
 import type { GPUParticleBufferState, GPUParticleRenderBufferState } from '../../simulation/gpu/Particle';
+import { clampFinite } from '../../utils/numericOptions.utils';
 
 export interface MeshRendererOptions extends RendererOptions {
     /** One source mesh or static mesh templates; takes precedence over geometry and material options. */
@@ -102,8 +103,8 @@ class MeshRenderer extends Renderer {
     constructor(options: Partial<MeshRendererOptions> = {}) {
       super(options);
 
-      if (options.maxParticles !== undefined && (!Number.isSafeInteger(options.maxParticles)
-        || options.maxParticles < 1)) throw new RangeError('maxParticles must be a positive integer.');
+      // Capacity is a positive whole count; non-finite values use the default of 10000.
+      const maxParticles = Math.floor(clampFinite(options.maxParticles ?? 10000, 1, 2 ** 31 - 1, 10000));
       this.meshSource = options.mesh ?? options.geometry ?? new THREE.SphereGeometry();
       this.meshSelection = prepareTaggedSelection<THREE.Mesh | THREE.BufferGeometry>(
         this.meshSource,
@@ -121,19 +122,19 @@ class MeshRenderer extends Renderer {
       this.receiveShadow = options.receiveShadow ?? this.receiveShadow;
 
       if (this.meshes.length > 1) {
-        this.batch = new MeshBatch(this.meshes, options.maxParticles ?? 10000, this.atlasOptions);
+        this.batch = new MeshBatch(this.meshes, maxParticles, this.atlasOptions);
         this.preprocessMaterial(this.batch.material);
         return;
       }
 
       this.instancedMesh = new THREE.InstancedMesh(this.mesh.geometry, this.mesh.material,
-        options.maxParticles ?? 10000);
+        maxParticles);
       this.instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.instancedMesh.frustumCulled = false;
       this.instancedMesh.setColorAt(0, new THREE.Color(1, 1, 1));
 
       this._alphaAttr = new THREE.InstancedBufferAttribute(
-        new Float32Array(options.maxParticles ?? 10000),
+        new Float32Array(maxParticles),
         1
       );
       this.mesh.geometry.setAttribute(

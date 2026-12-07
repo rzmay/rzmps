@@ -49,7 +49,7 @@ export default async function createHeatLaser() {
     sparkRate: 2,
     debrisRate: 8,
     burnSize: 1.6,
-    reheatRadius: 0.1,
+    reheatRadius: 0.25,
     rateOverDistance: 2,
     overlap: 0,
     stretch: 4,
@@ -256,8 +256,10 @@ export default async function createHeatLaser() {
   const collidedBeams = new Set();
   const unsubscribe = system.onEvent('collision', event => {
     const hit = event.data;
-    if (!controls.enabled || !hit?.object || !hit.normal || !event.source?.tags?.includes('laser-beam')) return;
+    if (!hit?.object || !hit.normal || !event.source?.tags?.includes('laser-beam')) return;
+    // A beam still in flight after the laser is disabled has touched a surface, not expired in open space.
     collidedBeams.add(event.source.id);
+    if (!controls.enabled) return;
     collisionCount++;
     // Refresh the contacted glow and damage while distance-based placement continues independently.
     const local = hit.object.worldToLocal(hit.point.clone());
@@ -327,7 +329,7 @@ export default async function createHeatLaser() {
     return new THREE.Vector3(0.2 + Math.sin(phase) * 1.1, 0, 2.4);
   };
   system.addModule(
-    new Module(() => {}, {
+    new Module(() => { }, {
       prepare: context => {
         const dt = context.deltaTime;
         elapsed += dt;
@@ -412,7 +414,7 @@ export default async function createHeatLaser() {
         sweep.receiver &&
         sweep.age <= 0.1 &&
         particle.position.distanceToSquared(origin) >
-          (previous.distanceTo(origin) + Math.max(0, controls.beamLengthPadding)) ** 2,
+        (previous.distanceTo(origin) + Math.max(0, controls.beamLengthPadding)) ** 2,
     }),
   );
   // #endregion docs:modules:beamCollision
@@ -500,6 +502,7 @@ export default async function createHeatLaser() {
     })
     .sort((a, b) => a - b);
   const collisionDiameter = thicknesses[Math.floor(thicknesses.length / 2)] ?? 0.03;
+  const debrisScale = [0.8, 2.5];
   const debris = new ParticleSystem({
     simulationSpace: SimulationSpace.World,
     maxParticles: 8192,
@@ -507,15 +510,18 @@ export default async function createHeatLaser() {
     looping: false,
     gravityModifier: 1,
     emitters: new Emitter({
-      source: EmissionShape.Sphere(0.03),
+      // Collision births align local +Y with the contact impulse; a hemisphere keeps fragments in front of the surface.
+      source: EmissionShape.Sphere(0.03, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2),
       radialSpeed: [0.5, 5],
       bursts: {
         time: 0,
         count: () => (Math.random() < controls.debrisRate ? 1 : 0),
       },
       initialValues: {
+        // Start the largest collision sphere clear of the contacted surface instead of straddling it.
+        position: new THREE.Vector3(0, debrisScale[1] * 0.5 * collisionDiameter, 0),
         lifetime: [1.5, 3],
-        scale: [0.8, 2.5],
+        scale: debrisScale,
         velocity: new THREE.Vector3(0, 2, 0),
         mass: 0.1,
         rotation: [new THREE.Vector3(), new THREE.Vector3(6, 6, 6)],
@@ -539,6 +545,7 @@ export default async function createHeatLaser() {
     tags: ['laser-beam'],
     ratio: 0.025,
     emitOnCollision: true,
+    impulseAffectsAlignment: true,
     emitContinuous: false,
     inheritLifetime: 0,
     inheritScale: 0,
@@ -612,7 +619,7 @@ export default async function createHeatLaser() {
   // #region docs:modules:spread
   // Fresh, hot burns spread gas outward; cool marks release a gentler plume.
   const gasSpread = new Module(Module.CPU_UNSUPPORTED, {
-    modifyGPU: () => {},
+    modifyGPU: () => { },
     // Registered decal sources stage births on the CPU before uploading them to the GPU simulation.
     initializeParticle(particle, { source }) {
       const heat = source ? (lifetimeHeat(source) * controls.temperature) / 1.2 : 0;
@@ -626,11 +633,11 @@ export default async function createHeatLaser() {
       const source = context.source;
       const heat = source
         ? float(1)
-            .sub(source.realtime.div(1000).div(source.lifetime))
-            .clamp(0, 1)
-            .pow(3)
-            .mul(controls.temperature / 1.2)
-            .clamp(0, 1)
+          .sub(source.realtime.div(1000).div(source.lifetime))
+          .clamp(0, 1)
+          .pow(3)
+          .mul(controls.temperature / 1.2)
+          .clamp(0, 1)
         : float(0);
       particle.velocity.assign(
         particle.velocity

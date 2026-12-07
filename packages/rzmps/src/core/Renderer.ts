@@ -33,6 +33,7 @@ import prepareComputePrograms from '../utils/gpu/prepareComputePrograms';
 import { bitAnd, float, uint, uniform } from 'three/tsl';
 import { GPUDynamicParameterStore } from '../values/GPUDynamicParameterStore';
 import type { GPUParticleReadbackField } from '../simulation/gpu/GPUSelectiveReadbackState';
+import { clampFinite } from '../utils/numericOptions.utils';
 
 export enum CompensationMode {
   None = 'none',
@@ -309,15 +310,7 @@ export default abstract class Renderer extends EventReceiver {
     this._groupCount = options.count ?? -1;
     this.ratio = options.ratio ?? 1;
     this.groupingRadius = options.groupingRadius ?? -1;
-    const capacity = options.atlasOptions?.minCapacity ?? 0;
-    if (!Number.isFinite(capacity) || capacity < 0) {
-      throw new RangeError('atlasOptions.minCapacity must be a nonnegative finite number.');
-    }
-    const quality = options.textureCopyQuality ?? 1;
-    if (!Number.isFinite(quality) || quality <= 0 || quality > 1) {
-      throw new RangeError('textureCopyQuality must be greater than 0 and at most 1.');
-    }
-    this.textureCopyQuality = quality;
+    this.textureCopyQuality = clampFinite(options.textureCopyQuality ?? 1, Number.EPSILON, 1, 1);
     this.atlasOptions = { ...options.atlasOptions };
     this.materialTarget = options.materialTarget;
     this.materialCopySampleMode = options.materialCopySampleMode ?? MaterialCopySampleMode.UVPatch;
@@ -339,14 +332,57 @@ export default abstract class Renderer extends EventReceiver {
     void _deltaTime;
   }
 
+  private _steppedTime = 0;
+  private _steppedSinceDraw = false;
+
+  /**
+   * Called by the owning system at the start of every simulation step, whether or not that step is drawn.
+   * Accumulates the time consumed by {@link takeSteppedTime}, then runs {@link advanceSimulation}.
+   * @internal
+   */
+  stepSimulation(system: ParticleSystem, deltaTime: number): void {
+    this._steppedTime += Math.max(0, deltaTime);
+    this._steppedSinceDraw = true;
+    this.advanceSimulation(system, deltaTime);
+  }
+
+  /**
+   * Simulation time covered by this draw. While system steps drive the renderer, this is every step since
+   * the previous call, including steps whose render was skipped and steps between GPU readbacks; direct
+   * calls outside system steps use the supplied deltaTime.
+   */
+  protected takeSteppedTime(deltaTime: number): number {
+    if (!this._steppedSinceDraw) return deltaTime;
+    const elapsed = this._steppedTime;
+    this._steppedTime = 0;
+    this._steppedSinceDraw = false;
+    return elapsed;
+  }
+
+  /**
+   * Called instead of {@link update} for a CPU step whose render is skipped, such as a catch-up substep or
+   * an intermediate {@link ParticleSystem.advanceFrames} step. Renderers that record per-step history
+   * record it here; others have nothing to do.
+   * @internal
+   */
+  recordSkippedStep(particles: Particle[], system: ParticleSystem, deltaTime: number): void {
+    void particles;
+    void system;
+    void deltaTime;
+  }
+
   /** Prepare optional rendering pipelines without advancing particle or simulation state. */
   public async prepareResources(system: ParticleSystem, renderer: WebGPURenderer): Promise<void> {
     // Conditional snapshots have their own bindings; only capture the direct grouped handoff here.
-    if (!system.gpuProcessing || !this.supportsGPUInput || !this.updateGPUUsesCPUReadback
+    if (!system.gpuProcessing || !this.supportsGPUInput
       || this.condition || this.conditionGPU
       || !renderer.compileComputeAsync) return;
+    // GPU-native renderers expand children in their first draw; readback renderers never do.
+    const children = this.generateChildren && this.usesParticleChildren && !this.updateGPUUsesCPUReadback;
+    if (!this.updateGPUUsesCPUReadback && !children) return;
     const input = system.prepareGPURenderInput(renderer);
-    if (rendererGroupCount(input.capacity, this._groupCount, this.groupingRatio) >= input.capacity) return;
+    const grouped = rendererGroupCount(input.capacity, this._groupCount, this.groupingRatio) < input.capacity;
+    if (!grouped && !children) return;
     const count = input.count, compute = renderer.compute;
     const nodes: ComputeNode[] = [];
     try {
@@ -356,10 +392,29 @@ export default abstract class Renderer extends EventReceiver {
         nodes.push(...(Array.isArray(value) ? value : [value]));
         return undefined;
       };
-      (this._gpuGrouping ??= new GPURendererGrouping()).prepare(
-        input, system, this._groupCount, this.groupingRatio, this.groupingRadius,
-        system.getGPURendererTagMask(this.tags),
-      );
+      const tagMask = system.getGPURendererTagMask(this.tags);
+      const capture = () => {
+        nodes.length = 0;
+        const visual = grouped
+          ? (this._gpuGrouping ??= new GPURendererGrouping()).prepare(
+            input, system, this._groupCount, this.groupingRatio, this.groupingRadius, tagMask,
+          )
+          : input;
+        if (!children) return;
+        const expanded = this._gpuChildren.prepare(
+          visual, system, this.children, this.compensation, this.version, tagMask,
+        );
+        const indirect = 'getIndirectProgram' in expanded ? expanded.getIndirectProgram() : undefined;
+        if (indirect) nodes.push(indirect);
+      };
+      // The first draw enables material copies before expanding children, which can advance the version.
+      if (children) this.prepareAppearance(system);
+      capture();
+      // Graph construction registers dynamic parameter layouts lazily. Settle the version the first
+      // draw will use, then rebuild once so that draw reuses these programs rather than replacing them.
+      const version = this.version;
+      this.syncGPUConfiguration();
+      if (this.version !== version) capture();
     } finally {
       renderer.compute = compute;
       input.count = count;

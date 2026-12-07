@@ -5,6 +5,7 @@ import {
   instanceIndex, max, min, storage, uint, uintBitsToFloat, uniform,
 } from 'three/tsl';
 import type { ParticleSpatialGridRenderer } from '../../spatial/structures/ParticleSpatialGrid';
+import prepareComputePrograms from '../../utils/gpu/prepareComputePrograms';
 
 const BINS = 32, STRIDE = BINS + 4;
 export const GUARD_PREDICTION_HORIZON = 0.75;
@@ -84,9 +85,7 @@ export default class FluidGuardPrediction {
   }
 
   async prepare(renderer: ParticleSpatialGridRenderer, sources: FluidGuardSource[]): Promise<void> {
-    await (renderer as ParticleSpatialGridRenderer & {
-      compileComputeAsync?(nodes: ComputeNode[]): Promise<void>;
-    }).compileComputeAsync?.([this.reset, ...sources.flatMap(source => this.kernels(source))]);
+    await prepareComputePrograms(renderer, [this.reset, ...sources.flatMap(source => this.kernels(source))]);
   }
 
   async read(renderer: ParticleSpatialGridRenderer, bounds: Box3, brickSize: number,

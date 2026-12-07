@@ -92,30 +92,6 @@ EndBehavior.None
 
 ***
 
-<a id="gpudebug"></a>
-
-### gpuDebug
-
-```ts
-gpuDebug: boolean;
-```
-
-Enables periodic GPU allocation and dispatch diagnostics.
-
-***
-
-<a id="gpudebuginterval"></a>
-
-### gpuDebugInterval
-
-```ts
-gpuDebugInterval: number;
-```
-
-Frames between GPU diagnostic snapshots.
-
-***
-
 <a id="gpuprocessing"></a>
 
 ### gpuProcessing

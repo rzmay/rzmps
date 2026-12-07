@@ -24,8 +24,11 @@ test('decal minDistance defaults, strict boundary, no geometry/source allocation
     const f = fixture({ minDistance }); f.hit(); f.hit();
     assert.equal(f.renderer.count, 2); f.system.destroy();
   }
-  assert.throws(() => fixture({ minDistance: -2 }), /minDistance/);
-  assert.throws(() => fixture({ minDistance: NaN }), /minDistance/);
+  for (const minDistance of [-2, NaN]) {
+    const clamped = fixture({ minDistance });
+    assert.equal(clamped.renderer.minDistance, -1);
+    clamped.system.destroy();
+  }
   const defaults = fixture();
   assert.equal(defaults.renderer.minDistance, -1);
   defaults.system.destroy();

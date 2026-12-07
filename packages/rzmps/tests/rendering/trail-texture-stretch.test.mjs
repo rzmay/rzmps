@@ -24,10 +24,11 @@ test('texture stretching receives mode U and world arc distance without changing
 
   try {
     close(rebuild(), distances.map(x => x / 5));
-    const positions = [...trail.geometry.attributes.position.array];
+    const written = () => [...trail.geometry.attributes.position.array.slice(0, trail.renderedVertexCount * 3)];
+    const positions = written();
     trail.textureStretch = TrailRenderer.TextureStretch.CapLength(1);
     close(rebuild(), [0, 0.1, 0.5, 0.5, 0.5, 0.9, 1]);
-    assert.deepEqual([...trail.geometry.attributes.position.array], positions);
+    assert.deepEqual(written(), positions);
     distances.forEach((_, index) => {
       assert.equal(trail.geometry.attributes.uv.getY(index * 2), 0);
       assert.equal(trail.geometry.attributes.uv.getY(index * 2 + 1), 1);
@@ -61,9 +62,9 @@ test('world-space texture caps stay continuous on short and degenerate trails an
   assert(Math.abs(cap(0, 1 - 1e-8, 5) - cap(0, 1 + 1e-8, 5)) < 1e-8);
   const restored = new Function('TrailRenderer', `return (${cap.toString()})`)(TrailRenderer);
   for (const x of [0, 0.1, 0.5, 0.9, 1]) assert.equal(restored(x, 5 * x, 5), cap(x, 5 * x, 5));
-  for (const invalid of [-1, NaN, Infinity]) {
-    assert.throws(() => TrailRenderer.TextureStretch.CapLength(invalid), RangeError);
-  }
+  // Negative and NaN caps clamp to zero; an infinite cap is limited to half the trail.
+  for (const invalid of [-1, NaN]) assert.equal(TrailRenderer.TextureStretch.CapLength(invalid)(0.25, 1, 4), 0.5);
+  assert.equal(TrailRenderer.TextureStretch.CapLength(Infinity)(0.25, 1, 4), 0.25);
 });
 
 test('ribbon vertex distance filters each strand while retaining both endpoints and updating live', () => {
@@ -81,15 +82,15 @@ test('ribbon vertex distance filters each strand while retaining both endpoints 
   try {
     assert.deepEqual(positions(), [0, 0.6, 1.2, 1.4]);
     trail.rebuildGeometry(camera);
-    assert.equal(trail.geometry.attributes.position.count, 8);
+    assert.equal(trail.renderedVertexCount, 8);
     trail.minimumVertexDistance = 10;
     assert.deepEqual(positions(), [0, 1.4]);
     trail.rebuildGeometry(camera);
-    assert.equal(trail.geometry.attributes.position.count, 4);
+    assert.equal(trail.renderedVertexCount, 4);
     trail.minimumVertexDistance = 0;
     assert.deepEqual(positions(), distances);
     trail.rebuildGeometry(camera);
-    assert.equal(trail.geometry.attributes.position.count, distances.length * 2);
+    assert.equal(trail.renderedVertexCount, distances.length * 2);
   } finally {
     trail.destroy();
     texture.dispose();

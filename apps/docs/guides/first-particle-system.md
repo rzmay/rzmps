@@ -59,6 +59,6 @@ The example emits 60 particles per second, each living 1.25 seconds. That gives 
 
 The configuration loops by default. For a single event, use a burst with `rate: 0`, set `looping: false`, and choose an `endBehavior` appropriate to your ownership model. The system is already playing when created. `start()` is useful for resuming or restarting after explicit control changes.
 
-Call `update()` exactly once per displayed frame. Do not update subsystems separately. For offline inspection, `advanceFrames(60, 1 / 60)` advances a second synchronously using the same simulation path; render the scene afterward. A paused system remains paused. `simulationSpeed` scales each supplied step.
+Call `update()` exactly once per displayed frame. Do not update subsystems separately. For offline inspection, `advanceFrames(60, 1 / 60)` advances a second synchronously using the same simulation path, building renderer output for the final step; render the scene afterward. A paused system remains paused. `simulationSpeed` scales each supplied step.
 
 Destroy the system during application teardown to release renderer resources. Removing it from the scene only performs temporary cleanup. See [composition](concepts.md), [module priority](module-priority.md), and the [Fire example](../examples/fire.md) for a complete effect and parameter explanations.

@@ -147,8 +147,6 @@ export class ParticleSystemSerializer {
       `  substepDeltaTime: ${this.serializeValue(system.substepDeltaTime)},`,
       `  maxCatchup: ${this.serializeValue(system.maxCatchup)},`,
       `  gpuProcessing: ${this.serializeValue(system.gpuProcessing)},`,
-      `  gpuDebug: ${this.serializeValue(system.gpuDebug)},`,
-      `  gpuDebugInterval: ${this.serializeValue(system.gpuDebugInterval)},`,
       `  duration: ${this.serializeValue(system.duration)},`,
       `  prewarm: ${this.serializeValue(system.prewarm)},`,
       `  prewarmFPS: ${this.serializeValue(system.prewarmFPS)},`,

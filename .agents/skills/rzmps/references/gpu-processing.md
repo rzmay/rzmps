@@ -702,8 +702,13 @@ module or spatial effect after birth.
 
 Custom `SpatialEffect` implementations pair the CPU `modify`, `condition`, and `test` callbacks
 with `modifyGPU`, `conditionGPU`, and `testGPU`. The GPU test returns a float influence from 0 to 1,
-which supplies feather strength to `modifyGPU`. Built-in analytic volumes are batched and indexed.
-Custom geometry uses a baked field, controlled by `bakedFieldResolution`; set `updatePolicy` to
+which supplies feather strength to `modifyGPU`. Without `testGPU`, geometry, including geometry
+from built-in shape factories, uses a baked surface field: for each of `bakedFieldResolution`³ cells
+(16 by default, 16 bytes each) it stores the plane through the cell's nearest surface point. The GPU
+reconstructs the signed surface distance from the eight surrounding cells, which is exact on flat
+faces and closely tracks the CPU's exact distance elsewhere, then applies `feather` and its easing
+from that distance. Feather changes therefore need no rebake. Raise the resolution for thin or
+highly curved geometry. Set `updatePolicy` to
 `Static`, `TransformDynamic`, or `GeometryDynamic` when automatic change detection is not the best
 fit. Custom tests are not bounds-filtered because RZMPS cannot assume they depend on geometry.
 

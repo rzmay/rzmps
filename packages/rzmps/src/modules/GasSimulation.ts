@@ -639,10 +639,10 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     const compiler = renderer as ParticleSpatialGridRenderer & {
       compileComputeAsync?: (nodes: ComputeNode[]) => Promise<void>;
     };
-    await compiler.compileComputeAsync?.([
+    await prepareComputePrograms(renderer, [
       this.getRemapNode(this.densityCurrent, this.colorCurrent, this.densityNext, this.colorNext),
       this.getRemapNode(this.densityNext, this.colorNext, this.densityCurrent, this.colorCurrent),
-    ]);
+    ], () => true, this.benchmarks);
     if (compiler.compileComputeAsync) await this.prepareTransport(system, renderer);
     await this.prepareGuardResources(system, renderer);
   }
@@ -796,7 +796,8 @@ class GasSimulation extends FluidSimulation implements VolumeFieldProvider {
     };
     this.volumeGrid.capturePreparation(collect);
     await this.benchmarks.spanAsync('transportPipelinePreparation', () =>
-      compile ? compile([...new Set(nodes)]) : native.compileComputeAsync([...new Set(nodes)]),
+      compile ? compile([...new Set(nodes)])
+        : prepareComputePrograms(native, [...new Set(nodes)], () => true, this.benchmarks),
     );
   }
 

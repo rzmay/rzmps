@@ -37,11 +37,10 @@ export function resolveSpatialLevels(input: SpatialLevelsInput | undefined, bric
   const depths = new Set<number>([maximum]);
 
   if (Array.isArray(input)) {
+    // Depths are rounded into [0, maximum]; non-finite depths are ignored.
     input.forEach(depth => {
-      if (!Number.isInteger(depth) || depth < 0 || depth > maximum) {
-        throw new RangeError(`Spatial depth must be an integer from 0 through ${maximum}.`);
-      }
-      depths.add(depth);
+      if (!Number.isFinite(depth)) return;
+      depths.add(Math.min(maximum, Math.max(0, Math.round(depth))));
     });
   } else {
     const preset = input ?? SpatialLevels.None;

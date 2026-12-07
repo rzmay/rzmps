@@ -45,6 +45,11 @@ const lifecycle = createScene(scene), system = await createHeatLaser();
 if (new URLSearchParams(location.search).has('gpuSparks')) {
   [...system.subSystems.keys()].find(child => child.name === 'Laser Sparks').gpuProcessing = true;
 }
+// Growth tests start the plume from a small staged pool instead of relying on the preset's sweep demand.
+const fumesCapacity = new URLSearchParams(location.search).get('fumesCapacity');
+if (fumesCapacity !== null) {
+  [...system.subSystems.keys()].find(child => child.name === 'Laser Fire and Smoke').initialCapacity = Number(fumesCapacity);
+}
 getSceneParticleRoot(scene).add(system);
 const errors = [];
 renderer.backend.device.addEventListener('uncapturederror', event => errors.push(event.error.message));

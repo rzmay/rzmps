@@ -147,6 +147,7 @@ const spray = FLIPSimulation.SprayCondition();
 assert.equal(typeof spray, 'function');
 assert.equal(spray.spatialGridOptions.maxQuerySteps, 0);
 assert.equal(FLIPSimulation.SprayCondition({ maximumNeighbors: null }).spatialGridOptions, undefined);
+// Out-of-range spray thresholds are clamped or replaced by defaults rather than rejected.
 for (const options of [
   { minimumSpeed: -1 },
   { minimumAge: -1 },
@@ -155,7 +156,7 @@ for (const options of [
   { maximumNeighbors: 1.5 },
   { minimumSpeed: Infinity },
 ]) {
-  assert.throws(() => FLIPSimulation.SprayCondition(options), /SprayCondition/);
+  assert.equal(typeof FLIPSimulation.SprayCondition(options), 'function');
 }
 const predicateParent = new ParticleSystem({ emitters: [], renderers: [] });
 const predicateChild = new ParticleSystem({ emitters: [], renderers: [] });
@@ -173,7 +174,9 @@ assert.deepEqual(boundedFlip.bounds.max.toArray(), [8, 8, 8]);
 assert.equal(boundedFlip.spatialGridOptions.autoExpand, false);
 assert.equal(flip.spatialGridOptions.maxBounds, undefined);
 assert.equal(gas.turbulenceNoiseStrength, 0);
-assert.throws(() => new FLIPSimulation({ spatialGridOptions: { maxBounds: 0 } }), /maxBounds/);
+// A zero cap expands to a single brick rather than rejecting the simulation.
+const zeroCapped = new FLIPSimulation({ spatialGridOptions: { maxBounds: 0 } });
+assert(zeroCapped.bounds.getSize(new THREE.Vector3()).toArray().every(side => side > 0));
 boundedFlip.cleanup();
 const shrinkingGas = new GasSimulation({
   spatialGridOptions: { shrinkDelay: 180 },
@@ -521,7 +524,9 @@ console.log('fluid-gpu tests passed');
   assert.deepEqual(original.flow.roughness, [0.02, 0.7]);
   const automatic = new SurfaceRenderer();
   assert(automatic.material instanceof LiquidMaterial);
-  assert.throws(() => automatic.material.setFlow({ velocityRange: [1, 1] }), /increasing/);
+  // An empty activity range keeps its start and regains the default width.
+  automatic.material.setFlow({ velocityRange: [1, 1] });
+  assert.deepEqual(automatic.material.flow.velocityRange, [1, 2]);
   surface.destroy();
   automatic.destroy();
   original.dispose();

@@ -11,7 +11,12 @@ for (const value of [SpatialLevels.All]) assert.deepEqual(levels(value), [0, 1, 
 const requested = Object.freeze([4, 0, 4]);
 assert.deepEqual(levels(requested), [0, 4, 5]);
 assert.deepEqual(requested, [4, 0, 4]);
-for (const value of [[-1], [6], [1.2], [NaN], [Infinity], 'bad']) assert.throws(() => levels(value), RangeError);
+// Explicit depths are rounded into the maintained range; non-finite depths are ignored.
+assert.deepEqual(levels([-1]), [0, 5]);
+assert.deepEqual(levels([6]), [5]);
+assert.deepEqual(levels([1.2]), [1, 5]);
+for (const value of [[NaN], [Infinity]]) assert.deepEqual(levels(value), [5]);
+assert.throws(() => levels('bad'), RangeError);
 assert.deepEqual(new ParticleSpatialGrid({ brickSubdivisions: 0, cellSubdivisions: 0,
   levels: SpatialLevels.All }).levels, [0]);
 

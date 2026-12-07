@@ -7,9 +7,11 @@ test('capacity growth threshold defaults to full estimated use and supports real
   assert.equal(system.capacityGrowthThreshold, 1);
   system.capacityGrowthThreshold = 0.5;
   assert.equal(system.capacityGrowthThreshold, 0.5);
-  for (const value of [0, -1, 1.1, NaN, Infinity])
-    assert.throws(() => { system.capacityGrowthThreshold = value; }, /capacityGrowthThreshold/);
-  assert.equal(system.capacityGrowthThreshold, 0.5);
+  // Values are clamped into (0, 1]; non-finite values use the default of 1.
+  for (const [value, expected] of [[0, Number.EPSILON], [-1, Number.EPSILON], [1.1, 1], [NaN, 1], [Infinity, 1]]) {
+    system.capacityGrowthThreshold = value;
+    assert.equal(system.capacityGrowthThreshold, expected);
+  }
   system.destroy();
   const configured = new ParticleSystem({ emitters: [], renderers: [], capacityGrowthThreshold: 0.75 });
   assert.equal(configured.capacityGrowthThreshold, 0.75);

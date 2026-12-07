@@ -16,7 +16,9 @@ test('burn sources start CPU emission, GPU particles and nearby gas promptly dur
       browser = await puppeteer.launch(browserLaunchOptions('test'));
       const page = await browser.newPage(), errors = [];
       page.on('pageerror', error => errors.push(error.message));
-      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/heatLaser.html`);
+      // A small initial plume pool makes the sweep exercise staged capacity growth.
+      const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
+      await page.goto(`${origin}/tests/fixtures/heatLaser.html?fumesCapacity=32`);
       await page.waitForFunction(() => window.ready, { timeout: 60000 });
       const result = await page.evaluate(async () => {
         const { system, renderer, scene, camera, THREE, StorageBufferAttribute, tsl } = window.laser;
@@ -121,7 +123,11 @@ test('burn sources start CPU emission, GPU particles and nearby gas promptly dur
         }
         await Promise.all([...pending, ...submissions]);
         probes.forEach(node => node.dispose()); positions.dispose(); samples.dispose();
-        return { capacityChanges,
+        // Each contact reheats one covered burn; other new burns wait for their continuous plume,
+        // whose first birth has a stable per-source phase within one emission interval.
+        const plume = fumes.emitters[0];
+        const emissionFrames = Math.ceil(60 / (plume.rate * fumes.quality));
+        return { capacityChanges, emissionFrames,
           records: [...records.values()].map(({ source, ...times }) => ({ id: source.id, ...times })),
           errors: window.laser.errors };
       });
@@ -141,10 +147,12 @@ test('burn sources start CPU emission, GPU particles and nearby gas promptly dur
       assert(result.records.length > 5, 'exercise multiple new decals during the sweep');
       assert.deepEqual(errors, []); assert.deepEqual(result.errors, []);
       const mature = result.records.filter(record => record.spawn.frame < 420);
-      assert(mature.every(record => record.cpu && record.cpu.frame - record.spawn.frame <= 2));
+      assert(mature.every(record => record.cpu && record.cpu.frame - record.spawn.frame <= result.emissionFrames + 2),
+        'every burn starts CPU emission within one configured plume interval');
       // Allow one occupancy-readback/growth interval in addition to the six-frame observation cadence.
-      assert(mature.every(record => record.gpu && record.gpu.frame - record.spawn.frame <= 18));
-      assert(mature.every(record => record.gas && record.gas.frame - record.spawn.frame <= 30));
+      // Pipeline stages are measured from the first CPU birth, independent of the plume's emission phase.
+      assert(mature.every(record => record.gpu && record.gpu.frame - record.cpu.frame <= 16));
+      assert(mature.every(record => record.gas && record.gas.frame - record.cpu.frame <= 28));
       assert(result.capacityChanges.length > 1, 'exercise growth beyond the initial staged particle pool');
       assert(result.records.every(record => !record.rejected), 'CPU mirror occupancy must not deny staged births');
     } finally { await browser?.close(); await server.close(); }

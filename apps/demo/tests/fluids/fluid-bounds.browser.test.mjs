@@ -18,8 +18,8 @@ test('fluid cap policies preserve adaptive escape, constrain crossings, and clos
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     const origin = `http://127.0.0.1:${site.demo.httpServer.address().port}`;
     const fixture = path.resolve(import.meta.dirname, 'fixtures/fluid.html');
-    const open = async (example) => {
-      await page.goto(`${origin}/@fs${fixture}?example=${example}&fixedGas=true&reviewGrid=2,4`,
+    const open = async (example, fixed = true) => {
+      await page.goto(`${origin}/@fs${fixture}?example=${example}${fixed ? '&fixedGas=true' : ''}&reviewGrid=2,4`,
         { waitUntil: 'networkidle0' });
       await page.waitForFunction(() => window.ready).catch(error => {
         throw new Error(`${error.message}\n${errors.join('\n')}`);
@@ -43,7 +43,17 @@ test('fluid cap policies preserve adaptive escape, constrain crossings, and clos
           window.capDeaths = 0;
           system.onDeath(() => { window.capDeaths++; });
           const count = example === 'volumetricFire' ? 1 : 2;
-          for (let slot = 0; slot < count; slot++) window.moveParticle([7.9, 1, slot], [4, 0, 1], slot, 1);
+          // The gas fixture is fixed at +/-8. The automatic liquid domain is capped at its current
+          // faces by limiting it to its present size, so particles start just inside its +x face.
+          let edge = 8, start = slot => [7.9, 1, slot];
+          if (example === 'flipFluid') {
+            const size = flip.bounds.getSize(new flip.bounds.min.constructor());
+            flip.setSpatialGridOptions({ maxBounds: size });
+            const center = flip.bounds.getCenter(new flip.bounds.min.constructor());
+            edge = flip.bounds.max.x;
+            start = slot => [edge - 0.1, center.y, center.z + (slot - 0.5) * 0.5];
+          }
+          for (let slot = 0; slot < count; slot++) window.moveParticle(start(slot), [4, 0, 1], slot, 1);
           await window.runFrames(1, 0.1);
           const particles = (await system.selectiveReadback(16000, ['position', 'velocity']))
             .filter(({ particle }) => particle.alive)
@@ -52,7 +62,7 @@ test('fluid cap policies preserve adaptive escape, constrain crossings, and clos
           await new Promise(resolve => setTimeout(resolve, 80));
           await window.runFrames(1, 0.01);
           await new Promise(resolve => setTimeout(resolve, 80));
-          return { example, policy, count, particles, deaths: window.capDeaths };
+          return { example, policy, count, edge, particles, deaths: window.capDeaths };
         }, { example, policy });
         results.push(result);
         if (policy === 'Kill') {
@@ -61,16 +71,17 @@ test('fluid cap policies preserve adaptive escape, constrain crossings, and clos
         } else {
           assert.equal(result.particles.length, result.count);
           for (const p of result.particles) {
-            if (policy === 'Ballistic') assert.ok(p.position[0] > 8);
+            if (policy === 'Ballistic') assert.ok(p.position[0] > result.edge);
             else {
-              assert.ok(p.position[0] < 8 && p.position[0] > 7.7);
+              assert.ok(p.position[0] < result.edge && p.position[0] > result.edge - 0.3);
               assert.equal(p.velocity[0], 0);
               assert.ok(Math.abs(p.velocity[2] - 1) < 1e-5, 'containment must preserve tangential motion');
             }
           }
         }
       }
-      await open(example);
+      // Explicit bounds are a fixed domain whose faces are its cap; only automatic domains have intermediate edges.
+      await open(example, false);
       const intermediate = await page.evaluate(async (example) => {
         const { system, flip } = window.debugFluid;
         if (example === 'volumetricFire') window.seedGasSource(1, 0);

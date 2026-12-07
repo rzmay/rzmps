@@ -4,9 +4,9 @@ import { cubeTexture, float, vec3 } from 'three/tsl';
 
 /** Equal-area, deterministic directions with no samples directly at the poles. */
 export function fibonacciDirections(count: number): THREE.Vector3[] {
-  if (!Number.isInteger(count) || count < 2) throw new RangeError('Lighting directions must be an integer >= 2.');
-  return Array.from({ length: count }, (_, i) => {
-    const y = 1 - 2 * (i + 0.5) / count;
+  const total = Math.max(2, Math.round(Number.isFinite(count) ? count : 2));
+  return Array.from({ length: total }, (_, i) => {
+    const y = 1 - 2 * (i + 0.5) / total;
     const radius = Math.sqrt(1 - y * y), angle = i * Math.PI * (3 - Math.sqrt(5));
     return new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
   });

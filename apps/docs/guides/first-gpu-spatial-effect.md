@@ -40,10 +40,11 @@ With `automaticFeather: false`, both callbacks receive a strength from zero thro
 example applies feathering explicitly and identically. With automatic feathering enabled, RZMPS
 blends supported particle fields around the callback instead.
 
-`SpatialEffect.Sphere`, `Box`, `Cone`, and `Torus` supply matching built-in CPU and GPU tests. Add
-`conditionGPU` only when adding a custom CPU `condition`. Add `testGPU` when replacing the volume's
-inclusion rule with a custom `test`; it returns a float influence rather than a JavaScript boolean.
-Custom geometry without `testGPU` uses a baked influence field.
+`SpatialEffect.Sphere`, `Box`, `Cone`, and `Torus` only create geometry; the CPU and GPU both
+evaluate that geometry, so later edits to it apply on both. Add `conditionGPU` only when adding a
+custom CPU `condition`. Add `testGPU` when replacing the volume's inclusion rule with a custom
+`test`; it returns a float influence rather than a JavaScript boolean. Without `testGPU`, the GPU
+reads a baked surface field built from the geometry, described in [GPU processing](gpu-processing.md).
 
 Spatial effects are scene objects. Their transforms can move while
 `updatePolicy: GeometryUpdatePolicy.TransformDynamic` updates transform data without

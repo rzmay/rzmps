@@ -34,23 +34,31 @@ try {
   assert.equal(merged.storageLimit, 8);
   const smoothed = await page.evaluate(async samples => {
     const { surface, renderer } = window.surfaceFixture;
-    const snapshot = async () => new Float32Array(
-      await renderer.getArrayBufferAsync(surface.surface.positionAttribute));
+    // Sparse brick slots are allocated atomically, so vertex storage order differs between
+    // reconstructions. Compare valid vertices as unordered sets rather than by storage index.
+    const snapshot = async () => {
+      const data = new Float32Array(await renderer.getArrayBufferAsync(surface.surface.positionAttribute));
+      const vertices = [];
+      for (let i = 0; i < data.length; i += 4) if (data[i + 3]) vertices.push([data[i], data[i + 1], data[i + 2]]);
+      return vertices.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    };
     const original = await snapshot();
     surface.smoothingIterations = 4;
     const result = await window.seedSurface(samples);
     const positions = await snapshot();
+    // Distance from each smoothed vertex to its nearest unsmoothed vertex (a lower bound on its motion).
     let displacement = 0;
-    for (let i = 0; i < positions.length; i += 4) {
-      if (positions[i + 3] && original[i + 3]) {
-        displacement = Math.max(displacement, Math.hypot(...positions.slice(i, i + 3)
-          .map((value, axis) => value - original[i + axis])));
-      }
+    for (const vertex of positions) {
+      let nearest = Infinity;
+      for (const other of original) nearest = Math.min(nearest, Math.hypot(
+        vertex[0] - other[0], vertex[1] - other[1], vertex[2] - other[2]));
+      displacement = Math.max(displacement, nearest);
     }
     surface.smoothingStrength = 0;
     const disabled = await window.seedSurface(samples);
     const disabledPositions = await snapshot();
-    const identical = disabledPositions.every((value, index) => value === original[index]);
+    const identical = disabledPositions.length === original.length
+      && disabledPositions.every((vertex, index) => vertex.every((value, axis) => value === original[index][axis]));
     surface.smoothingStrength = 1;
     surface.smoothingIterations = 0;
     return { result, displacement, identical, disabled };
@@ -172,13 +180,20 @@ try {
   assert.equal(brickBudget.restored.triangles, merged.triangles);
   const recovery = await page.evaluate(async samples => {
     const { surface } = window.surfaceFixture;
+    // A voxel size too fine for the bounds is coarsened to fit 512 cells per axis instead of failing.
     surface.voxelSize = 0.001;
     let error;
-    try { await window.seedSurface(samples); } catch (caught) { error = caught.message; }
+    let fine;
+    try { fine = await window.seedSurface(samples); } catch (caught) { error = caught.message; }
+    const coarsened = surface.voxelSize;
+    const size = surface.bounds.getSize(new window.surfaceFixture.THREE.Vector3());
+    const longest = Math.max(size.x, size.y, size.z);
     surface.voxelSize = 0.0625;
-    return { error, restored: await window.seedSurface(samples) };
+    return { error, fine, coarsened, longest, restored: await window.seedSurface(samples) };
   }, samples);
-  assert(recovery.error.includes('512 cells'));
+  assert.equal(recovery.error, undefined);
+  assert(Math.abs(recovery.coarsened - recovery.longest / 510) < 1e-9);
+  assert.equal(recovery.fine.invalid, 0);
   assert.equal(recovery.restored.triangles, merged.triangles);
   await page.evaluate(async samples => {
     const { surface, THREE } = window.surfaceFixture;
@@ -192,8 +207,10 @@ try {
       const { ParticleSystemSerializer } = await import(`${directory}/ParticleSystemSerializer.js`);
       const { surface, system } = window.surfaceFixture;
       const keys = [];
-      const controller = { name() { return this; } };
-      const folder = { add(_target, key) { keys.push(key); return controller; }, addFolder() { return this; } };
+      // Any chained controller call (name, step, onChange, ...) returns the controller.
+      const controller = new Proxy({}, { get: () => () => controller });
+      const folder = new Proxy({ add(_target, key) { keys.push(key); return controller; } },
+        { get: (target, key) => target[key] ?? (() => folder) });
       const context = { addTags() {}, addObject() {}, prettyName: key => key,
         addValue(_folder, _target, key) { keys.push(key); } };
       Object.setPrototypeOf(context, RendererGUI.prototype);
@@ -221,6 +238,9 @@ try {
     const { surface, renderer } = window.surfaceFixture;
     const helper = surface.surface;
     surface.destroy();
+    // Surface storage is released after a GPU fence so that submitted work never reads freed buffers.
+    await renderer.backend.device.queue.onSubmittedWorkDone();
+    await new Promise(resolve => setTimeout(resolve, 0));
     return { detached: !surface.mesh.parent,
       fieldFreed: !renderer.backend.get(helper.fieldAttribute).buffer,
       smoothingFreed: !renderer.backend.get(helper.smoothingAttribute).buffer,

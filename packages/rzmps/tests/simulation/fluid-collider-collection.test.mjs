@@ -84,7 +84,7 @@ test('geometry fluid collider transform sync never runs the inherited CPU voxel 
   const system = new ParticleSystem({ renderers: [] });
   const collider = new FluidCollider({ geometry: new BoxGeometry().toNonIndexed(),
     bakedFieldResolution: 96, surfaceThickness: 0.02 });
-  collider.getLocalFeather = () => { throw new Error('Geometry-backed occupancy must be baked on the GPU'); };
+  collider.getCurrentBVH = () => { throw new Error('Geometry-backed occupancy must be baked on the GPU'); };
   collider.syncGPUTransform(system);
   collider.position.x = 1;
   collider.syncGPUTransform(system);
@@ -97,11 +97,9 @@ test('custom fluid occupancy retains its CPU predicate bake fallback', () => {
   const system = new ParticleSystem({ renderers: [] });
   const collider = new FluidCollider({ geometry: new BoxGeometry().toNonIndexed(),
     test: () => true, bakedFieldResolution: 2 });
-  let samples = 0;
-  collider.getLocalFeather = () => { samples++; return 1; };
   collider.syncGPUTransform(system);
-  assert.equal(samples, 8);
-  assert(collider._bakedFieldTexture);
+  // One surface plane (normal and offset) per cell of the 2x2x2 field.
+  assert.equal(collider._bakedFieldTexture?.image.data.length, 8 * 4);
   collider.geometry.dispose();
   system.dispose();
 });

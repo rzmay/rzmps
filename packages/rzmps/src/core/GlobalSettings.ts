@@ -7,8 +7,6 @@ class GlobalSettings {
   static GPU_READBACK_RATE = 24;
   static GPU_EVENT_BUFFER_CAPACITY = 4096;
   static GPU_SELECTIVE_READBACK_POOL_SIZE = 8;
-  static GPU_DEBUG = false;
-  static GPU_DEBUG_INTERVAL = 30;
   static BOID_RANGE_INFLUENCE_THRESHOLD = 1e-6;
 }
 

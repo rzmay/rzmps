@@ -306,11 +306,15 @@ optional writeGPUParameters?: (target, offset, system) => void;
 
 <a id="gpu_influence_aligned_size"></a>
 
-### GPU\_INFLUENCE\_ALIGNED\_SIZE
+### ~~GPU\_INFLUENCE\_ALIGNED\_SIZE~~
 
 ```ts
 readonly static GPU_INFLUENCE_ALIGNED_SIZE: 24 = 24;
 ```
+
+#### Deprecated
+
+See [SpatialEffect.GPU\_INFLUENCE\_FIELDS](SpatialEffect.md#gpu_influence_fields).
 
 #### Inherited from
 
@@ -320,11 +324,16 @@ readonly static GPU_INFLUENCE_ALIGNED_SIZE: 24 = 24;
 
 <a id="gpu_influence_fields"></a>
 
-### GPU\_INFLUENCE\_FIELDS
+### ~~GPU\_INFLUENCE\_FIELDS~~
 
 ```ts
 readonly static GPU_INFLUENCE_FIELDS: GPUSpatialParameterField[];
 ```
+
+#### Deprecated
+
+Parameter layout for the primitive-shape batch. Built-in effects now evaluate their
+geometry; retained for custom batched types.
 
 #### Inherited from
 
@@ -553,6 +562,8 @@ get version(): number;
 ```ts
 bakedFieldGPU(particle): Node<"float">;
 ```
+
+Geometry inclusion and linear feather from the baked surface field, before feather easing.
 
 #### Parameters
 
@@ -1285,7 +1296,7 @@ SpatialEffect.Sphere
 
 <a id="testgpuinfluence"></a>
 
-### testGPUInfluence()
+### ~~testGPUInfluence()~~
 
 ```ts
 static testGPUInfluence(particle, params): Node<"float">;
@@ -1304,6 +1315,10 @@ static testGPUInfluence(particle, params): Node<"float">;
 #### Returns
 
 `Node`\<`"float"`\>
+
+#### Deprecated
+
+Primitive-shape approximation; built-in effects evaluate their geometry instead.
 
 #### Inherited from
 

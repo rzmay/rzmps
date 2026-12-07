@@ -85,8 +85,11 @@ export function setParticleSourceBinding(particle: Particle, binding?: ParticleS
   else sourceBindings.delete(particle);
 }
 
-// Ownership stays outside serializable/cloned particle attributes.
-const eventOwners = new WeakMap<Particle, { emitEvent(id: string, event: string, data?: unknown): void }>();
+type ParticleEventOwner = { emitEvent(id: string, event: string, data?: unknown): void };
+// Ownership stays outside serializable/cloned particle attributes: JSON, structured clone and
+// Particle.clone() skip symbol keys. A symbol property is much cheaper than a WeakMap entry for
+// the short-lived particles that every GPU readback creates.
+const eventOwner = Symbol('rzmps.particleEventOwner');
 /** Mutable particle state with separate birth and cached permanent values. */
 class Particle {
   private _materialCopy?: THREE.Vector4;
@@ -239,13 +242,13 @@ class Particle {
 
   /** Dispatches a named event through this simulated particle's owner. */
   emitEvent(event: string, data?: unknown): this {
-    eventOwners.get(this)?.emitEvent(this.id, event, data);
+    (this as { [eventOwner]?: ParticleEventOwner })[eventOwner]?.emitEvent(this.id, event, data);
     return this;
   }
 
   /** @internal */
-  setEventOwner(owner: { emitEvent(id: string, event: string, data?: unknown): void }): void {
-    eventOwners.set(this, owner);
+  setEventOwner(owner: ParticleEventOwner): void {
+    (this as { [eventOwner]?: ParticleEventOwner })[eventOwner] = owner;
   }
 
   cache() {
@@ -253,7 +256,8 @@ class Particle {
   }
 
   cacheValues(values: ParticleCachedValues) {
-    this._cachedValues = this.writeValues(this._cachedValues);
+    // Every cached field is assigned below; writing current values first is only needed to allocate.
+    this._cachedValues ??= this.writeValues();
     this._cachedValues.lifetime = values.lifetime;
     this._cachedValues.position.copy(values.position);
     this._cachedValues.orbitCenter.copy(values.orbitCenter);
@@ -280,6 +284,11 @@ class Particle {
 
   snapshot(): ParticleCachedValues {
     return this.writeValues();
+  }
+
+  /** @internal Writes a snapshot into reusable storage for per-step simulation bookkeeping. */
+  snapshotInto(target?: ParticleCachedValues): ParticleCachedValues {
+    return this.writeValues(target);
   }
 
   /** @internal Changes the reference frame without losing birth or cached permanent values. */

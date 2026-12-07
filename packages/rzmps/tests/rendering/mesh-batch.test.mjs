@@ -11,7 +11,11 @@ assert.equal(one.maxParticles, 1);
 one.destroy();
 
 assert.throws(() => new MeshRenderer({ mesh: [] }), /at least one/);
-assert.throws(() => new MeshRenderer({ maxParticles: 0 }), /positive integer/);
+for (const [maxParticles, expected] of [[0, 1], [2.5, 2], [NaN, 10000]]) {
+  const clamped = new MeshRenderer({ maxParticles });
+  assert.equal(clamped.maxParticles, expected);
+  clamped.destroy();
+}
 const incompatible = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
 assert.throws(() => new MeshRenderer({ mesh: [a, incompatible] }), /shader settings/);
 

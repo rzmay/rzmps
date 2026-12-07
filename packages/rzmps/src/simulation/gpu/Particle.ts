@@ -870,14 +870,21 @@ export class GPUParticleRenderBufferState {
       return;
     }
     const indexCount = geometry.index?.count ?? geometry.getAttribute('position').count;
-    if (!this.indirect) {
-      this.indirect = new IndirectStorageBufferAttribute(new Uint32Array([indexCount, 0, 0, 0, 0]), 1);
-    }
+    const compute = this.getIndirectProgram()!;
     if (this.indirectIndexCount !== indexCount) {
-      this.indirect.array[0] = indexCount;
-      this.indirect.needsUpdate = true;
+      this.indirect!.array[0] = indexCount;
+      this.indirect!.needsUpdate = true;
       this.indirectIndexCount = indexCount;
     }
+    renderer.compute(compute);
+    geometry.indirect = this.indirect!;
+  }
+
+  /** @internal The draw-range program, which depends on the expanded count but not on the geometry. */
+  getIndirectProgram(): ComputeNode | undefined {
+    if (!this.instanceCountNode) return undefined;
+    // The index count is written by bindIndirect; the program only copies the instance range.
+    this.indirect ??= new IndirectStorageBufferAttribute(new Uint32Array(5), 1);
     if (!this.indirectCompute || this.indirectRangeNode !== this.instanceCountNode) {
       this.indirectCompute?.dispose();
       const args = storage(this.indirect, 'uint', 5);
@@ -887,8 +894,7 @@ export class GPUParticleRenderBufferState {
       })().compute(1).setName('rzmps.children.indirect');
       this.indirectRangeNode = range;
     }
-    renderer.compute(this.indirectCompute!);
-    geometry.indirect = this.indirect;
+    return this.indirectCompute;
   }
 
   count = 0;

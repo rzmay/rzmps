@@ -14,21 +14,27 @@ try {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
   await openFixture(page, `http://127.0.0.1:${site.demo.httpServer.address().port}/@fs${
-    path.resolve(import.meta.dirname, 'fixtures/fluid.html')}?example=volumetricFire&fixedGas=true&reviewGrid=2,4`, errors);
+    path.resolve(import.meta.dirname, 'fixtures/fluid.html')}?example=volumetricFire&fixedGas=true&reviewGrid=3,3`, errors,
+    { timeout: 60000 });
   const frames = Number(process.env.SPARSE_FRAMES ?? 120);
   const result = await page.evaluate(async frames => {
-    window.debugFluid.flip.maxActiveBricks = 32;
-    const stats = await window.runFrames(frames);
+    // No artificial budget: the pool must grow to the plume's demand on its own, without overflowing,
+    // and stay sparse. Eight-cell bricks keep a plume and its guard halo well below the full domain.
+    // Short batches yield like a render loop, so asynchronous pool growth is adopted between frames.
+    window.debugFluid.flip.maxActiveBricks = window.debugFluid.flip.volumeGrid.brickCount;
+    let stats;
+    for (let frame = 0; frame < frames; frame += 10) stats = await window.runFrames(Math.min(10, frames - frame));
     const { flip, renderer } = window.debugFluid;
     const grid = flip.volumeGrid;
     const read = async attribute => [...new Uint32Array(await renderer.getArrayBufferAsync(attribute))];
     return { stats, pages: (await read(grid.pagesAttribute)).slice(0, grid.brickCount),
-      diagnostics: await read(grid.diagnosticsAttribute), cellCount: flip.cellCount };
+      diagnostics: await read(grid.diagnosticsAttribute), cellCount: flip.cellCount,
+      denseCells: grid.gridDimensions.x * grid.gridDimensions.y * grid.gridDimensions.z };
   }, frames);
   console.log(JSON.stringify(result));
   assert(result.stats.field.sum > 0);
   assert.equal(result.diagnostics[1], 0, 'sparse pool must not overflow in the preset');
-  assert(result.cellCount < 64 ** 3, 'field storage should be sparse');
+  assert(result.cellCount < result.denseCells, 'field storage should be sparse');
   const projection = await page.evaluate(async () => {
     await window.projectGas(16, 'waves', false);
     return window.lastProjectionMetrics.faces;

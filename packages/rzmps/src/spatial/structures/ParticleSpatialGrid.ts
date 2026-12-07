@@ -50,7 +50,7 @@ import type { GPUSpatialRegion, SpatialAggregator, SpatialAggregateLayout } from
 import GPUSpatialRegions from './gpu/GPUSpatialRegions';
 
 import SpatialGrid from './SpatialGrid';
-import { boundsVector, createSpatialDomain, type SpatialGuardDepth } from './spatialGridDomain.utils';
+import { boundsVector, createSpatialDomain, normalizeQualityLimits, type SpatialGuardDepth } from './spatialGridDomain.utils';
 
 const EMPTY_LINK = 0;
 enum BoundsReduction {
@@ -229,8 +229,8 @@ export default class ParticleSpatialGrid<L extends SpatialAggregateLayout = Spat
   constructor(options: Partial<ParticleSpatialGridOptions> = {},
     private readonly aggregator?: SpatialAggregator<L, SpatialBackend.GPU>) {
     super();
-    this._brickSubdivisions = ParticleSpatialGrid.clampDepth(options.brickSubdivisions ?? 3);
-    this._cellSubdivisions = ParticleSpatialGrid.clampDepth(options.cellSubdivisions ?? 4);
+    this._brickSubdivisions = ParticleSpatialGrid.clampDepth(options.brickSubdivisions ?? 3, 3);
+    this._cellSubdivisions = ParticleSpatialGrid.clampDepth(options.cellSubdivisions ?? 4, 4);
     this.levelsInput = options.levels;
     this.powerOfTwoBounds = options.powerOfTwoBounds ?? true;
     this.cubicBounds = options.cubicBounds ?? false;
@@ -239,9 +239,10 @@ export default class ParticleSpatialGrid<L extends SpatialAggregateLayout = Spat
     this.cubicBounds = this.automaticBounds ? false : this.cubicBounds;
     this.minBounds.copy(boundsVector(options.minBounds, 0));
     this.autoVolumeQuality = options.autoVolumeQuality ?? options.volumeQuality === undefined;
-    this.volumeQuality = options.volumeQuality ?? options.minVolumeQuality ?? 2;
-    this.minVolumeQuality = options.minVolumeQuality ?? 2;
-    this.maxVolumeQuality = options.maxVolumeQuality ?? Infinity;
+    [this.minVolumeQuality, this.maxVolumeQuality] = normalizeQualityLimits(
+      options.minVolumeQuality, options.maxVolumeQuality);
+    const volumeQuality = options.volumeQuality ?? this.minVolumeQuality;
+    this.volumeQuality = volumeQuality > 0 && Number.isFinite(volumeQuality) ? volumeQuality : this.minVolumeQuality;
     this._maxBounds.copy(boundsVector(options.maxBounds, Infinity));
     this.updateMaximumBounds();
     const domain = this.resolveDomain(options.bounds ?? DEFAULT_BOUNDS, this.qualityOptions());
@@ -298,16 +299,15 @@ export default class ParticleSpatialGrid<L extends SpatialAggregateLayout = Spat
       }
     }
     if (options.volumeQuality !== undefined) {
-      if (!(options.volumeQuality > 0) || !Number.isFinite(options.volumeQuality)) {
-        throw new RangeError('volumeQuality must be positive and finite.');
-      }
-      this.volumeQuality = options.volumeQuality;
+      // A non-positive or non-finite fixed quality keeps the current tier.
+      this.volumeQuality = options.volumeQuality > 0 && Number.isFinite(options.volumeQuality)
+        ? options.volumeQuality : this.volumeQualityTier;
       if (options.autoVolumeQuality === undefined) this.autoVolumeQuality = false;
     }
     this.qualityRequest = undefined;
     if (options.minBounds !== undefined) this.minBounds.copy(boundsVector(options.minBounds, 0));
-    if (options.minVolumeQuality !== undefined) this.minVolumeQuality = options.minVolumeQuality;
-    if (options.maxVolumeQuality !== undefined) this.maxVolumeQuality = options.maxVolumeQuality;
+    [this.minVolumeQuality, this.maxVolumeQuality] = normalizeQualityLimits(
+      options.minVolumeQuality ?? this.minVolumeQuality, options.maxVolumeQuality ?? this.maxVolumeQuality);
     if (options.levels !== undefined) this.levelsInput = options.levels;
     if (options.brickSubdivisions !== undefined) {
       this.brickSubdivisions = options.brickSubdivisions;
@@ -371,9 +371,9 @@ export default class ParticleSpatialGrid<L extends SpatialAggregateLayout = Spat
 
   /** Returns the logical cell coordinate using the currently configured CPU-side bounds. */
   locate(position: THREE.Vector3, depth = this.maxDepth): THREE.Vector3 {
-    if (!Number.isInteger(depth) || depth < 0 || depth > this.maxDepth) throw new RangeError('Invalid spatial depth.');
+    const level = Number.isFinite(depth) ? THREE.MathUtils.clamp(Math.round(depth), 0, this.maxDepth) : this.maxDepth;
     return ParticleSpatialGrid.locate(position, this.bounds,
-      this.gridDimensions.clone().divideScalar(2 ** (this.maxDepth - depth)).ceil());
+      this.gridDimensions.clone().divideScalar(2 ** (this.maxDepth - level)).ceil());
   }
 
   /** GPU bounds from the current index; CPU `bounds` does not include automatic GPU expansion. */
@@ -1221,7 +1221,8 @@ export default class ParticleSpatialGrid<L extends SpatialAggregateLayout = Spat
   }
 
   private updateMaximumBounds(): void {
-    if (this._maxBounds.toArray().some(value => !(value > 0))) throw new RangeError('maxBounds must be positive.');
+    // Domain resolution expands a zero maximum to one brick; the GPU ceiling only needs to stay positive.
+    this._maxBounds.max(new THREE.Vector3().setScalar(Number.EPSILON));
     this.maximumBoundsNode.value.copy(this._maxBounds).min(new THREE.Vector3().setScalar(3.402823e38));
   }
 
@@ -1232,8 +1233,8 @@ export default class ParticleSpatialGrid<L extends SpatialAggregateLayout = Spat
   }
 
   // Bound subdivision depth before allocating coordinate storage.
-  private static clampDepth(value: number): number {
-    return THREE.MathUtils.clamp(Math.floor(value), 0, 10);
+  private static clampDepth(value: number, fallback: number): number {
+    return THREE.MathUtils.clamp(Math.floor(Number.isFinite(value) ? value : fallback), 0, 10);
   }
 }
 

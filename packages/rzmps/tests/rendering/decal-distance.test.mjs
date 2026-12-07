@@ -118,10 +118,15 @@ test('clear, rate changes and receiver switches start fresh paths; minDistance r
   f.visit(4);
   f.visit(6);
   assert.equal(f.renderer.count, 4);
-  for (const rate of [-1, Infinity, NaN])
-    assert.throws(() => {
-      f.renderer.rateOverDistance = rate;
-    }, RangeError);
+  // Invalid rates clamp to zero, which disables distance-based placement.
+  for (const rate of [-1, Infinity, NaN]) {
+    f.renderer.rateOverDistance = rate;
+    assert.equal(f.renderer.rateOverDistance, 0);
+  }
+  f.renderer.minDistance = -5;
+  assert.equal(f.renderer.minDistance, -1);
+  f.renderer.minDistance = NaN;
+  assert.equal(f.renderer.minDistance, -1);
 
   const other = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshBasicMaterial());
   other.rotation.x = -Math.PI / 2;

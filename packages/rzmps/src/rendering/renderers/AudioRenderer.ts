@@ -307,7 +307,8 @@ export default class AudioRenderer extends Renderer {
 
   protected _update(particles: Particle[], system: ParticleSystem, deltaTime: number): void {
     this._system = system;
-    this._deltaTime = deltaTime;
+    // Doppler compares positions with the previous draw, so it needs all the time since that draw.
+    this._deltaTime = this.takeSteppedTime(deltaTime);
     this._updateCameraState(system);
     this.synchronize(system);
     this._ensureListener(system);
@@ -328,7 +329,8 @@ export default class AudioRenderer extends Renderer {
     this._updateCameraState(system);
     this._ensureListener(system);
     this.beginExecution(system, deltaTime);
-    this._advanceGPUAudio(deltaTime);
+    // Extrapolate over every step since the last GPU update, including steps whose render was skipped.
+    this._advanceGPUAudio(this.takeSteppedTime(deltaTime));
     const ratio = Math.max(this.ratio, 0.01);
     const sampleLimit = Math.ceil(Math.max(this.maxClips, 1) / ratio) * 2;
     let fields: GPUParticleReadbackField[] | undefined;

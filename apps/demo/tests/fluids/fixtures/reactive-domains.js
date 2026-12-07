@@ -152,9 +152,12 @@ window.checkReactiveDomains = async () => {
   liquidErrors.dispose(); liquid.cleanup();
 
   const shifted = old.bounds.clone().translate(new THREE.Vector3(0, old.brickSize, 0));
+  // Automatic quality chooses the gas tier from its domain; pin the move to that tier, then coarsen once.
+  const tier = new ParticleSpatialGrid({ bounds: old.bounds.clone(), ...options }).volumeQualityTier;
   const target = new ParticleSpatialGrid({ bounds: shifted, ...options,
-    minVolumeQuality: 4, maxVolumeQuality: 4 });
+    minVolumeQuality: tier, maxVolumeQuality: tier });
   gas.bounds.copy(target.bounds);
+  if (Math.abs(target.cellSize - old.cellSize) > 1e-9) throw new Error('The translated target must keep the gas tier.');
   gas.ensureGridResolution(renderer, target);
   const after = await read(gas.densityCurrent.value), nextPages = await pages(gas.volumeGrid);
   let overlap = 0, exact = true;
@@ -170,7 +173,7 @@ window.checkReactiveDomains = async () => {
   }
   const previousProjection = gas.getPressureProjection();
   const coarse = new ParticleSpatialGrid({ bounds: gas.bounds.clone(), ...options,
-    minVolumeQuality: 8, maxVolumeQuality: 8 });
+    minVolumeQuality: tier * 2, maxVolumeQuality: tier * 2 });
   gas.bounds.copy(coarse.bounds);
   gas.boundsMinNode.value.copy(gas.bounds.min);
   gas.ensureGridResolution(renderer, coarse);

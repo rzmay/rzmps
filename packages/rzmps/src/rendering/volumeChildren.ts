@@ -6,6 +6,7 @@ import evaluateDynamicNumber from '../values/evaluateDynamicNumber';
 import evaluateByParameterNumber from '../values/evaluateByParameterNumber';
 import evaluateByParameterVector3 from '../values/evaluateByParameterVector3';
 import type { ValueByParameter } from '../values/valueByParameter.types';
+import { clampFinite } from '../utils/numericOptions.utils';
 
 export interface VolumeCopy {
   offset: Vector3;
@@ -17,8 +18,8 @@ export interface VolumeCopy {
 /** A deterministic field-reuse stencil, not additional simulated particles or a new density grid. */
 export default function volumeChildren(options: RendererChildrenOptions, seed: string): VolumeCopy[] {
   const value = evaluateDynamicNumber(volumeNumber(options.count ?? 0), 0, `${seed}:count`);
-  if (!Number.isFinite(value)) throw new RangeError('Volume child count must be finite.');
-  const count = Math.max(0, Math.floor(value));
+  // Non-finite counts create no children; non-finite copy values hide or neutralize that copy.
+  const count = Math.max(0, Math.floor(Number.isFinite(value) ? value : 0));
   const radius = Math.max(0, evaluateDynamicNumber(volumeNumber(options.radius ?? 0), 0, `${seed}:radius`));
   const copies: VolumeCopy[] = [];
   for (let i = 0; i < count; i++) {
@@ -44,11 +45,8 @@ export default function volumeChildren(options: RendererChildrenOptions, seed: s
       return typeof curve === 'number' ? curve : evaluateByParameterNumber(curve, t);
     };
 
-    const scale = sample('scale', scaleVariation);
-    const alpha = sample('alpha', alphaVariation);
-    if (!Number.isFinite(scale) || !Number.isFinite(alpha)) {
-      throw new RangeError('Volume child scale and alpha must be finite.');
-    }
+    const scale = clampFinite(sample('scale', scaleVariation), -Infinity, Infinity, 0);
+    const alpha = clampFinite(sample('alpha', alphaVariation), -Infinity, Infinity, 0);
 
     // Rotation uses the same radial parameter convention as particle-renderer children.
     let t = MathUtils.clamp((radius > 0 ? distance : 0) + (options.randomizeRotation ?? 0) * rotationVariation, 0, 1);
@@ -58,9 +56,8 @@ export default function volumeChildren(options: RendererChildrenOptions, seed: s
       typeof value === 'number' || value instanceof Vector3 ? [value, value] : value,
       t,
     );
-    if (![rotation.x, rotation.y, rotation.z].every(Number.isFinite)) {
-      throw new RangeError('Volume child rotation must be finite.');
-    }
+    rotation.set(...[rotation.x, rotation.y, rotation.z].map(angle => clampFinite(angle, -Infinity, Infinity, 0)) as
+      [number, number, number]);
     if (scale > 0 && alpha > 0) copies.push({ offset, rotation, scale, alpha });
   }
   return copies;
