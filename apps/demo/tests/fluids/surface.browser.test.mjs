@@ -180,13 +180,20 @@ try {
   assert.equal(brickBudget.restored.triangles, merged.triangles);
   const recovery = await page.evaluate(async samples => {
     const { surface } = window.surfaceFixture;
+    // A voxel size too fine for the bounds is coarsened to fit 512 cells per axis instead of failing.
     surface.voxelSize = 0.001;
     let error;
-    try { await window.seedSurface(samples); } catch (caught) { error = caught.message; }
+    let fine;
+    try { fine = await window.seedSurface(samples); } catch (caught) { error = caught.message; }
+    const coarsened = surface.voxelSize;
+    const size = surface.bounds.getSize(new window.surfaceFixture.THREE.Vector3());
+    const longest = Math.max(size.x, size.y, size.z);
     surface.voxelSize = 0.0625;
-    return { error, restored: await window.seedSurface(samples) };
+    return { error, fine, coarsened, longest, restored: await window.seedSurface(samples) };
   }, samples);
-  assert(recovery.error.includes('512 cells'));
+  assert.equal(recovery.error, undefined);
+  assert(Math.abs(recovery.coarsened - recovery.longest / 510) < 1e-9);
+  assert.equal(recovery.fine.invalid, 0);
   assert.equal(recovery.restored.triangles, merged.triangles);
   await page.evaluate(async samples => {
     const { surface, THREE } = window.surfaceFixture;

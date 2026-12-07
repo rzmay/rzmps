@@ -8,8 +8,6 @@
 
 # Class: LiquidMaterial
 
-Physical water material with flow-driven color, roughness and procedural normal detail on SurfaceRenderer.
-
 ## Extends
 
 - `MeshPhysicalMaterial`

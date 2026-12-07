@@ -10,6 +10,7 @@ import type { SurfaceQuery, GPUSurfaceQuery, GPUSurfaceSample } from '../spatial
 import { createMeshSurfaceQuery } from '../spatial/surfaces/meshSurface.utils';
 import ThreeGPUCollisionBackend from '../collision/ThreeGPUCollisionBackend';
 import { transformDirectionGPU, transformPointGPU } from '../simulation/gpu/transforms.utils';
+import { clampFinite } from '../utils/numericOptions.utils';
 
 export interface SurfaceAttachmentOptions extends Partial<ModuleOptions> {
   /** Ordinary mesh/subtree, or the owner retained by custom sampling closures. */
@@ -71,11 +72,12 @@ export default class SurfaceAttachment extends Module {
   override get supportsGPU(): boolean { return super.supportsGPU && (!this.sampler || !!this.samplerGPU); }
 
   private prepareSurface(system: ParticleSystem, dt: number, gpu: boolean): void {
-    if (![this.offset, this.adhesion, this.tangentialDrag, this.inheritSurfaceVelocity].every(Number.isFinite)
-      || this.adhesion < 0 || this.tangentialDrag < 0 || this.inheritSurfaceVelocity < 0
-      || this.detachDistance < 0 || Number.isNaN(this.detachDistance)) {
-      throw new RangeError('SurfaceAttachment requires finite offset/rates and a nonnegative detach distance.');
-    }
+    // Normalize tuning input: rates are nonnegative, and non-finite values use their defaults.
+    this.offset = clampFinite(this.offset, -Infinity, Infinity, 0);
+    this.adhesion = clampFinite(this.adhesion, 0, Infinity, 60);
+    this.tangentialDrag = clampFinite(this.tangentialDrag, 0, Infinity, 2);
+    this.inheritSurfaceVelocity = clampFinite(this.inheritSurfaceVelocity, 0, Infinity, 1);
+    this.detachDistance = Number.isNaN(this.detachDistance) ? Infinity : Math.max(0, this.detachDistance);
     this.toWorld.value.copy(system.getSimulationToWorldMatrix());
     this.toSimulation.value.copy(this.toWorld.value).invert();
     this.parameters.value.set(this.offset, this.adhesion, this.tangentialDrag, this.inheritSurfaceVelocity);

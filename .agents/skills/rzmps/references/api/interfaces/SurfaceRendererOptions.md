@@ -606,4 +606,5 @@ Curl magnitudes for flow detail preservation. Defaults to [1, 8].
 voxelSize: number;
 ```
 
-Independent world-space reconstruction cell size. Defaults to 0.0625.
+Independent world-space reconstruction cell size. Defaults to 0.0625. Coarsened as needed so that
+`bounds` spans at most 512 cells per axis.

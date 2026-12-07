@@ -179,7 +179,9 @@ a named prefix. Property paths, user identifiers and event names are data, not n
 
 Normalize expected invalid tuning inputs at their public boundary: clamp numeric ranges, round bounded
 counts, replace non-finite values with documented defaults and keep remapping intervals increasing.
-Avoid throwing from the frame loop for recoverable input or unsupported optional effects. Retain the
+Do not throw a `RangeError` for an out-of-range public parameter, whether in a constructor, a setter, an
+options method or the frame loop; enforce the range with min/max calls (`clampFinite` and `normalizeRange`
+in `utils/numericOptions.utils.ts`). Avoid throwing from the frame loop for unsupported optional effects. Retain the
 last valid resource or bypass an optional effect when preparation cannot provide a replacement.
 Do not hide corrupted storage, shader failures or unsupported required execution modes behind fabricated
 success; invariant failures remain explicit and must be unreachable through normal supported usage.

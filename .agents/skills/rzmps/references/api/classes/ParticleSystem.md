@@ -1333,13 +1333,14 @@ Advances a root system synchronously using fixed simulation steps.
 
 `number`
 
-Nonnegative integer number of steps.
+Number of steps, rounded down; negative or non-finite counts advance nothing.
 
 ##### deltaTime?
 
 `number` = `...`
 
-Seconds per step, before simulationSpeed. Defaults to 1 / 60.
+Seconds per step, before simulationSpeed. Defaults to 1 / 60, which also
+replaces a non-positive or non-finite value.
 
 #### Returns
 

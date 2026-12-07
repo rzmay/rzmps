@@ -62,9 +62,9 @@ test('world-space texture caps stay continuous on short and degenerate trails an
   assert(Math.abs(cap(0, 1 - 1e-8, 5) - cap(0, 1 + 1e-8, 5)) < 1e-8);
   const restored = new Function('TrailRenderer', `return (${cap.toString()})`)(TrailRenderer);
   for (const x of [0, 0.1, 0.5, 0.9, 1]) assert.equal(restored(x, 5 * x, 5), cap(x, 5 * x, 5));
-  for (const invalid of [-1, NaN, Infinity]) {
-    assert.throws(() => TrailRenderer.TextureStretch.CapLength(invalid), RangeError);
-  }
+  // Negative and NaN caps clamp to zero; an infinite cap is limited to half the trail.
+  for (const invalid of [-1, NaN]) assert.equal(TrailRenderer.TextureStretch.CapLength(invalid)(0.25, 1, 4), 0.5);
+  assert.equal(TrailRenderer.TextureStretch.CapLength(Infinity)(0.25, 1, 4), 0.25);
 });
 
 test('ribbon vertex distance filters each strand while retaining both endpoints and updating live', () => {

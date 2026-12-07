@@ -1155,7 +1155,7 @@ new DecalRenderer(material, { rateOverDistance: 8, onSpawn: false, onCollision: 
 ## Persistent spacing and overlap queries
 
 `minDistance` is a scalar world-space distance. Its default **-1 disables spacing**; zero also leaves
-placement unrestricted. Finite values below -1 are rejected. Positive values reject a candidate strictly
+placement unrestricted. Values below -1 are clamped to -1, and non-finite values use the default. Positive values reject a candidate strictly
 closer than that distance to a compatible retained mark; exactly the threshold is accepted. This check
 runs before persistent geometry/source allocation and never changes an existing mark. `maxDecals`
 independently limits total population; size/warp controls coverage, and emission rate controls attempts.

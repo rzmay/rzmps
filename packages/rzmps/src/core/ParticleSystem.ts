@@ -73,6 +73,7 @@ import Particle, {
 } from './Particle';
 import Renderer from './Renderer';
 import tagsIntersect from './tags/tagsIntersect';
+import { clampFinite } from '../utils/numericOptions.utils';
 
 /** Owns particle simulation and renderer objects; attach to a Three.js scene and update once per frame. */
 class ParticleSystem extends THREE.Object3D {
@@ -105,10 +106,8 @@ class ParticleSystem extends THREE.Object3D {
 
     this.maxParticles = Math.max(options.maxParticles ?? this.maxParticles, 0);
     this.capacityGrowthThreshold = options.capacityGrowthThreshold ?? 1;
-    const initialCapacity = options.initialCapacity ?? GlobalSettings.GPU_INITIAL_BUFFER_SIZE;
-    if (!Number.isFinite(initialCapacity) || initialCapacity < 0)
-      throw new RangeError('initialCapacity must be finite and nonnegative.');
-    this.initialCapacity = Math.floor(initialCapacity);
+    this.initialCapacity = Math.floor(clampFinite(options.initialCapacity ?? GlobalSettings.GPU_INITIAL_BUFFER_SIZE,
+      0, Number.MAX_SAFE_INTEGER, GlobalSettings.GPU_INITIAL_BUFFER_SIZE));
     this.maxCullingMode = (options.maxCullingMode as MaxCulling) ?? MaxCulling.New;
     this.simulationDistance = Math.max(options.simulationDistance ?? 0, 0);
     this.lod = options.lod;
@@ -303,9 +302,7 @@ class ParticleSystem extends THREE.Object3D {
     return this._capacityGrowthThreshold;
   }
   set capacityGrowthThreshold(value: number) {
-    if (!Number.isFinite(value) || value <= 0 || value > 1)
-      throw new RangeError('capacityGrowthThreshold must be greater than zero and at most one.');
-    this._capacityGrowthThreshold = value;
+    this._capacityGrowthThreshold = clampFinite(value, Number.EPSILON, 1, 1);
   }
   maxCullingMode: MaxCulling;
   simulationDistance: number;
@@ -1039,8 +1036,9 @@ class ParticleSystem extends THREE.Object3D {
 
   /**
    * Advances a root system synchronously using fixed simulation steps.
-   * @param frames - Nonnegative integer number of steps.
-   * @param deltaTime - Seconds per step, before simulationSpeed. Defaults to 1 / 60.
+   * @param frames - Number of steps, rounded down; negative or non-finite counts advance nothing.
+   * @param deltaTime - Seconds per step, before simulationSpeed. Defaults to 1 / 60, which also
+   * replaces a non-positive or non-finite value.
    * @remarks
    * Reuses prewarm's simulation path, including emission, lifecycle events, modules,
    * spatial effects, and owned subsystems. Paused, destroyed, and parent-owned
@@ -1064,13 +1062,10 @@ class ParticleSystem extends THREE.Object3D {
     }
   }
 
-  private advanceIntervals(frames: number, deltaTime: number): void {
-    if (!Number.isSafeInteger(frames) || frames < 0) {
-      throw new RangeError('frames must be a nonnegative safe integer');
-    }
-    if (!Number.isFinite(deltaTime) || deltaTime <= 0) {
-      throw new RangeError('deltaTime must be a positive finite number of seconds');
-    }
+  private advanceIntervals(requestedFrames: number, requestedDeltaTime: number): void {
+    // Non-finite frame counts advance nothing; invalid step lengths use the 1 / 60 default.
+    const frames = Math.floor(clampFinite(requestedFrames, 0, Number.MAX_SAFE_INTEGER, 0));
+    const deltaTime = Number.isFinite(requestedDeltaTime) && requestedDeltaTime > 0 ? requestedDeltaTime : 1 / 60;
     if (this._destroyed || this._paused || this._subSystemParent || frames === 0) return;
 
     const previousDeltaTime = this.deltaTime;

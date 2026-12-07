@@ -13,6 +13,7 @@ import { fibonacciDirections, directionTransfer, shRadianceGPU,
   SceneLightingCollection, lightVisible } from './lightingGrid.utils';
 import EnvironmentSH from './EnvironmentSH';
 import prepareComputePrograms from '../../utils/gpu/prepareComputePrograms';
+import { clampFinite } from '../../utils/numericOptions.utils';
 
 export interface LightingGridOptions {
   /** Cascade count. Defaults to two. */
@@ -320,25 +321,29 @@ export default class LightingGrid {
   }
 
   private configure(domain: THREE.Box3): void {
+    // Normalize tuning input: counts are rounded into their supported ranges, a direction list is padded
+    // or truncated to one entry per level, and non-finite values use their defaults.
+    this.levels = Math.round(clampFinite(this.levels, 1, 6, 2));
+    this.levelScale = this.levelScale > 1 && Number.isFinite(this.levelScale) ? this.levelScale : 2;
+    this.samplesPerInterval = Math.round(clampFinite(this.samplesPerInterval, 1, 32, 4));
+    this.scatteringIterations = Math.round(clampFinite(this.scatteringIterations, 0, 8, 1));
+    this.environmentIntensity = clampFinite(this.environmentIntensity, 0, Infinity, 1);
+    const direction = (value: number | undefined, fallback: number) =>
+      Math.round(clampFinite(value ?? fallback, 2, 256, fallback));
     const counts = typeof this.directions === 'number'
-      ? Array.from({ length: this.levels }, (_, i) => this.directions as number * 2 ** i) : [...this.directions];
-    if (!Number.isInteger(this.levels) || this.levels < 1 || this.levels > 6 || counts.length !== this.levels
-      || counts.some(n => !Number.isInteger(n) || n < 2 || n > 256)
-      || !(this.levelScale > 1) || !Number.isFinite(this.levelScale)
-      || !Number.isInteger(this.samplesPerInterval) || this.samplesPerInterval < 1 || this.samplesPerInterval > 32
-      || !Number.isInteger(this.scatteringIterations) || this.scatteringIterations < 0 || this.scatteringIterations > 8
-      || !Number.isFinite(this.environmentIntensity) || this.environmentIntensity < 0) {
-      throw new RangeError('Invalid LightingGrid cascade, directional, sampling or environment configuration.');
-    }
+      ? Array.from({ length: this.levels }, (_, i) => direction(direction(this.directions as number, 4) * 2 ** i, 4))
+      : Array.from({ length: this.levels }, (_, i) => {
+        const list = this.directions as readonly number[];
+        return direction(list[i], list.length ? direction(list[list.length - 1], 4) * 2 ** (i - list.length + 1) : 4);
+      });
     const margin = boundsVector(this.margin, 0);
-    if (margin.toArray().some(n => !Number.isFinite(n) || n < 0)) throw new RangeError('Lighting margin must be >= 0.');
+    margin.set(...margin.toArray().map(n => Number.isFinite(n) ? n : 0) as [number, number, number]);
     this.bounds.copy(SpatialGrid.normalizeBounds(domain, false)).expandByVector(margin);
     const requestedSize = this.bounds.getSize(new THREE.Vector3()).max(new THREE.Vector3(1e-6, 1e-6, 1e-6));
     const reference = 2 ** Math.ceil(Math.log2(Math.max(requestedSize.x, requestedSize.y, requestedSize.z)));
-    let spacing = this.cellSize ?? reference / 8;
-    if (!(spacing > 0) || !Number.isFinite(spacing)) {
-      throw new RangeError('Lighting cellSize must be finite and positive.');
-    }
+    // A non-positive or non-finite cellSize uses the automatic spacing.
+    let spacing = this.cellSize !== undefined && this.cellSize > 0 && Number.isFinite(this.cellSize)
+      ? this.cellSize : reference / 8;
     const requested = this.bounds.clone();
     // Keep every cascade on the same world lattice when a logical face grows. Normalizing each
     // rectangle independently slides all probes and changes interpolation on otherwise static gas.
@@ -359,10 +364,9 @@ export default class LightingGrid {
     } while (!fits);
     this.statistics.probeSpacing = spacing;
     const size = this.bounds.getSize(new THREE.Vector3());
-    const distance = this.maxDistance ?? 2 ** Math.ceil(Math.log2(size.length()));
-    if (!(spacing > 0) || !Number.isFinite(spacing) || !(distance > 0) || !Number.isFinite(distance)) {
-      throw new RangeError('Lighting cellSize/maxDistance must be finite and positive.');
-    }
+    // A non-positive or non-finite maxDistance uses the automatic distance.
+    const distance = this.maxDistance !== undefined && this.maxDistance > 0 && Number.isFinite(this.maxDistance)
+      ? this.maxDistance : 2 ** Math.ceil(Math.log2(size.length()));
     const structural = `${counts.join(',')}:${this.samplesPerInterval}`;
     if (structural !== this.layoutKey) {
       this.invalidatePrograms();

@@ -51,6 +51,7 @@ import type { StrictMultiple } from '../../types/multiple.types';
 import seedrandom from 'seedrandom';
 import particleRatio from '../../core/particleRatio';
 import { intersectionSurface, type SurfaceSample } from '../compositing/MaterialCopyRegistry';
+import { clampFinite } from '../../utils/numericOptions.utils';
 
 export const DECAL_RENDERER_USER_DATA_KEY = '__rzmps_decalRenderer';
 
@@ -226,8 +227,7 @@ export default class DecalRenderer extends Renderer {
   private _minDistance = -1;
   get minDistance(): number { return this._minDistance; }
   set minDistance(value: number) {
-    if (!Number.isFinite(value) || value < -1) throw new RangeError('Decal minDistance must be finite and >= -1.');
-    this._minDistance = value;
+    this._minDistance = clampFinite(value, -1, Infinity, -1);
   }
 
   private readonly pathSampler = new DecalPathSampler();
@@ -235,9 +235,9 @@ export default class DecalRenderer extends Renderer {
   /** Decals per world unit along the shared receiver path; zero disables distance-based placement. */
   get rateOverDistance(): number { return this._rateOverDistance; }
   set rateOverDistance(value: number) {
-    if (!Number.isFinite(value) || value < 0) throw new RangeError('Decal rateOverDistance must be finite and >= 0.');
-    if (value !== this._rateOverDistance) this.pathSampler.reset();
-    this._rateOverDistance = value;
+    const rate = clampFinite(value, 0, Infinity, 0);
+    if (rate !== this._rateOverDistance) this.pathSampler.reset();
+    this._rateOverDistance = rate;
   }
 
   /** Break a distance-emission stroke. The next valid candidate starts a new path without bridging the gap. */

@@ -120,11 +120,9 @@ class TrailRenderer extends Renderer {
      * Zero samples the center slice everywhere. Uses worldX rather than the texture mode's U.
      */
     CapLength(capLength: number): TrailTextureStretch {
-      if (!Number.isFinite(capLength) || capLength < 0) {
-        throw new RangeError('Trail texture cap length must be finite and nonnegative.');
-      }
+      const length = Number.isNaN(capLength) ? 0 : Math.max(0, capLength);
       const stretch: TrailTextureStretch = (_x, worldX, trailLength) => {
-        const cap = Math.min(capLength, trailLength * 0.5);
+        const cap = Math.min(length, trailLength * 0.5);
         if (cap <= 0) return 0.5;
         if (worldX < cap) return 0.5 * worldX / cap;
         if (worldX > trailLength - cap) return 1 - 0.5 * (trailLength - worldX) / cap;
@@ -132,7 +130,7 @@ class TrailRenderer extends Renderer {
       };
 
       // Preserve the factory argument when exporting demo code instead of serializing a closed-over variable.
-      stretch.toString = () => `TrailRenderer.TextureStretch.CapLength(${capLength})`;
+      stretch.toString = () => `TrailRenderer.TextureStretch.CapLength(${length})`;
       return stretch;
     },
   };

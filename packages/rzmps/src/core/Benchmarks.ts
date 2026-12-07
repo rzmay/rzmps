@@ -4,6 +4,7 @@ import { BenchmarkScope } from '../enums/BenchmarkScope';
 import { BenchmarkMetricType } from '../enums/BenchmarkMetricType';
 import { BenchmarkAggregation } from '../enums/BenchmarkAggregation';
 import { BenchmarkDomain } from '../enums/BenchmarkDomain';
+import { clampFinite } from '../utils/numericOptions.utils';
 /** Collection is opt-in. Providers expose current values without retaining history. */
 
 export interface BenchmarkMetric {
@@ -131,7 +132,8 @@ export default class Benchmarks {
   }
 
   increment(name: string, amount = 1): void {
-    if (!Number.isFinite(amount)) throw new RangeError('Benchmark increments must be finite');
+    // Non-finite measurements are discarded rather than corrupting aggregate statistics.
+    if (!Number.isFinite(amount)) return;
 
     const metric = this.metric(name, BenchmarkMetricType.Counter);
 
@@ -196,11 +198,8 @@ export default class Benchmarks {
       return this;
     }
 
-    const capacity = options.maxSamples ?? 4096;
-    const warmup = options.warmupMs ?? 0;
-
-    if (!Number.isSafeInteger(capacity) || capacity < 1 || !Number.isFinite(warmup) || warmup < 0)
-      throw new RangeError('Benchmark collection needs positive maxSamples and nonnegative warmupMs');
+    const capacity = Math.round(clampFinite(options.maxSamples ?? 4096, 1, Number.MAX_SAFE_INTEGER, 4096));
+    const warmup = clampFinite(options.warmupMs ?? 0, 0, Infinity, 0);
 
     this.walk(owner => {
       for (const metric of owner.metrics.values()) {
@@ -284,7 +283,7 @@ export default class Benchmarks {
   /** Explicit samples, including genuine GPU timestamps supplied by a backend. */
   record(name: string, value: number, options?: BenchmarkMetric): void {
     if (!this.enabled) return;
-    if (!Number.isFinite(value)) throw new RangeError('Benchmark samples must be finite');
+    if (!Number.isFinite(value)) return;
     if (!this.metrics.has(name)) this.register(name, options ?? {
       type: BenchmarkMetricType.Span, unit: 'ms', domain: BenchmarkDomain.CPU,
     });

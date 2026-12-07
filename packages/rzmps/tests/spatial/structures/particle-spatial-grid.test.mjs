@@ -209,8 +209,11 @@ cappedGrid.maxBounds = 4;
 assert.deepEqual(cappedGrid.bounds.getSize(new THREE.Vector3()).toArray(), [4, 4, 4]);
 cappedGrid.setOptions({ powerOfTwoBounds: false, maxBounds: 3 });
 assert.deepEqual(cappedGrid.bounds.getSize(new THREE.Vector3()).toArray(), [3, 3, 3]);
-assert.throws(() => new ParticleSpatialGrid({ maxBounds: 0 }), /maxBounds/);
-assert.throws(() => { cappedGrid.maxBounds = NaN; }, /Physical bounds/);
+// A zero cap expands to one brick; a NaN cap uses the unbounded default.
+const zeroCapped = new ParticleSpatialGrid({ maxBounds: 0 });
+assert(zeroCapped.bounds.getSize(new THREE.Vector3()).toArray().every(side => side > 0));
+cappedGrid.maxBounds = NaN;
+assert.deepEqual(cappedGrid.maxBounds.toArray(), [Infinity, Infinity, Infinity]);
 const capOwner = new ParticleSystem({ emitters: [], renderers: [] });
 assert.notEqual(capOwner.acquireParticleSpatialGrid({ maxBounds: 8 }),
   capOwner.acquireParticleSpatialGrid({ maxBounds: 16 }), 'different caps cannot share a managed grid');

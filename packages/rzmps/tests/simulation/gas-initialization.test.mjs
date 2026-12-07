@@ -21,8 +21,12 @@ test('registered source clocks retain external age and respond to lifetime exten
   source.advanceClock(1, 10);
   assert.equal(source.age, 4);
   assert.equal(source.time, 0.5);
-  assert.throws(() => source.update({ lifetime: 0 }), /lifetime/);
-  assert.throws(() => source.update({ age: NaN }), /age/);
+  // A non-positive lifetime keeps the current lifetime; a NaN age restarts the external clock at zero.
+  const lifetime = source.lifetime;
+  source.update({ lifetime: 0 });
+  assert.equal(source.lifetime, lifetime);
+  source.update({ age: NaN });
+  assert.equal(source.age, 0);
   system.destroy();
 });
 

@@ -15,7 +15,13 @@ finally {Date.now=previousNow;}
 assert.deepEqual(clock.particles[0].position.toArray(),fixed.particles[0].position.toArray());
 assert.equal(fixed.playing,true);
 fixed.pause();const position=fixed.particles[0].position.clone();fixed.advanceFrames(10);assert.ok(fixed.particles[0].position.equals(position));assert.equal(fixed.paused,true);
-for(const args of [[-1],[1.5],[Infinity],[1,0],[1,NaN]])assert.throws(()=>fixed.advanceFrames(...args),RangeError);
+// Invalid counts advance nothing, fractional counts round down and invalid step lengths use 1 / 60.
+const normalized=make();normalized.advanceFrames(10,0.1);const startX=normalized.particles[0].position.x;
+for(const frames of [-1,Infinity,NaN])normalized.advanceFrames(frames,0.1);
+assert.equal(normalized.particles[0].position.x,startX);
+normalized.advanceFrames(1.5,0.1);assert.ok(Math.abs(normalized.particles[0].position.x-startX-0.2)<1e-9);
+for(const deltaTime of [0,NaN])normalized.advanceFrames(1,deltaTime);
+assert.ok(Math.abs(normalized.particles[0].position.x-startX-0.2-4/60)<1e-9);
 const scaled=make();scaled.simulationSpeed=2;scaled.advanceFrames(5,0.1);assert.ok(Math.abs(scaled.particles[0].position.x-2)<1e-9);
 const parent=new ParticleSystem({emitters:new Emitter({source:pointSource(),rate:0,radialSpeed:0,bursts:[{time:0,count:1}],initialValues:{lifetime:0.2}}),renderers:[]});
 const child=new ParticleSystem({emitters:new Emitter({source:pointSource(),rate:0,radialSpeed:0,bursts:[{time:0,count:3}],initialValues:{lifetime:1}}),renderers:[]});

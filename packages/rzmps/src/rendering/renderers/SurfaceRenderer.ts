@@ -23,7 +23,10 @@ export interface SurfaceRendererOptions extends RendererOptions {
   material: THREE.Material;
   /** Reconstruction region in system coordinates. Defaults to [-4, 4] on each axis. */
   bounds: THREE.Box3;
-  /** Independent world-space reconstruction cell size. Defaults to 0.0625. */
+  /**
+   * Independent world-space reconstruction cell size. Defaults to 0.0625. Coarsened as needed so that
+   * `bounds` spans at most 512 cells per axis.
+   */
   voxelSize: number;
   /** Intended isolated radius, multiplying half the largest particle scale. Defaults to 1.55. */
   particleRadius: number;
@@ -464,6 +467,9 @@ export default class SurfaceRenderer extends Renderer {
     ) {
       this.bounds.set(new THREE.Vector3(-4, -4, -4), new THREE.Vector3(4, 4, 4));
     }
+    // Reconstruction spans at most 512 cells per axis, including one cell of lattice alignment per side.
+    const size = this.bounds.getSize(new THREE.Vector3());
+    this.voxelSize = Math.max(this.voxelSize, Math.max(size.x, size.y, size.z) / 510);
 
     this.influenceRadius = clampFinite(this.influenceRadius, 1.0001, Infinity, 2.2);
     this.anisotropy = clampFinite(this.anisotropy, 0, 1, 0);

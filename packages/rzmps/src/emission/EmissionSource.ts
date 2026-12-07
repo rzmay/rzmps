@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid';
 import type ParticleSystem from '../core/ParticleSystem';
 import type Particle from '../core/Particle';
 import type { Tag } from '../types/tag.types';
+import { clampFinite } from '../utils/numericOptions.utils';
 
 /** CPU-managed attributes in the owning system's simulation space. */
 export interface EmissionSourceData {
@@ -81,15 +82,12 @@ export default class EmissionSource implements SubSystemSource {
   /** @internal CPU-only mutation; synchronization is deferred to the system update. */
   apply(data: Partial<EmissionSourceData>): void {
     if (data.lifetime !== undefined) {
-      if (!(data.lifetime > 0)) throw new RangeError('Source lifetime must be positive or Infinity.');
-      this.lifetime = data.lifetime;
+      // A non-positive or NaN lifetime leaves the current lifetime unchanged.
+      if (data.lifetime > 0) this.lifetime = data.lifetime;
     }
     if ('age' in data) {
-      if (data.age !== undefined && (!Number.isFinite(data.age) || data.age < 0)) {
-        throw new RangeError('Source age must be finite and nonnegative.');
-      }
       this.externallyTimed = data.age !== undefined;
-      if (data.age !== undefined) this.realtime = data.age * 1000;
+      if (data.age !== undefined) this.realtime = clampFinite(data.age, 0, Infinity, 0) * 1000;
     }
     if (this.externallyTimed) this.advanceClock(0, this.lifetime);
     if ('metadata' in data) this.metadata = data.metadata;

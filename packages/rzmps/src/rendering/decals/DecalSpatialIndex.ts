@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clampFinite } from '../../utils/numericOptions.utils';
 
 interface Entry<T> {
   value: T;
@@ -50,9 +51,7 @@ export default class DecalSpatialIndex<T extends object> {
   }
 
   query(receiver: THREE.Object3D, point: THREE.Vector3, radius: number, normal?: THREE.Vector3, strict = false): T[] {
-    if (!Number.isFinite(radius) || radius < 0) {
-      throw new RangeError('Decal query radius must be finite and nonnegative.');
-    }
+    const reachRadius = clampFinite(radius, 0, Infinity, 0);
 
     const buckets = this.receivers.get(receiver);
     if (!buckets) return [];
@@ -62,7 +61,7 @@ export default class DecalSpatialIndex<T extends object> {
     const local = point.clone().applyMatrix4(inverse);
     // Frobenius norm conservatively bounds the inverse scale, including sheared parents.
     const e = inverse.elements;
-    const reach = radius * Math.hypot(e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]);
+    const reach = reachRadius * Math.hypot(e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]);
     const low = local.clone().addScalar(-reach).divideScalar(this.cellSize).floor();
     const high = local.clone().addScalar(reach).divideScalar(this.cellSize).floor();
     const linear = new THREE.Matrix3().setFromMatrix4(receiver.matrixWorld);
@@ -74,13 +73,13 @@ export default class DecalSpatialIndex<T extends object> {
       for (const entry of bucket ?? []) {
         const delta = entry.point.clone().sub(local).applyMatrix3(linear);
         const distance = delta.lengthSq();
-        if (strict ? distance >= radius * radius : distance > radius * radius) continue;
+        if (strict ? distance >= reachRadius * reachRadius : distance > reachRadius * reachRadius) continue;
         if (queryNormal) {
           const n = entry.normal.clone().applyMatrix3(normals).normalize();
           const alignment = n.dot(queryNormal);
           if (alignment < 0.75) continue;
           // Symmetric tangent test accepts smooth curvature, but rejects parallel separated sheets.
-          const tolerance = Math.max(1e-4, radius * Math.sqrt(Math.max(0, 1 - alignment)) * 0.5);
+          const tolerance = Math.max(1e-4, reachRadius * Math.sqrt(Math.max(0, 1 - alignment)) * 0.5);
           if (Math.abs(delta.dot(n.add(queryNormal))) > tolerance) continue;
         }
         results.push({ value: entry.value, distance });

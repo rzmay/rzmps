@@ -33,6 +33,7 @@ import prepareComputePrograms from '../utils/gpu/prepareComputePrograms';
 import { bitAnd, float, uint, uniform } from 'three/tsl';
 import { GPUDynamicParameterStore } from '../values/GPUDynamicParameterStore';
 import type { GPUParticleReadbackField } from '../simulation/gpu/GPUSelectiveReadbackState';
+import { clampFinite } from '../utils/numericOptions.utils';
 
 export enum CompensationMode {
   None = 'none',
@@ -309,15 +310,7 @@ export default abstract class Renderer extends EventReceiver {
     this._groupCount = options.count ?? -1;
     this.ratio = options.ratio ?? 1;
     this.groupingRadius = options.groupingRadius ?? -1;
-    const capacity = options.atlasOptions?.minCapacity ?? 0;
-    if (!Number.isFinite(capacity) || capacity < 0) {
-      throw new RangeError('atlasOptions.minCapacity must be a nonnegative finite number.');
-    }
-    const quality = options.textureCopyQuality ?? 1;
-    if (!Number.isFinite(quality) || quality <= 0 || quality > 1) {
-      throw new RangeError('textureCopyQuality must be greater than 0 and at most 1.');
-    }
-    this.textureCopyQuality = quality;
+    this.textureCopyQuality = clampFinite(options.textureCopyQuality ?? 1, Number.EPSILON, 1, 1);
     this.atlasOptions = { ...options.atlasOptions };
     this.materialTarget = options.materialTarget;
     this.materialCopySampleMode = options.materialCopySampleMode ?? MaterialCopySampleMode.UVPatch;

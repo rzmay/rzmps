@@ -7,6 +7,7 @@ import type { ValueByParameter } from '../../values/valueByParameter.types';
 
 import { evaluateByParameterColorGPU, evaluateByParameterNumberGPU } from '../../values/evaluateByParameterGPU.utils';
 import type { MaterialCompositeGPUCallback } from '../compositing/composite.utils';
+import { normalizeRange } from '../../utils/numericOptions.utils';
 
 /** Appearance curves evaluated from combined normalized deformation and curl, in the range zero to one. */
 export interface LiquidFlowOptions {
@@ -38,6 +39,12 @@ export interface LiquidMaterialOptions extends MeshPhysicalMaterialParameters {
 }
 
 /** Physical water material with flow-driven color, roughness and procedural normal detail on SurfaceRenderer. */
+
+const DEFAULT_ACTIVITY_RANGES = {
+  velocityRange: [0, 1],
+  deformationRange: [0.5, 6],
+  vorticityRange: [4, 20],
+} as const satisfies Record<string, readonly [number, number]>;
 export default class LiquidMaterial extends MeshPhysicalMaterial {
   private flowOptions!: LiquidFlowOptions;
   private surfaceComposite!: MaterialCompositeGPUCallback;
@@ -63,9 +70,9 @@ export default class LiquidMaterial extends MeshPhysicalMaterial {
       noiseSpeed: [0.2, 0.2],
       distortion: 1,
       advection: 1,
-      velocityRange: [0, 1],
-      deformationRange: [0.5, 6],
-      vorticityRange: [4, 20],
+      velocityRange: [...DEFAULT_ACTIVITY_RANGES.velocityRange],
+      deformationRange: [...DEFAULT_ACTIVITY_RANGES.deformationRange],
+      vorticityRange: [...DEFAULT_ACTIVITY_RANGES.vorticityRange],
       ...flow,
     });
   }
@@ -83,10 +90,9 @@ export default class LiquidMaterial extends MeshPhysicalMaterial {
   /** Update flow controls without replacing the material or rebuilding the surface geometry. */
   setFlow(options: Partial<LiquidFlowOptions>): this {
     const flow = { ...this.flowOptions, ...options };
-    for (const range of [flow.velocityRange, flow.deformationRange, flow.vorticityRange]) {
-      if (!range || !range.every(Number.isFinite) || range[1] <= range[0]) {
-        throw new RangeError('Liquid material activity ranges must be finite and increasing.');
-      }
+    // Activity ranges stay finite and increasing so smoothstep never divides by zero.
+    for (const key of ['velocityRange', 'deformationRange', 'vorticityRange'] as const) {
+      flow[key] = normalizeRange(flow[key] ?? DEFAULT_ACTIVITY_RANGES[key], DEFAULT_ACTIVITY_RANGES[key]);
     }
     this.flowOptions = flow;
     // New callback identity invalidates only the material composition, never reconstruction buffers.

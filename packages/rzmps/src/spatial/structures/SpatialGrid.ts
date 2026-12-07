@@ -63,7 +63,7 @@ export default abstract class SpatialGrid {
 
   get brickSubdivisions(): number { return this._brickSubdivisions; }
   set brickSubdivisions(value: number) {
-    const next = clampDepth(value);
+    const next = clampDepth(value, this._brickSubdivisions);
     if (next === this._brickSubdivisions) return;
     this._brickSubdivisions = next;
     this.invalidateStructure();
@@ -71,7 +71,7 @@ export default abstract class SpatialGrid {
 
   get cellSubdivisions(): number { return this._cellSubdivisions; }
   set cellSubdivisions(value: number) {
-    const next = clampDepth(value);
+    const next = clampDepth(value, this._cellSubdivisions);
     if (next === this._cellSubdivisions) return;
     this._cellSubdivisions = next;
     this.invalidateStructure();
@@ -103,8 +103,7 @@ export default abstract class SpatialGrid {
     centeredAtOrigin = false,
     maxBounds: number | THREE.Vector3 = Infinity,
   ): THREE.Box3 {
-    const maximum = boundsVector(maxBounds, Infinity);
-    if (maximum.toArray().some(value => !(value > 0))) throw new RangeError('maxBounds must be positive.');
+    const maximum = boundsVector(maxBounds, Infinity).max(new THREE.Vector3().setScalar(Number.EPSILON));
     const result = bounds.clone();
     if (!powerOfTwo && !cubic && !centeredAtOrigin && maximum.toArray().every(v => !Number.isFinite(v))) return result;
     const center = centeredAtOrigin
@@ -127,9 +126,9 @@ export default abstract class SpatialGrid {
   }
 }
 
-function clampDepth(value: number): number {
-  if (!Number.isFinite(value)) throw new RangeError('Grid subdivisions must be finite.');
-  return THREE.MathUtils.clamp(Math.floor(value), 0, 10);
+function clampDepth(value: number, current: number): number {
+  // Non-finite subdivisions keep the current depth.
+  return THREE.MathUtils.clamp(Math.floor(Number.isFinite(value) ? value : current), 0, 10);
 }
 function nextBoundsPowerOfTwo(value: number): number {
   return 2 ** Math.ceil(Math.log2(Math.max(value, Number.EPSILON)) - 1e-6);

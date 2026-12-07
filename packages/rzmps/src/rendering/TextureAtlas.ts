@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, type Node, type WebGPURenderer } from 'three/webgpu';
 import { float, texture, uniform, uv, vec2 } from 'three/tsl';
+import { clampFinite } from '../utils/numericOptions.utils';
 
 export interface TextureAtlasOptions {
   /** Minimum reserved tile count, rounded up to power-of-two capacity. Default 0 allocates lazily. */
@@ -43,28 +44,14 @@ export default class TextureAtlas {
   private needsInitialization = true;
 
   constructor(options: TextureAtlasOptions = {}) {
-    if (options.tileSize !== undefined && (!Number.isFinite(options.tileSize) || options.tileSize < 1)) {
-      throw new RangeError('TextureAtlas tileSize must be a positive finite number.');
-    }
-
-    if (!Number.isFinite(options.maxTileSize ?? 2048) || (options.maxTileSize ?? 2048) < 1) {
-      throw new RangeError('TextureAtlas maxTileSize must be a positive finite number.');
-    }
-
-    if (!Number.isFinite(options.padding ?? 2) || (options.padding ?? 2) < 0) {
-      throw new RangeError('TextureAtlas padding must be a nonnegative finite number.');
-    }
-
-    if (!Number.isFinite(options.minCapacity ?? 0) || (options.minCapacity ?? 0) < 0) {
-      throw new RangeError('TextureAtlas minCapacity must be a nonnegative finite number.');
-    }
-
-    this.minCapacity = Math.ceil(options.minCapacity ?? 0);
-    this.fixedTileSize = options.tileSize === undefined ? undefined : Math.floor(options.tileSize);
-    this.maxTileSize = Math.floor(options.maxTileSize ?? 2048);
+    // A non-finite fixed tile size selects automatic sizing; other invalid values use their defaults.
+    this.minCapacity = Math.ceil(clampFinite(options.minCapacity ?? 0, 0, Number.MAX_SAFE_INTEGER, 0));
+    this.fixedTileSize = options.tileSize === undefined || !Number.isFinite(options.tileSize)
+      ? undefined : Math.max(1, Math.floor(options.tileSize));
+    this.maxTileSize = Math.max(1, Math.floor(clampFinite(options.maxTileSize ?? 2048, 1, Infinity, 2048)));
     this._tileSize = this.fixedTileSize ?? 1;
     this.tileSizeNode.value = this._tileSize;
-    this.padding = Math.max(1, Math.floor(options.padding ?? 2));
+    this.padding = Math.max(1, Math.floor(clampFinite(options.padding ?? 2, 0, Infinity, 2)));
 
     this.bakeBorder.value = this.padding / this.tileSize;
 
@@ -116,21 +103,19 @@ export default class TextureAtlas {
 
   /** Stable tile index. Aliases retain the highest requested resolution scale for that source. */
   add(source: THREE.Texture, resolutionScale = 1): number {
-    if (!Number.isFinite(resolutionScale) || resolutionScale <= 0 || resolutionScale > 1) {
-      throw new RangeError('TextureAtlas resolutionScale must be greater than 0 and at most 1.');
-    }
+    const scale = clampFinite(resolutionScale, Number.EPSILON, 1, 1);
 
     if (source === this.texture) throw new Error('An atlas cannot sample its own render target.');
 
     const existing = this.aliases.get(source);
     if (existing !== undefined) {
-      this.resolutionScales[existing] = Math.max(this.resolutionScales[existing], resolutionScale);
+      this.resolutionScales[existing] = Math.max(this.resolutionScales[existing], scale);
       return existing;
     }
 
     const index = this.sources.length;
     this.sources.push(source);
-    this.resolutionScales.push(resolutionScale);
+    this.resolutionScales.push(scale);
     this.aliases.set(source, index);
     this.dirty.add(index);
     return index;

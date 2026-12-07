@@ -119,11 +119,14 @@ assert.equal(limited.target.width, 1024);
 assert.equal(limited.tileSize, 508, 'padded atlas respects the hardware texture limit');
 delete renderer.backend;
 limited.dispose();
-assert.throws(() => new TextureAtlas({ maxTileSize: 0 }), RangeError);
-assert.throws(() => new TextureAtlas({ maxTileSize: Infinity }), RangeError);
-assert.throws(() => new TextureAtlas().add(detailed, 0), RangeError);
-for (const textureCopyQuality of [0, -1, 2, NaN]) {
-  assert.throws(() => new MeshRenderer({ textureCopyQuality }), RangeError);
+// Out-of-range atlas and copy settings are clamped; non-finite values use their defaults.
+assert.equal(new TextureAtlas({ maxTileSize: 0 }).maxTileSize, 1);
+assert.equal(new TextureAtlas({ maxTileSize: Infinity }).maxTileSize, 2048);
+const scaled = new TextureAtlas();
+assert.equal(scaled.add(detailed, 0), 0);
+scaled.dispose();
+for (const [textureCopyQuality, expected] of [[0, Number.EPSILON], [-1, Number.EPSILON], [2, 1], [NaN, 1]]) {
+  assert.equal(new MeshRenderer({ textureCopyQuality }).textureCopyQuality, expected);
 }
 for (const textureCopyQuality of [1, 0.5]) {
   const view = new MeshRenderer({ textureCopyQuality });
@@ -172,9 +175,8 @@ for (let index = 0; index < 4; index++) {
   assert.equal(draws - drawsBefore, index + 1);
 }
 preallocated.dispose();
-assert.throws(() => new TextureAtlas({ minCapacity: -1 }), RangeError);
-assert.throws(() => new TextureAtlas({ minCapacity: Infinity }), RangeError);
-assert.throws(() => new MeshRenderer({ atlasOptions: { minCapacity: NaN } }), RangeError);
+for (const minCapacity of [-1, Infinity]) assert.equal(new TextureAtlas({ minCapacity }).minCapacity, 0);
+assert.doesNotThrow(() => new MeshRenderer({ atlasOptions: { minCapacity: NaN } }));
 const copyView = new MeshRenderer({ atlasOptions: { minCapacity: 4 } });
 const copySystem = new ParticleSystem({ emitters: [], renderers: copyView });
 copyView.enableMaterialCopy(copySystem.materialCopyRegistry);
@@ -289,7 +291,7 @@ assert.equal(spriteList.getParticleFrame(new Particle()), 0);
 spriteList.textureIndex = 2;
 assert.equal(spriteList.getParticleFrame(new Particle()), 1);
 spriteList.destroy();
-assert.throws(() => new TextureAtlas({ tileSize: NaN }), RangeError);
+assert.doesNotThrow(() => new TextureAtlas({ tileSize: NaN }).dispose());
 // Shared shader helpers deduplicate definitions and reject conflicting registrations.
 const helpers = new MeshRenderer({ materialComposite: (_source, dest, context) => {
   context.function('tint', 'vec3 tint(vec3 c) { return c; }');

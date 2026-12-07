@@ -40,6 +40,7 @@ import {
   refinementResidentCapacity,
   coarsenedResidentCapacity,
 } from '../simulation/gpu/fluidCapacity.utils';
+import { clampFinite } from '../utils/numericOptions.utils';
 
 enum QualityPreparationPhase {
   Allocation = 'allocation',
@@ -116,21 +117,16 @@ class FLIPSimulation extends FluidSimulation {
   /** Selects active, partly supported liquid markers. Unlike spray, isolated markers are excluded.
    * This is a local-support free-surface heuristic, not a persistent foam field or a whitewater solver. */
   static FoamCondition(options: FLIPFoamConditionOptions = {}): SubSystemGPUCondition {
-    const minimumNeighbors = options.minimumNeighbors ?? 3;
-    const maximumNeighbors = options.maximumNeighbors ?? 22;
-    const neighborRadius = options.neighborRadius ?? 2;
-    const minimumDeformity = options.minimumDeformity ?? (options.samplerGPU ? 0.5 : 0);
+    // Neighbor limits are rounded, nonnegative and ordered; non-finite values use their defaults.
+    const minimumNeighbors = Math.round(clampFinite(options.minimumNeighbors ?? 3, 0, Number.MAX_SAFE_INTEGER, 3));
+    const maximumNeighbors = Math.max(minimumNeighbors,
+      Math.round(clampFinite(options.maximumNeighbors ?? 22, 0, Number.MAX_SAFE_INTEGER, 22)));
+    const neighborRadius = clampFinite(options.neighborRadius ?? 2, Number.EPSILON, Infinity, 2);
+    const minimumDeformity = clampFinite(options.minimumDeformity ?? (options.samplerGPU ? 0.5 : 0), 0, Infinity,
+      options.samplerGPU ? 0.5 : 0);
 
-    if (!Number.isFinite(minimumDeformity) || minimumDeformity < 0 || (minimumDeformity > 0 && !options.samplerGPU)) {
-      throw new RangeError('FoamCondition requires nonnegative minimumDeformity and a samplerGPU for deformation.');
-    }
-    if (
-      !Number.isInteger(minimumNeighbors) ||
-      minimumNeighbors < 0 ||
-      !Number.isInteger(maximumNeighbors) ||
-      maximumNeighbors < minimumNeighbors
-    ) {
-      throw new RangeError('FoamCondition requires ordered, nonnegative integer neighbor limits.');
+    if (minimumDeformity > 0 && !options.samplerGPU) {
+      throw new Error('FoamCondition requires a samplerGPU to filter by minimumDeformity.');
     }
     const activity = FLIPSimulation.SprayCondition({
       ...options,
@@ -174,21 +170,12 @@ class FLIPSimulation extends FluidSimulation {
    * Neighborhoods use current parent positions, even when testing a captured event.
    * No FLIP module is required; this predicate also works on other GPU particle sources. */
   static SprayCondition(options: FLIPSprayConditionOptions = {}): SubSystemGPUCondition {
-    const minimumSpeed = options.minimumSpeed ?? 1;
-    const minimumAge = options.minimumAge ?? 0.05;
-    const maximumNeighbors = options.maximumNeighbors === undefined ? 8 : options.maximumNeighbors;
-    const neighborRadius = options.neighborRadius ?? 2;
-    if (
-      !Number.isFinite(minimumSpeed) ||
-      minimumSpeed < 0 ||
-      !Number.isFinite(minimumAge) ||
-      minimumAge < 0 ||
-      !Number.isFinite(neighborRadius) ||
-      neighborRadius <= 0 ||
-      (maximumNeighbors !== null && (!Number.isInteger(maximumNeighbors) || maximumNeighbors < 0))
-    ) {
-      throw new RangeError('SprayCondition requires nonnegative speed/age/count and a finite positive radius.');
-    }
+    // Thresholds are nonnegative, counts rounded and non-finite values use their defaults.
+    const minimumSpeed = clampFinite(options.minimumSpeed ?? 1, 0, Infinity, 1);
+    const minimumAge = clampFinite(options.minimumAge ?? 0.05, 0, Infinity, 0.05);
+    const maximumNeighbors = options.maximumNeighbors === null ? null
+      : Math.round(clampFinite(options.maximumNeighbors ?? 8, 0, Number.MAX_SAFE_INTEGER, 8));
+    const neighborRadius = clampFinite(options.neighborRadius ?? 2, Number.EPSILON, Infinity, 2);
     const condition: SubSystemGPUCondition = (particle, _dt, context) => {
       const eligible = particle.velocity
         .length()
