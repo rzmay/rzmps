@@ -1078,6 +1078,9 @@ class FLIPSimulation extends FluidSimulation {
         const momentumBefore = vec3(0).toVar('flipMomentumBefore');
         const totalMass = float(0).toVar('flipMass');
         const totalVolume = float(0).toVar('flipVolume');
+        const packedVolume = float(0).toVar('flipPackedVolume');
+        // Integral of the radial cone kernel: pi * radius^3 / 3.
+        const kernelVolume = radius.mul(radius).mul(radius).mul(Math.PI / 3);
         const fluidCell = float(0).toVar('flipFluidCell');
         grid.forEachParticleInRadius(
           center,
@@ -1105,20 +1108,16 @@ class FLIPSimulation extends FluidSimulation {
             const spacing = max(particle.scale.x.abs(), max(particle.scale.y.abs(), particle.scale.z.abs())).mul(
               this.particleSpacing,
             );
-            totalVolume.addAssign(
-              spacing.mul(spacing).mul(spacing).mul(weight).mul(particle.mass.greaterThan(0).select(1, 0)),
-            );
+            const markerVolume = spacing.mul(spacing).mul(spacing).mul(particle.mass.greaterThan(0).select(1, 0));
+            totalVolume.addAssign(markerVolume.mul(weight));
+            // A marker wider than the kernel cannot compress its own sample; only overlapping markers can.
+            packedVolume.addAssign(min(markerVolume, kernelVolume).mul(weight));
           },
           { tagMask },
         );
         // Marker centers undersample fine grids: reconstructed bulk support must
         // not become zero-pressure air just because this cell has no marker center.
-        const volumeFraction = totalVolume.div(
-          radius
-            .mul(radius)
-            .mul(radius)
-            .mul(Math.PI / 3),
-        );
+        const volumeFraction = totalVolume.div(kernelVolume);
         const liquid = fluidCell.greaterThan(0).or(volumeFraction.greaterThanEqual(0.5));
         this.velocityCurrent.element(index).assign(
           // Packed occupancy: 2 contains a marker, 1 is velocity support, 0 is empty.
@@ -1127,11 +1126,8 @@ class FLIPSimulation extends FluidSimulation {
         this.velocityBefore!.element(index).assign(
           vec4(
             momentumBefore.div(max(totalMass, float(1e-6))),
-            totalMass.greaterThan(1e-6).select(
-              // Integral of the radial cone kernel: pi * radius^3 / 3.
-              volumeFraction.max(1e-6),
-              0,
-            ),
+            // Density relaxation reads packing, not the support reconstruction used to classify liquid.
+            totalMass.greaterThan(1e-6).select(packedVolume.div(kernelVolume).max(1e-6), 0),
           ),
         );
       });

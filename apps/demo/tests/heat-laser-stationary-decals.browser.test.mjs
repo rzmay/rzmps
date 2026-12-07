@@ -65,9 +65,12 @@ test('point-origin beam stays stationary while movement and dual-layer reheating
         }
         for (let frame = 0; frame < 30; frame++) system.advanceFrames(1, 1 / 60);
         const moved = { burns: demo.burns.count, scorches: demo.scorches.count };
+        // Count path candidates for the stroke itself. Beams still in flight after the laser is disabled
+        // end in deaths without accepted contacts, which deliberately start new strokes.
+        const strokeCandidates = candidates;
         demo.controls.enabled = false;
         for (let frame = 0; frame < 540; frame++) system.advanceFrames(1, 1 / 60);
-        return { windows, travel, stationaryTravel, moved, candidates, switches, hot, renewed,
+        return { windows, travel, stationaryTravel, moved, candidates: strokeCandidates, switches, hot, renewed,
           rate: demo.controls.rateOverDistance,
           remaining: demo.burns.count + demo.scorches.count, errors: window.laser.errors };
       });

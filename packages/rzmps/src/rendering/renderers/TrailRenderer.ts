@@ -95,6 +95,8 @@ type ParticleTrail = {
   particleColor: THREE.Color;
   particleAlpha: number;
   particleSize: number;
+  /** Last recording pass that saw this particle. */
+  stamp: number;
 }
 
 type RenderPoint = {
@@ -237,6 +239,42 @@ class TrailRenderer extends Renderer {
 
   private elapsedTime = 0;
 
+  // Recording runs every simulation step; geometry is built once per drawn change and viewpoint.
+  private recordingOnly = false;
+  private recordStamp = 0;
+  private geometryVersion = 0;
+  private builtGeometryVersion = -1;
+  private readonly builtCameraPosition = new THREE.Vector3(Number.NaN, Number.NaN, Number.NaN);
+
+  // Reusable strip storage, grown on demand and uploaded over the written range.
+  private positionData = new Float32Array(0);
+  private normalData = new Float32Array(0);
+  private uvData = new Float32Array(0);
+  private colorData = new Float32Array(0);
+  private indexData = new Uint32Array(0);
+  private vertexCapacity = 0;
+  private vertexCount = 0;
+  private indexCount = 0;
+  private attributesStale = true;
+
+  private readonly pathPositions: THREE.Vector3[] = [];
+  private readonly pathDistances: number[] = [];
+  private readonly trailPoint: RenderPoint = {
+    position: new THREE.Vector3(), particleTime: 0, particleColor: new THREE.Color(),
+    particleAlpha: 1, particleSize: 1, particleId: '',
+  };
+  private readonly scratchCamera = new THREE.Vector3();
+  private readonly scratchTangent = new THREE.Vector3();
+  private readonly scratchView = new THREE.Vector3();
+  private readonly scratchSide = new THREE.Vector3();
+  private readonly scratchPreviousSide = new THREE.Vector3();
+  private readonly scratchNormal = new THREE.Vector3();
+  private readonly scratchReference = new THREE.Vector3();
+  private readonly scratchVertex = new THREE.Vector3();
+  private readonly scratchBox = new THREE.Box3();
+  private readonly scratchColor = new THREE.Color();
+  private readonly scratchLifetimeColor = new THREE.Color();
+
   private materialEnvironmentState = new Map<THREE.Material, {
     envMap?: THREE.Texture | null;
     envMapIntensity?: number;
@@ -309,12 +347,31 @@ class TrailRenderer extends Renderer {
     this.mesh.frustumCulled = false;
   }
 
+  /**
+   * Vertices in the current strip. Geometry storage is reused across rebuilds, so attribute counts report its
+   * capacity and `geometry.drawRange` limits what is drawn.
+   * @internal
+   */
+  get renderedVertexCount(): number {
+    return this.geometry.drawRange.count > 0 ? this.vertexCount : 0;
+  }
+
   setup(system: ParticleSystem): void {
     system.addRendererObject(this.mesh);
 
     this.mesh.onBeforeRender = (renderer, _scene, camera) => {
       if (!(renderer instanceof WebGPURenderer)) return;
-      if (system.sceneCamera && camera !== system.sceneCamera) return;
+      // Other cameras (shadows, cubemaps) draw the scene camera's strip, built once if still pending.
+      if (system.sceneCamera && camera !== system.sceneCamera) {
+        if (this.geometryVersion !== this.builtGeometryVersion) this.rebuildGeometry(system.sceneCamera);
+        return;
+      }
+      // Repeated renders of an unchanged trail from the same viewpoint reuse the current strip.
+      const cameraPosition = this.mesh.worldToLocal(camera.getWorldPosition(this.scratchCamera));
+      if (
+        this.builtGeometryVersion === this.geometryVersion
+        && this.builtCameraPosition.equals(cameraPosition)
+      ) return;
       this.rebuildGeometry(camera);
     };
   }
@@ -341,20 +398,34 @@ class TrailRenderer extends Renderer {
 
   _update(particles: Particle[], system: ParticleSystem, deltaTime: number): void {
     this.particles = particles;
-    this.elapsedTime += Math.max(0, deltaTime);
-
-    this.mesh.castShadow = this.castShadow;
-    this.mesh.receiveShadow = this.receiveShadow;
-    this.updateMaterialEnvironment(system);
+    this.elapsedTime += this.takeSteppedTime(deltaTime);
 
     if (this.mode === TrailMode.Particle) {
       this.updateParticleTrails(
         particles,
       );
     }
+    this.geometryVersion += 1;
+    if (this.recordingOnly) return;
 
-    if (system.sceneCamera) {
+    this.mesh.castShadow = this.castShadow;
+    this.mesh.receiveShadow = this.receiveShadow;
+    this.updateMaterialEnvironment(system);
+
+    // WebGPU builds the camera-facing strip in onBeforeRender; building here too would be discarded.
+    if (system.sceneCamera && !(system.sceneRenderer instanceof WebGPURenderer)) {
       this.rebuildGeometry(system.sceneCamera);
+    }
+  }
+
+  /** Records particle-mode history for a step whose render is skipped, without building geometry. @internal */
+  override recordSkippedStep(particles: Particle[], system: ParticleSystem, deltaTime: number): void {
+    if (this.mode !== TrailMode.Particle) return;
+    this.recordingOnly = true;
+    try {
+      this.update(particles, system, deltaTime);
+    } finally {
+      this.recordingOnly = false;
     }
   }
 
@@ -377,12 +448,10 @@ class TrailRenderer extends Renderer {
 
   private updateParticleTrails(particles: Particle[]): void {
     const now = this.elapsedTime;
-    const aliveParticles = new Set<string>();
+    const stamp = ++this.recordStamp;
 
     // Adding new trail points
     particles.forEach((particle) => {
-      aliveParticles.add(particle.id);
-
       if (!this.particleHasTrail(particle.id)) {
         return;
       }
@@ -399,6 +468,7 @@ class TrailRenderer extends Renderer {
           particleColor: particle.color.clone(),
           particleAlpha: particle.alpha,
           particleSize: this.getParticleSize(particle),
+          stamp,
         };
 
         this.trails.set(particle.id, trail);
@@ -411,6 +481,7 @@ class TrailRenderer extends Renderer {
       }
 
       trail.alive = true;
+      trail.stamp = stamp;
       trail.headPosition.copy(particle.position);
       trail.particleTime = particle.time;
       trail.particleColor.copy(particle.color);
@@ -434,7 +505,7 @@ class TrailRenderer extends Renderer {
 
     // Disposing of dead trails
     for (const [id, trail] of this.trails) {
-      if (!aliveParticles.has(id)) {
+      if (trail.stamp !== stamp) {
         trail.alive = false;
 
         if (this.dieWithParticles) {
@@ -444,9 +515,9 @@ class TrailRenderer extends Renderer {
         }
       }
 
-      while (trail.points.length > 0 && trail.points[0].expiresAt <= now) {
-        trail.points.shift();
-      }
+      let expired = 0;
+      while (expired < trail.points.length && trail.points[expired].expiresAt <= now) expired += 1;
+      if (expired > 0) trail.points.splice(0, expired);
 
       if (!trail.alive && trail.points.length === 0) {
         this.trails.delete(id);
@@ -475,54 +546,6 @@ class TrailRenderer extends Renderer {
         vertexLifetime,
       ),
     });
-  }
-
-  private getPaths(): RenderPoint[][] {
-    if (this.mode === TrailMode.Ribbon) {
-      return this.getRibbonPaths();
-    }
-
-    return this.getParticlePaths();
-  }
-
-  private getParticlePaths(): RenderPoint[][] {
-    const paths: RenderPoint[][] = [];
-
-    for (const trail of this.trails.values()) {
-      if (trail.points.length === 0) {
-        continue;
-      }
-
-      const path = trail.points.map((point): RenderPoint => ({
-        position: point.position,
-        particleTime: trail.particleTime,
-        particleColor: trail.particleColor,
-        particleAlpha: trail.particleAlpha,
-        particleSize: trail.particleSize,
-        particleId: trail.particleId,
-      }));
-
-      if (trail.alive) {
-        const lastPosition = path[path.length - 1].position;
-
-        if (lastPosition.distanceToSquared(trail.headPosition) > 0) {
-          path.push({
-            position: trail.headPosition,
-            particleTime: trail.particleTime,
-            particleColor: trail.particleColor,
-            particleAlpha: trail.particleAlpha,
-            particleSize: trail.particleSize,
-            particleId: trail.particleId,
-          });
-        }
-      }
-
-      if (path.length >= 2) {
-        paths.push(path);
-      }
-    }
-
-    return paths;
   }
 
   private getRibbonPaths(): RenderPoint[][] {
@@ -570,162 +593,173 @@ class TrailRenderer extends Renderer {
   }
 
   private rebuildGeometry(camera: THREE.Camera): void {
-    const paths = this.getPaths();
-
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const uvs: number[] = [];
-    const colors: number[] = [];
-    const indices: number[] = [];
-
-    const cameraPosition = camera.getWorldPosition(new THREE.Vector3());
+    const cameraPosition = camera.getWorldPosition(this.scratchCamera);
     this.mesh.worldToLocal(cameraPosition);
+    this.builtGeometryVersion = this.geometryVersion;
+    this.builtCameraPosition.copy(cameraPosition);
 
-    for (const path of paths) {
-      this.appendPathGeometry(
-        path,
-        cameraPosition,
-        positions,
-        normals,
-        uvs,
-        colors,
-        indices,
-      );
+    this.vertexCount = 0;
+    this.indexCount = 0;
+
+    if (this.mode === TrailMode.Ribbon) {
+      for (const ribbon of this.getRibbonPaths()) {
+        const positions = this.pathPositions;
+        positions.length = ribbon.length;
+        for (let i = 0; i < ribbon.length; i++) positions[i] = ribbon[i].position;
+        this.appendPathGeometry(positions, i => ribbon[i], cameraPosition);
+      }
+    } else {
+      const point = this.trailPoint;
+      const positions = this.pathPositions;
+      for (const trail of this.trails.values()) {
+        positions.length = 0;
+        for (const trailPoint of trail.points) positions.push(trailPoint.position);
+        if (
+          trail.alive
+          && positions.length > 0
+          && positions[positions.length - 1].distanceToSquared(trail.headPosition) > 0
+        ) positions.push(trail.headPosition);
+        if (positions.length < 2) continue;
+        point.particleTime = trail.particleTime;
+        point.particleColor = trail.particleColor;
+        point.particleAlpha = trail.particleAlpha;
+        point.particleSize = trail.particleSize;
+        point.particleId = trail.particleId;
+        this.appendPathGeometry(positions, () => point, cameraPosition);
+      }
     }
+    this.pathPositions.length = 0;
 
-    if (positions.length === 0) {
+    if (this.vertexCount === 0) {
       this.setEmptyGeometry();
       return;
     }
 
-    this.geometry.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute(
-        positions,
-        3,
-      ),
-    );
+    this.commitGeometry();
+  }
 
-    this.geometry.setAttribute(
-      'normal',
-      new THREE.Float32BufferAttribute(
-        normals,
-        3,
-      ),
-    );
-
-    this.geometry.setAttribute(
-      'uv',
-      new THREE.Float32BufferAttribute(
-        uvs,
-        2,
-      ),
-    );
-
-    this.geometry.setAttribute(
-      'color',
-      new THREE.Float32BufferAttribute(
-        colors,
-        4,
-      ),
-    );
-
-    this.geometry.setIndex(indices);
-    this.geometry.computeVertexNormals();
-    this.geometry.setDrawRange(0, Infinity);
-
-    if (positions.length > 0) {
-      this.geometry.computeBoundingSphere();
-    } else {
-      this.geometry.boundingSphere = null;
+  /** Grows the reusable vertex and index storage, preserving strips already written this rebuild. */
+  private reserveGeometry(vertexCount: number, indexCount: number): void {
+    if (vertexCount > this.vertexCapacity) {
+      const capacity = Math.max(vertexCount, Math.ceil(this.vertexCapacity * 1.5), 64);
+      const grow = (source: Float32Array, itemSize: number) => {
+        const next = new Float32Array(capacity * itemSize);
+        next.set(source.subarray(0, this.vertexCount * itemSize));
+        return next;
+      };
+      this.positionData = grow(this.positionData, 3);
+      this.normalData = grow(this.normalData, 3);
+      this.uvData = grow(this.uvData, 2);
+      this.colorData = grow(this.colorData, 4);
+      this.vertexCapacity = capacity;
+      this.attributesStale = true;
     }
+    if (indexCount > this.indexData.length) {
+      const next = new Uint32Array(Math.max(indexCount, Math.ceil(this.indexData.length * 1.5), 96));
+      next.set(this.indexData.subarray(0, this.indexCount));
+      this.indexData = next;
+      this.attributesStale = true;
+    }
+  }
+
+  /** Uploads the written range, replacing attributes only after storage grew or was emptied. */
+  private commitGeometry(): void {
+    if (this.attributesStale) {
+      this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positionData, 3));
+      this.geometry.setAttribute('normal', new THREE.BufferAttribute(this.normalData, 3));
+      this.geometry.setAttribute('uv', new THREE.BufferAttribute(this.uvData, 2));
+      this.geometry.setAttribute('color', new THREE.BufferAttribute(this.colorData, 4));
+      this.geometry.setIndex(new THREE.BufferAttribute(this.indexData, 1));
+      this.attributesStale = false;
+    } else {
+      const ranges: [string, number][] = [['position', 3], ['normal', 3], ['uv', 2], ['color', 4]];
+      for (const [name, itemSize] of ranges) {
+        const attribute = this.geometry.getAttribute(name) as THREE.BufferAttribute;
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(0, this.vertexCount * itemSize);
+        attribute.needsUpdate = true;
+      }
+      const index = this.geometry.index!;
+      index.clearUpdateRanges();
+      index.addUpdateRange(0, this.indexCount);
+      index.needsUpdate = true;
+    }
+    this.geometry.setDrawRange(0, this.indexCount);
+
+    // Bounds over written vertices only; storage beyond them holds stale strips.
+    const box = this.scratchBox.makeEmpty();
+    const data = this.positionData;
+    for (let i = 0; i < this.vertexCount * 3; i += 3) {
+      box.expandByPoint(this.scratchVertex.set(data[i], data[i + 1], data[i + 2]));
+    }
+    const sphere = this.geometry.boundingSphere ??= new THREE.Sphere();
+    box.getBoundingSphere(sphere);
   }
 
   private setEmptyGeometry(): void {
-    this.geometry.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute(
-        new Float32Array(12),
-        3,
-      ),
-    );
-
-    this.geometry.setAttribute(
-      'normal',
-      new THREE.Float32BufferAttribute(
-        new Float32Array([
-          0, 0, 1,
-          0, 0, 1,
-          0, 0, 1,
-          0, 0, 1,
-        ]),
-        3,
-      ),
-    );
-
-    this.geometry.setAttribute(
-      'uv',
-      new THREE.Float32BufferAttribute(
-        new Float32Array(8),
-        2,
-      ),
-    );
-
-    this.geometry.setAttribute(
-      'color',
-      new THREE.Float32BufferAttribute(
-        new Float32Array([
-          1, 1, 1, 0,
-          1, 1, 1, 0,
-          1, 1, 1, 0,
-          1, 1, 1, 0,
-        ]),
-        4,
-      ),
-    );
-
+    this.geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
+    this.geometry.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array([
+      0, 0, 1,
+      0, 0, 1,
+      0, 0, 1,
+      0, 0, 1,
+    ]), 3));
+    this.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(8), 2));
+    this.geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array([
+      1, 1, 1, 0,
+      1, 1, 1, 0,
+      1, 1, 1, 0,
+      1, 1, 1, 0,
+    ]), 4));
     this.geometry.setIndex([0, 1, 2, 1, 3, 2]);
     this.geometry.setDrawRange(0, 0);
-    this.geometry.boundingSphere = new THREE.Sphere(
-      new THREE.Vector3(),
-      0,
-    );
+    this.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0);
+    // The next non-empty strip must restore the reusable storage.
+    this.attributesStale = true;
   }
 
   private appendPathGeometry(
-    path: RenderPoint[],
+    positions: readonly THREE.Vector3[],
+    pointAt: (index: number) => RenderPoint,
     cameraPosition: THREE.Vector3,
-    positions: number[],
-    normals: number[],
-    uvs: number[],
-    colors: number[],
-    indices: number[],
   ): void {
-    if (path.length < 2) {
+    const count = positions.length;
+    if (count < 2) {
       return;
     }
 
-    const baseVertex = positions.length / 3;
-    const distances = new Array<number>(path.length);
-
+    const baseVertex = this.vertexCount;
+    this.reserveGeometry(baseVertex + count * 2, this.indexCount + (count - 1) * 6);
+    const distances = this.pathDistances;
+    distances.length = count;
     distances[0] = 0;
 
-    for (let i = 1; i < path.length; i++) {
-      distances[i] = distances[i - 1] + path[i].position.distanceTo(
-        path[i - 1].position,
-      );
+    for (let i = 1; i < count; i++) {
+      distances[i] = distances[i - 1] + positions[i].distanceTo(positions[i - 1]);
     }
 
-    const totalDistance = distances[distances.length - 1];
+    const totalDistance = distances[count - 1];
+    const tangent = this.scratchTangent;
+    const viewDirection = this.scratchView;
+    const side = this.scratchSide;
+    const previousSide = this.scratchPreviousSide;
+    const normal = this.scratchNormal;
+    const finalColor = this.scratchColor;
+    const lifetimeColor = this.scratchLifetimeColor;
+    const constantTrailColor = this.colorOverTrail instanceof THREE.Color ? this.colorOverTrail : undefined;
+    const constantWidthOverTrail = typeof this.widthOverTrail === 'number' ? this.widthOverTrail : undefined;
+    let hasPreviousSide = false;
+    let colorPoint: RenderPoint | undefined;
+    let widthPoint: RenderPoint | undefined;
+    let pointWidth = 0;
 
-    let previousSide: THREE.Vector3 | undefined;
-
-    for (let i = 0; i < path.length; i++) {
-      const point = path[i];
+    for (let i = 0; i < count; i++) {
+      const point = pointAt(i);
+      const position = positions[i];
       const trailT = totalDistance > 0 ? distances[i] / totalDistance : 0;
-      const tangent = this.getTangent(path, i);
+      this.getTangent(positions, i, tangent);
 
-      const viewDirection = cameraPosition.clone().sub(point.position);
+      viewDirection.subVectors(cameraPosition, position);
 
       if (viewDirection.lengthSq() > 0) {
         viewDirection.normalize();
@@ -733,149 +767,126 @@ class TrailRenderer extends Renderer {
         viewDirection.set(0, 0, 1);
       }
 
-      const side = new THREE.Vector3().crossVectors(tangent, viewDirection);
+      side.crossVectors(tangent, viewDirection);
 
       if (side.lengthSq() < 0.000001) {
-        if (previousSide) {
+        if (hasPreviousSide) {
           side.copy(previousSide);
         } else {
-          side.copy(this.getPerpendicular(tangent));
+          this.getPerpendicular(tangent, side);
         }
       }
 
       side.normalize();
 
-      if (previousSide && side.dot(previousSide) < 0) {
+      if (hasPreviousSide && side.dot(previousSide) < 0) {
         side.negate();
       }
 
-      previousSide = side.clone();
+      previousSide.copy(side);
+      hasPreviousSide = true;
 
-      const normal = new THREE.Vector3()
-        .crossVectors(side, tangent)
-        .normalize();
+      normal.crossVectors(side, tangent).normalize();
 
-      let width = evaluateDynamicNumber(
-        this.width,
-        point.particleTime,
-        point.particleId,
-      );
+      // Particle-mode points share one particle, so its lifetime values are evaluated once per strip.
+      if (point !== widthPoint) {
+        widthPoint = point;
+        pointWidth = evaluateDynamicNumber(this.width, point.particleTime, point.particleId);
+        if (this.sizeAffectsWidth) pointWidth *= point.particleSize;
+      }
 
-      width *= evaluateDynamicNumber(
+      const halfWidth = 0.5 * pointWidth * (constantWidthOverTrail ?? evaluateDynamicNumber(
         this.widthOverTrail,
         trailT,
         point.particleId,
-      );
+      ));
 
-      if (this.sizeAffectsWidth) {
-        width *= point.particleSize;
-      }
+      const vertex = (baseVertex + i * 2);
+      const p = vertex * 3;
+      const positionData = this.positionData;
+      positionData[p] = position.x - side.x * halfWidth;
+      positionData[p + 1] = position.y - side.y * halfWidth;
+      positionData[p + 2] = position.z - side.z * halfWidth;
+      positionData[p + 3] = position.x + side.x * halfWidth;
+      positionData[p + 4] = position.y + side.y * halfWidth;
+      positionData[p + 5] = position.z + side.z * halfWidth;
 
-      const halfWidth = width * 0.5;
-      const left = point.position
-        .clone()
-        .addScaledVector(side, -halfWidth);
-
-      const right = point.position
-        .clone()
-        .addScaledVector(side, halfWidth);
-
-      positions.push(
-        left.x,
-        left.y,
-        left.z,
-
-        right.x,
-        right.y,
-        right.z,
-      );
-
-      normals.push(
-        normal.x,
-        normal.y,
-        normal.z,
-
-        normal.x,
-        normal.y,
-        normal.z,
-      );
+      const normalData = this.normalData;
+      normalData[p] = normalData[p + 3] = normal.x;
+      normalData[p + 1] = normalData[p + 4] = normal.y;
+      normalData[p + 2] = normalData[p + 5] = normal.z;
 
       const u = this.getTextureU(
         i,
-        path.length,
+        count,
         distances[i],
         totalDistance,
       );
 
       // Warp only the longitudinal texture coordinate; both sides retain the same U and unchanged V.
       const stretchedU = this.textureStretch(u, distances[i], totalDistance);
-      uvs.push(stretchedU, 0, stretchedU, 1);
+      const uv = vertex * 2;
+      this.uvData[uv] = stretchedU;
+      this.uvData[uv + 1] = 0;
+      this.uvData[uv + 2] = stretchedU;
+      this.uvData[uv + 3] = 1;
 
-      const lifetimeColor = evaluateDynamicColor(
-        this.colorOverLifetime,
-        point.particleTime,
-        point.particleId,
-      ).clone();
-
-      const trailColor = evaluateDynamicColor(
-        this.colorOverTrail,
-        trailT,
-        point.particleId,
-      ).clone();
-
-      const finalColor = lifetimeColor.multiply(trailColor);
-
-      if (this.inheritParticleColor) {
-        finalColor.multiply(
-          point.particleColor,
-        );
+      if (point !== colorPoint) {
+        colorPoint = point;
+        lifetimeColor.copy(evaluateDynamicColor(this.colorOverLifetime, point.particleTime, point.particleId));
+        if (this.inheritParticleColor) lifetimeColor.multiply(point.particleColor);
       }
 
-      const alpha = this.inheritParticleColor ? point.particleAlpha : 1;
-
-      colors.push(
-        finalColor.r,
-        finalColor.g,
-        finalColor.b,
-        alpha,
-
-        finalColor.r,
-        finalColor.g,
-        finalColor.b,
-        alpha,
+      finalColor.copy(lifetimeColor).multiply(
+        constantTrailColor ?? evaluateDynamicColor(this.colorOverTrail, trailT, point.particleId),
       );
+
+      const alpha = this.inheritParticleColor ? point.particleAlpha : 1;
+      const c = vertex * 4;
+      const colorData = this.colorData;
+      colorData[c] = colorData[c + 4] = finalColor.r;
+      colorData[c + 1] = colorData[c + 5] = finalColor.g;
+      colorData[c + 2] = colorData[c + 6] = finalColor.b;
+      colorData[c + 3] = colorData[c + 7] = alpha;
     }
 
     // Build tris
-    for (let i = 0; i < path.length - 1; i++) {
+    const indexData = this.indexData;
+    let index = this.indexCount;
+    for (let i = 0; i < count - 1; i++) {
       const a = baseVertex + i * 2;
       const b = a + 1;
       const c = a + 2;
       const d = a + 3;
 
-      indices.push(a, b, c, b, d, c);
+      indexData[index++] = a;
+      indexData[index++] = b;
+      indexData[index++] = c;
+      indexData[index++] = b;
+      indexData[index++] = d;
+      indexData[index++] = c;
     }
+    this.indexCount = index;
+    this.vertexCount = baseVertex + count * 2;
   }
 
-  private getTangent(path: RenderPoint[], index: number): THREE.Vector3 {
-    const tangent = new THREE.Vector3();
-
+  private getTangent(path: readonly THREE.Vector3[], index: number, tangent: THREE.Vector3): THREE.Vector3 {
     if (index === 0) {
       tangent.subVectors(
-        path[1].position,
-        path[0].position,
+        path[1],
+        path[0],
       );
     } else if (
       index === path.length - 1
     ) {
       tangent.subVectors(
-        path[index].position,
-        path[index - 1].position,
+        path[index],
+        path[index - 1],
       );
     } else {
       tangent.subVectors(
-        path[index + 1].position,
-        path[index - 1].position,
+        path[index + 1],
+        path[index - 1],
       );
     }
 
@@ -886,15 +897,15 @@ class TrailRenderer extends Renderer {
     if (tangent.lengthSq() < 0.000001) {
       if (index > 0) {
         tangent.subVectors(
-          path[index].position,
-          path[index - 1].position,
+          path[index],
+          path[index - 1],
         );
       }
 
       if (tangent.lengthSq() < 0.000001 && index < path.length - 1) {
         tangent.subVectors(
-          path[index + 1].position,
-          path[index].position,
+          path[index + 1],
+          path[index],
         );
       }
     }
@@ -906,12 +917,12 @@ class TrailRenderer extends Renderer {
     return tangent.normalize();
   }
 
-  private getPerpendicular(tangent: THREE.Vector3): THREE.Vector3 {
+  private getPerpendicular(tangent: THREE.Vector3, target: THREE.Vector3): THREE.Vector3 {
     const reference = Math.abs(tangent.z) < 0.9
-      ? new THREE.Vector3(0, 0, 1)
-      : new THREE.Vector3(0, 1, 0);
+      ? this.scratchReference.set(0, 0, 1)
+      : this.scratchReference.set(0, 1, 0);
 
-    return new THREE.Vector3()
+    return target
       .crossVectors(
         tangent,
         reference,

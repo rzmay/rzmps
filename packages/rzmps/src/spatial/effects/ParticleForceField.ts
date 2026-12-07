@@ -38,8 +38,11 @@ type SphereGeometryArgs = ConstructorParameters<typeof THREE.SphereGeometry>;
 type ConeGeometryArgs = ConstructorParameters<typeof THREE.ConeGeometry>;
 type TorusGeometryArgs = ConstructorParameters<typeof THREE.TorusGeometry>;
 
+const identityFalloff = (falloff: number): number => falloff;
+
 /** Scene-space force modifier combining direction, attraction, rotation, and drag with delta-time scaling. */
 class ParticleForceField extends SpatialEffect {
+  /** @deprecated Primitive-shape batch; force fields now evaluate their geometry. Retained for custom use. */
   static readonly GPU_SPATIAL_TYPE: GPUSpatialEffectType = {
     key: 'rzmps.particle-force-field.v1',
     parameterLayout: {
@@ -369,28 +372,8 @@ class ParticleForceField extends SpatialEffect {
     this.rotationAttraction = options.rotationAttraction;
     this.drag = options.drag;
     this.multiplier = options.multiplier ?? this.multiplier;
-    this.radialFalloffEasing = options.radialFalloffEasing ?? ((falloff: number) => falloff);
+    this.radialFalloffEasing = options.radialFalloffEasing ?? identityFalloff;
     this.radialFalloff = options.radialFalloff ?? Boolean(options.radialFalloffEasing);
-    if (
-      this.supportsParameterizedGPUInfluence
-      && this.canBatchGPUInfluence()
-      && this.canUseStaticGPUSpatialType()
-    ) {
-      this.gpuSpatialType = ParticleForceField.GPU_SPATIAL_TYPE;
-      this.writeGPUParameters = (target, offset, system) => {
-        this.writeStaticGPUParameters(target, offset, system);
-      };
-    }
-  }
-
-  private canUseStaticGPUSpatialType(): boolean {
-    return (this.direction === undefined || this.direction instanceof THREE.Vector3)
-      && (this.gravity === undefined || typeof this.gravity === 'number')
-      && (this.rotationSpeed === undefined || typeof this.rotationSpeed === 'number')
-      && (this.rotationAttraction === undefined || typeof this.rotationAttraction === 'number')
-      && (this.drag === undefined || typeof this.drag === 'number')
-      && typeof this.multiplier === 'number'
-      && !this.radialFalloff;
   }
 
   writeStaticGPUParameters(target: Float32Array, offset: number, system: ParticleSystem): void {
@@ -435,8 +418,10 @@ class ParticleForceField extends SpatialEffect {
     deltaTime: number,
     particleSystem: ParticleSystem,
   ): void {
+    const strength = this.getAcceptedStrength(particle, particleSystem);
+    if (strength <= 0) return;
     const multiplier = evaluateDynamicNumber(this.multiplier, particle.time, particle.id);
-    const force = this.getForce(particle, particleSystem);
+    const force = this.computeForce(particle, particleSystem, strength);
     const mass = Number.isFinite(particle.mass) && particle.mass > 0
       ? particle.mass
       : 1;
@@ -444,12 +429,20 @@ class ParticleForceField extends SpatialEffect {
     particle.velocity.addScaledVector(force, (multiplier * deltaTime) / mass);
   }
 
+  /** Force before multiplier, mass, and delta time, scaled by the effect's tags, test, and feather. */
   getForce(particle: Particle, particleSystem?: ParticleSystem): THREE.Vector3 {
     this.updateWorldMatrix(true, false);
+    const strength = this.getParticleStrength(particle, particleSystem);
+    if (strength <= 0) return new THREE.Vector3();
+    return this.computeForce(particle, particleSystem, strength);
+  }
 
+  private computeForce(
+    particle: Particle,
+    particleSystem: ParticleSystem | undefined,
+    strength: number,
+  ): THREE.Vector3 {
     const position = getParticleWorldPosition(particle, particleSystem);
-
-    if (!this.containsWorldPosition(position)) return new THREE.Vector3();
 
     const { time } = particle;
     const force = new THREE.Vector3();
@@ -500,7 +493,7 @@ class ParticleForceField extends SpatialEffect {
       force.addScaledVector(velocity, -evaluateDynamicNumber(this.drag, time));
     }
 
-    if (this.radialFalloff) force.multiplyScalar(this.getFalloff(position));
+    force.multiplyScalar(this.radialFalloff ? strength * this.getFalloff(position) : strength);
 
     if (particleSystem && particleSystem.simulationSpace !== 'world') {
       force.applyQuaternion(this._inverseWorldQuaternion);
@@ -524,45 +517,25 @@ class ParticleForceField extends SpatialEffect {
     return this._particleWorldVelocity;
   }
 
-  private getFalloffGPU(
-    particle: GPUParticleLike,
-  ): Node<'float'> {
-    const bounds = this.getLocalBounds();
-    const size = bounds.getSize(new THREE.Vector3());
-    const radius = size.length() * 0.5;
-
-    if (radius <= 0) return float(0);
-
+  private getFalloffGPU(particle: GPUParticleLike): Node<'float'> {
     const localPosition = this.getGPUParticleLocalPosition(particle);
-    const ratio = localPosition.length().div(float(radius)).clamp(0, 1);
-
-    return this.inverted
-      ? ratio as Node<'float'>
-      : float(1).sub(ratio) as Node<'float'>;
+    const depth = this.sampleSurfaceGPU(localPosition).distance.negate().max(0);
+    const total = depth.add(localPosition.length());
+    const falloff = total.greaterThan(0).select(depth.div(total.max(Number.EPSILON)), float(1)) as Node<'float'>;
+    const oriented = this.inverted ? float(1).sub(falloff) as Node<'float'> : falloff;
+    return this.radialFalloffEasing === identityFalloff ? oriented : this.easeGPU(this.radialFalloffEasing, oriented);
   }
 
+  /**
+   * One at the local origin and zero at the surface, along the ray from the origin: depth / (depth + radius),
+   * where depth is the distance inside the surface. Inverted effects use the complement.
+   */
   private getFalloff(position: THREE.Vector3): number {
     const localPosition = this.worldToLocal(position.clone());
-
-    if (!this.geometry.boundingBox) {
-      this.geometry.computeBoundingBox();
-    }
-
-    const size = new THREE.Vector3();
-
-    this.geometry.boundingBox?.getSize(size);
-
-    const radius = size.length() * 0.5;
-
-    if (radius <= 0) return 0;
-
-    const ratio = localPosition.length() / radius;
-
-    const falloff = this.inverted
-      ? Math.min(Math.max(ratio, 0), 1)
-      : 1 - Math.min(ratio, 1);
-
-    return this.radialFalloffEasing(falloff);
+    const depth = Math.max(-this.getLocalSignedDistance(localPosition), 0);
+    const total = depth + localPosition.length();
+    const falloff = total > 0 ? depth / total : 1;
+    return this.radialFalloffEasing(this.inverted ? 1 - falloff : falloff);
   }
 }
 

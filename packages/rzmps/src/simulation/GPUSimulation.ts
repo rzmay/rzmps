@@ -310,7 +310,7 @@ export default class GPUSimulation {
 
   readonly _gpuParticleSlotGenerations: number[] = [];
 
-  readonly _gpuParticleSlotIdentities = new Map<string, GPUSlotIdentity>();
+  readonly _gpuParticleSlotIdentities = new Map<number, GPUSlotIdentity>();
 
   readonly _gpuTagRegistry = new Map<Tag, number>();
 
@@ -327,10 +327,6 @@ export default class GPUSimulation {
   _gpuCPUMirrorStale = false;
 
   readonly _gpuDirtyParticleSlots = new Set<number>();
-
-  _gpuDebugFrame = 0;
-
-  _gpuDebugActiveFrame: number | undefined;
 
   _gpuPipelineBuildCount = 0;
 
@@ -442,32 +438,10 @@ export default class GPUSimulation {
     const lifecycleGeneration = this._gpuLifecycleGeneration;
     const gpuSpatialEffects = spatialEffects.filter(spatialEffect => spatialEffect.supportsGPU);
 
-    const debugFrame = this._beginGPUDebugFrame(modules);
     const hasPendingReadback = this._gpuReadbackPending;
     const stagedEmission = this.system.emissionRuntime._stagingBirths;
-    const preserveGPUState = stagedEmission || hasPendingReadback || this._gpuCPUMirrorStale;
-
-    if (preserveGPUState) {
-      this._logGPUDebug('CPU mirror stale; preserving GPU state', {
-        inFlight: this._gpuReadbacksInFlight,
-        particleCount: this.system.particles.length,
-        gpuCount: this._gpuBuffers?.count,
-        sample: this._sampleGPUParticles(this.system.particles),
-      });
-    } else {
-      this._logGPUDebug('before restore', {
-        particleCount: this.system.particles.length,
-        sample: this._sampleGPUParticles(this.system.particles),
-      });
-      this.system.particles.forEach(particle => {
-        if (particle.alive) particle.restore();
-      });
-      this._markExpiredGPUParticleSlots();
-      this._logGPUDebug('after restore + death sync', {
-        particleCount: this.system.particles.length,
-        sample: this._sampleGPUParticles(this.system.particles),
-      });
-    }
+    // While the CPU mirror is stale, its lifetimes lag the GPU and cannot mark slots as expired.
+    if (!stagedEmission && !hasPendingReadback && !this._gpuCPUMirrorStale) this._markExpiredGPUParticleSlots();
 
     this._isGPUProcessingActive = true;
 
@@ -475,10 +449,6 @@ export default class GPUSimulation {
     modules.forEach(module => {
       const end = module.benchmarks.begin('prepare');
       try { module.prepare(module.executionContext!); } finally { end?.(); }
-    });
-
-    this._logGPUDebug('prepared modules', {
-      modifiers: this._describeGPUModules(modules),
     });
 
     const gpuNativeEmission = this.execution.nativeEmission();
@@ -491,26 +461,16 @@ export default class GPUSimulation {
         particle => this._getParticleGPUTagMask(particle),
         (particle, index) => this._getGPUParticleSlotGeneration(particle, index),
       );
-    } else if (preserveGPUState) {
-      this._uploadDirtyGPUParticleSlots(this._gpuBuffers);
     } else {
-      this._gpuBuffers.upload(
-        this.system.particles,
-        particle => this._getParticleGPUTagMask(particle),
-        (particle, index) => this._getGPUParticleSlotGeneration(particle, index),
-      );
+      // GPU state is authoritative. CPU-originated changes (additions, kills, expirations, LOD removal)
+      // are tracked as dirty slots; re-uploading the delayed readback mirror would rewind the GPU.
+      this._uploadDirtyGPUParticleSlots(this._gpuBuffers);
     }
     if (gpuNativeEmission || stagedEmission) {
       this._gpuBuffers.ensureCount(this._gpuBuffers.capacity);
     }
-    const mainBufferInitialization = this._gpuBuffers.initialize(sceneRenderer);
+    this._gpuBuffers.initialize(sceneRenderer);
     if (gpuNativeEmission || stagedEmission) this.updateParticleCapacity(sceneRenderer, modules, spatialEffects);
-    this._logGPUDebug('uploaded main buffer', {
-      count: this._gpuBuffers.count,
-      capacity: this._gpuBuffers.capacity,
-      initialization: mainBufferInitialization,
-      sample: this._sampleGPUParticles(this.system.particles),
-    });
 
     const lodBuffers = this._gpuBuffers;
     if (
@@ -637,10 +597,6 @@ export default class GPUSimulation {
 
     const fusedPermanentModifiers = this._computeGPUCollisionAndModifierPhases(context, permanentPreMovementModifiers);
 
-    this._logGPUDebug('phase: fused simulation', {
-      permanent: this._describeGPUModifiers(fusedPermanentModifiers),
-      transientPreMovement: this._describeGPUModifiers(transientPreMovementModifiers),
-    });
     this._computeGPUSimulationPhase(context, fusedPermanentModifiers, transientPreMovementModifiers,
       modules.filter(module => module.finalizeGPU !== Module.prototype.finalizeGPU)
         .sort((a, b) => a.priority - b.priority));
@@ -659,34 +615,16 @@ export default class GPUSimulation {
     const readbackStart = performance.now();
     let cpuMirrorUpdate: Promise<void> | undefined;
 
+    this._gpuCPUMirrorStale = true;
     if (shouldRequestReadback) {
       this._gpuReadbacksInFlight += 1;
       this._gpuReadbackPending = true;
-      this._gpuCPUMirrorStale = true;
       this._gpuReadbackSequence = readbackSequence;
       this._lastGPUReadbackRequestTime = readbackStart;
-      this._logGPUDebug('readback requested', {
-        readbackSequence,
-        readbackSource: 'main',
-        readbackParticleCount: readbackParticles.length,
-        readbackRate: GlobalSettings.GPU_READBACK_RATE,
-        sample: this._sampleGPUParticles(readbackParticles),
-      });
       cpuMirrorUpdate = this._gpuBuffers.readback(sceneRenderer, readbackParticles);
-    } else {
-      this._gpuCPUMirrorStale = true;
-      this._logGPUDebug('readback skipped', {
-        reason: hasPendingReadback ? 'pending' : 'rate limit',
-        readbackRate: GlobalSettings.GPU_READBACK_RATE,
-        particleCount: this.system.particles.length,
-        gpuCount: this._gpuBuffers.count,
-      });
     }
 
-    if (this.execution.skipRender()) {
-      this._endGPUDebugFrame(debugFrame);
-      return;
-    }
+    if (this.execution.skipRender()) return;
 
     const cpuInputRenderers = this.system.renderers.filter(renderer => !renderer.supportsGPUInput);
     const gpuInputRenderers = this.system.renderers.filter(renderer => renderer.supportsGPUInput);
@@ -701,19 +639,8 @@ export default class GPUSimulation {
       }
 
       this._gpuRenderOutputBuffers.ensureCount(this._gpuBuffers.count);
-      const renderOutputInitialization = this._gpuRenderOutputBuffers.initialize(sceneRenderer);
-
-      this._logGPUDebug('phase: compact render-time output', {
-        initialization: renderOutputInitialization,
-        modifiers: this._describeGPUModifiers(renderModifiers),
-      });
-
+      this._gpuRenderOutputBuffers.initialize(sceneRenderer);
       this._computeGPURenderOutputPhase(this._gpuBuffers, this._gpuRenderOutputBuffers, renderModifiers, context);
-    } else {
-      this._logGPUDebug('phase: render-time transient skipped on GPU', {
-        reason: needsRenderModifiers ? 'no GPU-input renderers' : 'no render-time modifiers',
-        modifiers: this._describeGPUModifiers(renderModifiers),
-      });
     }
 
     const gpuRenderBuffers = needsCompactRenderBuffer ? this._gpuRenderOutputBuffers : this._gpuBuffers;
@@ -734,22 +661,12 @@ export default class GPUSimulation {
       });
     }
 
-    this._logGPUDebug('renderer handoff', {
-      gpuRenderers: gpuInputRenderers.map(renderer => renderer.constructor.name),
-      cpuRenderers: cpuInputRenderers.map(renderer => renderer.constructor.name),
-      gpuRenderBuffer: needsCompactRenderBuffer ? 'compact render output buffer' : 'main buffer',
-      cpuRenderBuffer: 'main buffer',
-    });
-
     this.lastRenderBuffers = gpuRenderBuffers;
     gpuInputRenderers.forEach(renderer => {
       renderer.updateGPU(gpuRenderBuffers!, this.system, this.execution.deltaTime());
     });
 
-    if (!shouldRequestReadback || !cpuMirrorUpdate) {
-      this._endGPUDebugFrame(debugFrame);
-      return;
-    }
+    if (!shouldRequestReadback || !cpuMirrorUpdate) return;
 
     void (async () => {
       try {
@@ -758,69 +675,26 @@ export default class GPUSimulation {
 
         this._gpuReadbacksInFlight = Math.max(0, this._gpuReadbacksInFlight - 1);
         this._gpuReadbackPending = this._gpuReadbacksInFlight > 0;
-        this._logGPUDebug('readback resolved', {
-          readbackSequence,
-          durationMs: Number((performance.now() - readbackStart).toFixed(2)),
-          sample: this._sampleGPUParticles(readbackParticles),
-        });
 
-        if (readbackSequence <= this._latestAppliedGPUReadbackSequence) {
-          this._logGPUDebug('readback ignored: stale sequence', {
-            readbackSequence,
-            latestAppliedReadbackSequence: this._latestAppliedGPUReadbackSequence,
-          });
-          this._endGPUDebugFrame(debugFrame);
-          return;
-        }
+        if (readbackSequence <= this._latestAppliedGPUReadbackSequence) return;
 
         this._latestAppliedGPUReadbackSequence = readbackSequence;
         this._gpuCPUMirrorStale = this._gpuReadbackPending;
         this._applyGPUReadbackDeaths(readbackParticles, readbackWasAlive);
 
         const renderParticles = readbackParticles.filter(particle => particle.alive);
-
-        if (readbackSequence < this._latestAppliedGPUReadbackSequence) {
-          this._logGPUDebug('render readback ignored: stale sequence', {
-            readbackSequence,
-            latestAppliedReadbackSequence: this._latestAppliedGPUReadbackSequence,
-          });
-          this._endGPUDebugFrame(debugFrame);
-          return;
-        }
-
-        if (cpuInputRenderers.length > 0) {
-          this._logGPUDebug('cpu renderer readback resolved', {
-            readbackSequence,
-            sample: this._sampleGPUParticles(renderParticles),
-          });
-
-          cpuInputRenderers.forEach(renderer => {
-            renderer.update(renderParticles, this.system, this.execution.deltaTime());
-          });
-        } else {
-          this._logGPUDebug('cpu renderer readback skipped', {
-            reason: 'no CPU-input renderers',
-          });
-        }
-
-        this._endGPUDebugFrame(debugFrame);
-      } catch (error) {
+        cpuInputRenderers.forEach(renderer => {
+          renderer.update(renderParticles, this.system, this.execution.deltaTime());
+        });
+      } catch {
         if (lifecycleGeneration !== this._gpuLifecycleGeneration) return;
         this._gpuReadbacksInFlight = Math.max(0, this._gpuReadbacksInFlight - 1);
         this._gpuReadbackPending = this._gpuReadbacksInFlight > 0;
-        this._logGPUDebug('readback failed', {
-          readbackSequence,
-          error,
-          errorMessage: error instanceof Error ? error.message : String(error),
-          sample: this._sampleGPUParticles(this.system.particles),
-        });
 
         const renderParticles = this.system.particles.filter(particle => particle.alive);
         cpuInputRenderers.forEach(renderer => {
           renderer.update(renderParticles, this.system, this.execution.deltaTime());
         });
-
-        this._endGPUDebugFrame(debugFrame);
       }
     })();
   }
@@ -2587,135 +2461,6 @@ export default class GPUSimulation {
     modifyWithFeatherGPU(effect, particle, strength, modify);
   }
 
-  _beginGPUDebugFrame(modules: Module[]): number | undefined {
-    this._gpuDebugFrame += 1;
-
-    if (!this._isGPUDebugEnabled()) return undefined;
-
-    const interval = Math.max(1, this.system.gpuDebugInterval || GlobalSettings.GPU_DEBUG_INTERVAL);
-    if (this._gpuDebugFrame % interval !== 0) return undefined;
-
-    this._gpuDebugActiveFrame = this._gpuDebugFrame;
-    this._logGPUDebug('begin', {
-      deltaTime: this.execution.deltaTime(),
-      particleCount: this.system.particles.length,
-      renderer: this.system.sceneRenderer?.constructor.name,
-      modules: this._describeGPUModules(modules),
-      tagRegistry: Array.from(this._gpuTagRegistry.entries()),
-      tagOverflow: this._gpuTagOverflow,
-    });
-
-    return this._gpuDebugFrame;
-  }
-
-  _endGPUDebugFrame(frame: number | undefined): void {
-    if (frame === undefined) return;
-
-    this._logGPUDebug('end', {
-      particleCount: this.system.particles.length,
-      sample: this._sampleGPUParticles(this.system.particles),
-    });
-
-    if (this._gpuDebugActiveFrame === frame) {
-      this._gpuDebugActiveFrame = undefined;
-    }
-  }
-
-  _isGPUDebugEnabled(): boolean {
-    return this.system.gpuDebug || GlobalSettings.GPU_DEBUG;
-  }
-
-  _logGPUDebug(message: string, data?: unknown): void {
-    if (this._gpuDebugActiveFrame === undefined) return;
-
-    const prefix = `[RZMPS GPU frame ${this._gpuDebugActiveFrame}] ${message}`;
-    if (data === undefined) {
-      console.debug(prefix);
-      return;
-    }
-
-    console.debug(prefix, data);
-  }
-
-  _describeGPUModules(modules: Module[]): Array<{
-    name: string;
-    priority: number;
-    tags?: Tag[];
-    supportsGPU: boolean;
-  }> {
-    return modules.map(module => ({
-      name: module.constructor.name,
-      priority: module.priority,
-      tags: module.tags ? [...module.tags] : undefined,
-      supportsGPU: module.supportsGPU,
-    }));
-  }
-
-  _describeGPUModifiers(modifiers: Array<Module | SpatialEffect>): Array<{
-    name: string;
-    priority: number;
-    tags?: Tag[];
-    supportsGPU: boolean;
-    type: 'module' | 'spatialEffect';
-  }> {
-    return modifiers.map(modifier => ({
-      name: modifier.constructor.name,
-      priority: modifier.priority,
-      tags: modifier.tags ? [...modifier.tags] : undefined,
-      supportsGPU: modifier.supportsGPU,
-      type: modifier instanceof Module ? 'module' : 'spatialEffect',
-    }));
-  }
-
-  _sampleGPUParticles(particles: Particle[]): Array<{
-    index: number;
-    id: string;
-    alive: boolean;
-    tags?: Tag[];
-    tagMask: number;
-    time: number;
-    realtime: number;
-    lifetime: number;
-    position: number[];
-    rotation: number[];
-    scale: number[];
-    velocity: number[];
-    angularVelocity: number[];
-    scalarVelocity: number[];
-    speed: number;
-    alpha: number;
-    distortionStrength: number;
-  }> {
-    return particles.slice(0, 3).map((particle, index) => ({
-      index,
-      id: particle.id,
-      alive: particle.alive,
-      tags: particle.tags ? [...particle.tags] : undefined,
-      tagMask: this._getParticleGPUTagMask(particle),
-      time: this._debugNumber(particle.time),
-      realtime: this._debugNumber(particle.realtime),
-      lifetime: this._debugNumber(particle.lifetime),
-      position: this._debugVector(particle.position),
-      rotation: this._debugVector(particle.rotation),
-      scale: this._debugVector(particle.scale),
-      velocity: this._debugVector(particle.velocity),
-      angularVelocity: this._debugVector(particle.angularVelocity),
-      scalarVelocity: this._debugVector(particle.scalarVelocity),
-      speed: this._debugNumber(particle.speed),
-      alpha: this._debugNumber(particle.alpha),
-      distortionStrength: this._debugNumber(particle.distortionStrength),
-    }));
-  }
-
-  _debugVector(vector: THREE.Vector3): number[] {
-    return [this._debugNumber(vector.x), this._debugNumber(vector.y), this._debugNumber(vector.z)];
-  }
-
-  _debugNumber(value: number): number {
-    if (!Number.isFinite(value)) return value;
-    return Number(value.toFixed(4));
-  }
-
   _prepareGPUTagRegistry(modules: Module[], spatialEffects: SpatialEffect[] = []): void {
     this._gpuTagRegistry.clear();
     this._gpuTagOverflow = false;
@@ -3312,8 +3057,9 @@ export default class GPUSimulation {
     return identity?.particle;
   }
 
-  _getGPUParticleSlotKey(slot: number, generation: number): string {
-    return `${slot}:${generation}`;
+  /** Generations are uint32 and slots stay far below 2^21, so the key is an exact integer. */
+  _getGPUParticleSlotKey(slot: number, generation: number): number {
+    return slot * 0x100000000 + generation;
   }
 
   _uploadDirtyGPUParticleSlots(buffer: GPUParticleBufferState): void {
@@ -3521,7 +3267,6 @@ export default class GPUSimulation {
       lifecycle: () => this._gpuLifecycleGeneration,
       identity: (slot: number, generation: number) => this._getGPUParticleIdentity(slot, generation),
       tags: (mask: number) => this._getGPUTagsFromMask(mask),
-      debug: (message: string, data: unknown) => this._logGPUDebug(message, data),
       deliver: (event: GPUEventReadbackBatch['events'][number]) => {
         if (event.type === GPUEventType.Death) {
           this._dispatchGPUDeathEvent(event.slot, event.generation, event.particle);

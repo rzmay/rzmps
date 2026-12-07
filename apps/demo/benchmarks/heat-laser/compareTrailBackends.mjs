@@ -136,7 +136,7 @@ try {
         gpuTime: summarize(gpu.filter(row => row.elapsed >= 1500).map(row => row.totalGPUms)),
         queueCompletion: summarize(completions.filter(row => row.elapsed >= 1500).map(row => row.ms)),
         updates: updates.length, reads: reads.length, readback: trailOwner.gpuSelectiveReadbackStats,
-        vertices: trail.geometry.getAttribute('position').count, errors: window.laser.errors,
+        vertices: trail.renderedVertexCount, errors: window.laser.errors,
         raw: { frames, reads, updates, gpu, completions } };
       system.destroy(); await renderer.backend.device.queue.onSubmittedWorkDone(); renderer.dispose();
       return result;

@@ -49,6 +49,7 @@ test('heat laser floor/wall emissions, occupancy and focused stage timings', { t
       };
       const timer = renderer.backend.device.features.has('timestamp-query')
         ? passTimer(renderer.backend.device, renderer.backend, () => stage) : null;
+      const floorBounds = new THREE.Box3().setFromObject(scene.userData.wallAndSphere.floor);
       const initialize = debris.initializeParticle.bind(debris);
       debris.initializeParticle = (...args) => { born++; return initialize(...args); };
       const unsubscribe = system.onEvent('collision', () => { collisions++; });
@@ -80,7 +81,10 @@ test('heat laser floor/wall emissions, occupancy and focused stage timings', { t
           if (frame % 30 === 0 || frame === 239) {
             const samples = await debris.selectiveReadback(Infinity, ['position', 'velocity']);
             debrisParticles = samples.filter(sample => sample.valid).map(sample => sample.particle);
-            belowFloor += debrisParticles.filter(particle => particle.position.y < -0.1).length;
+            // Fragments that leave the floor's footprint may legitimately fall past its edge.
+            belowFloor += debrisParticles.filter(({ position }) => position.y < -0.1
+              && position.x > floorBounds.min.x && position.x < floorBounds.max.x
+              && position.z > floorBounds.min.z && position.z < floorBounds.max.z).length;
           }
         }
         const counters = await gasSystem.gpuSimulation._gpuAllocationBuffer.readback(renderer);

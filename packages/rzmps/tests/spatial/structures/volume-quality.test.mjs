@@ -95,3 +95,12 @@ fluid.synchronizeGridBounds({ autoExpand: false, cubicBounds: false, centeredAtO
   setBounds: () => { adopted = true; },
 }, {});
 assert(adopted, 'a deferred quality tier must be applied even when rectangular bounds are unchanged');
+
+// A rejected quality range must not be partially applied; the grid keeps its previous valid limits.
+const limited = resolve(new Vector3(4, 4, 4), { minVolumeQuality: 8, maxVolumeQuality: 16 });
+assert.throws(() => limited.setOptions({ minVolumeQuality: 32 }), RangeError);
+assert.equal(limited.minVolumeQuality, 8);
+assert.equal(limited.maxVolumeQuality, 16);
+limited.setOptions({ minVolumeQuality: 16, maxVolumeQuality: 32 });
+assert.equal(limited.minVolumeQuality, 16);
+assert.equal(limited.maxVolumeQuality, 32);

@@ -64,11 +64,16 @@ test('compact liquid matches dense execution and invalidates cached solids on mo
               .filter(({ particle }) => particle.alive)
               .flatMap(({ particle }) => [...particle.position.toArray(), ...particle.velocity.toArray()]));
           }
-          const pressure = new Float32Array(await renderer.getArrayBufferAsync(flip.pressureCurrentAttribute));
-          const n = flip.resolution;
+          // Pressure storage is sparse and the domain rectangular: sample the cloud's original
+          // world region through the brick directory rather than by dense cube indices.
+          const { readField, cellCenters } = window.debugFluid;
+          const pressure = await readField(flip.pressureCurrentAttribute, 1), center = cellCenters(flip);
           let retiredPressure = 0;
-          for (let z = 56; z < 72; z++) for (let y = 56; y < 72; y++) for (let x = 56; x < 72; x++) {
-            retiredPressure = Math.max(retiredPressure, Math.abs(pressure[x + n * (y + n * z)]));
+          for (let index = 0; index < pressure.length; index++) {
+            const [x, y, z] = center(index);
+            if (Math.abs(x) < 0.35 && Math.abs(z) < 0.35 && y > -0.35 && y < 0.4) {
+              retiredPressure = Math.max(retiredPressure, Math.abs(pressure[index]));
+            }
           }
           const bricks = new Uint32Array(await renderer.getArrayBufferAsync(flip.workGrid.diagnosticsAttribute));
           let solidDispatches = 0;
@@ -106,7 +111,8 @@ test('compact liquid matches dense execution and invalidates cached solids on mo
       }
       assert.equal(compact.stationary, 0);
       assert.equal(compact.moving, 1);
-      assert.equal(compact.stopped, 0);
+      // The first stationary frame after motion rebuilds once to clear the wall velocities it baked.
+      assert.equal(compact.stopped, 1);
       assert.equal(compact.retiredPressure, 0, 'retired bricks must not retain pressure');
       assert.equal(dense.stationary, 2, 'reference path must recompute solids');
       console.log('Active liquid bricks:', compact.active, '/', compact.total);

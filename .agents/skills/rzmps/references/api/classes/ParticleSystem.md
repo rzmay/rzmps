@@ -94,26 +94,6 @@ endBehavior: EndBehavior;
 
 ***
 
-<a id="gpudebug"></a>
-
-### gpuDebug
-
-```ts
-gpuDebug: boolean;
-```
-
-***
-
-<a id="gpudebuginterval"></a>
-
-### gpuDebugInterval
-
-```ts
-gpuDebugInterval: number;
-```
-
-***
-
 <a id="gravity"></a>
 
 ### gravity

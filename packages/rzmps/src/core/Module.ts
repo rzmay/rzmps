@@ -10,6 +10,7 @@ import type { StrictMultiple } from '../types/multiple.types';
 import acceptMultiple from '../utils/acceptMultiple';
 import tagsIntersect from './tags/tagsIntersect';
 import SpatialEffect from '../spatial/effects/SpatialEffect';
+import { getSceneSpatialEffects } from '../spatial/effects/sceneSpatialEffects';
 import SpatialEffectCollection, { type SpatialEffectRequirement } from '../spatial/effects/SpatialEffectCollection';
 export type { SpatialEffectConstructor, SpatialEffectRequirement } from '../spatial/effects/SpatialEffectCollection';
 import Priority from '../enums/Priority';
@@ -383,9 +384,9 @@ export default class Module extends EventReceiver {
     if (Array.isArray(this.explicitSpatialEffects)) {
       for (const effect of this.explicitSpatialEffects) if (matches(effect)) include(effect);
     } else if (requirements.length) {
-      particleSystem.scene?.traverse(object => {
-        if (object instanceof SpatialEffect && matches(object)) include(object);
-      });
+      if (particleSystem.scene) {
+        for (const effect of getSceneSpatialEffects(particleSystem.scene)) if (matches(effect)) include(effect);
+      }
     }
     this.collectedSpatialEffects.replace(effects, requirements);
   }

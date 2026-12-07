@@ -261,6 +261,35 @@ assert.equal(typeof SpatialEffectHelper, 'function');
 }
 
 {
+  // Feather scales CPU force as it does GPU strength, and getForce honours a custom test.
+  const system = createSystem();
+  const feathered = ParticleForceField.Sphere({ direction: new THREE.Vector3(2, 0, 0), feather: 1 }, 1, 32, 16);
+  const banded = new Particle({ mass: 1, position: new THREE.Vector3(1.5, 0, 0) });
+  const strength = feathered.getFeather(banded.position);
+  assert.ok(strength > 0.45 && strength < 0.55);
+  assert.ok(Math.abs(feathered.getForce(banded, system).x - 2 * strength) < 1e-9);
+  feathered.modify([banded], 0.5, system);
+  assert.ok(Math.abs(banded.velocity.x - strength) < 1e-9, 'CPU force must scale by the feather strength');
+
+  const rejected = new ParticleForceField({ direction: new THREE.Vector3(2, 0, 0), test: () => false });
+  const accepted = new ParticleForceField({ direction: new THREE.Vector3(2, 0, 0), test: () => true });
+  const origin = new Particle({ mass: 1, position: new THREE.Vector3() });
+  const far = new Particle({ mass: 1, position: new THREE.Vector3(10, 0, 0) });
+  assert.equal(rejected.getForce(origin, system).length(), 0, 'getForce must apply a rejecting custom test');
+  assert.equal(accepted.getForce(far, system).x, 2, 'getForce must apply an accepting custom test');
+}
+
+{
+  // Radial falloff is one at the origin and reaches zero at the surface rather than jumping there.
+  const system = createSystem();
+  const field = ParticleForceField.Sphere({ direction: new THREE.Vector3(1, 0, 0), radialFalloff: true }, 1, 64, 32);
+  const force = x => field.getForce(new Particle({ mass: 1, position: new THREE.Vector3(x, 0, 0) }), system).x;
+  assert.ok(Math.abs(force(0) - 1) < 1e-6);
+  assert.ok(Math.abs(force(0.5) - 0.5) < 0.01);
+  assert.ok(force(0.99) < 0.02, `surface falloff ${force(0.99)}`);
+}
+
+{
   const parent = new THREE.Group();
   const field = ParticleForceField.Sphere({
     direction: new THREE.Vector3(2, 0, 0),
@@ -495,4 +524,48 @@ assert.equal(typeof SpatialEffectHelper, 'function');
   assert.ok(receivedFeather > 0);
   assert.ok(receivedFeather < 1);
   assert.equal(system.particles[0].scale.x, 4);
+}
+
+{
+  // Batched population updates must match per-particle public queries in a transformed local frame.
+  const positions = [
+    [0.29, 0.21, 0.18], [0.6, 0, 0], [0.75, 0.1, 0.05], [0.2, 0.1, 0.4], [1.3, 0, 0], [0, 0, 0], [4, 3, -2],
+    [-0.7, -0.2, 0.1],
+  ];
+  for (const inverted of [false, true]) {
+    const received = new Map();
+    const effect = SpatialEffect.Torus((particle, deltaTime, particleSystem, feather) => {
+      received.set(particle.id, feather);
+    }, {
+      feather: 0.35,
+      automaticFeather: false,
+      inverted,
+      position: new THREE.Vector3(0.1, -0.05, 0.2),
+      rotation: new THREE.Euler(0.4, -0.3, 0.2),
+    }, 0.6, 0.2, 16, 8);
+    const system = new ParticleSystem({ emitters: [], renderers: [], modules: [], gravityModifier: 0 });
+    system.position.set(0.3, -0.2, 0.1);
+    system.rotation.set(0.1, 0.3, -0.2);
+    system.scale.setScalar(1.1);
+    for (const position of positions) {
+      system.particles.push(new Particle({ lifetime: 2, position: new THREE.Vector3(...position) }));
+    }
+    system.updateWorldMatrix(true, false);
+    const expected = new Map(system.particles.map(particle => [
+      particle.id,
+      effect.getFeather(particle.position.clone().applyMatrix4(system.matrixWorld)),
+    ]));
+    const values = [...expected.values()];
+    // Inverted effects are binary; ordinary effects also exercise the feather band.
+    if (!inverted) assert.ok(values.some(value => value > 0 && value < 1), 'covers the feather band');
+    assert.ok(values.includes(0) && values.includes(1), 'covers excluded and included particles');
+
+    system.spatialEffects = [effect];
+    system._processParticles();
+
+    for (const [id, feather] of expected) {
+      if (feather > 0) assert.equal(received.get(id), feather);
+      else assert.equal(received.has(id), false);
+    }
+  }
 }

@@ -57,6 +57,7 @@ import SimulationFrames from '../simulation/SimulationFrames';
 import ParticleOctree from '../spatial/structures/ParticleOctree';
 import ParticleSpatialGrid, { type ParticleSpatialGridOptions } from '../spatial/structures/ParticleSpatialGrid';
 import SpatialEffect from '../spatial/effects/SpatialEffect';
+import { getSceneSpatialEffects, withSceneSpatialEffectFrame } from '../spatial/effects/sceneSpatialEffects';
 import SpatialRuntime from '../spatial/structures/SpatialRuntime';
 import type { Tag } from '../types/tag.types';
 import acceptMultiple from '../utils/acceptMultiple';
@@ -92,8 +93,6 @@ class ParticleSystem extends THREE.Object3D {
     this.spatialEffectBoundsFiltering = options.spatialEffectBoundsFiltering ?? false;
     this.simulationSpeed = options.simulationSpeed ?? 1;
     this._gpuProcessing = options.gpuProcessing ?? true;
-    this.gpuDebug = options.gpuDebug ?? false;
-    this.gpuDebugInterval = Math.max(1, options.gpuDebugInterval ?? GlobalSettings.GPU_DEBUG_INTERVAL);
     this.duration = options.duration ?? 10;
     this.prewarm = options.prewarm ?? false;
     this.prewarmFPS = options.prewarmFPS ?? 24;
@@ -214,7 +213,6 @@ class ParticleSystem extends THREE.Object3D {
     },
     readback: (parent, requests) => parent.gpuSimulation._readbackGPUParticles(requests),
     lifecycle: () => this.gpuSimulation._gpuLifecycleGeneration,
-    debug: (message, data) => this.gpuSimulation._logGPUDebug(message, data),
   });
   /** @internal Native GPU resource/execution owner. */
   readonly gpuSimulation = new GPUSimulation(this, {
@@ -342,8 +340,6 @@ class ParticleSystem extends THREE.Object3D {
     // a new run, not a state-conversion operation.
     this.reset(true);
   }
-  gpuDebug: boolean;
-  gpuDebugInterval: number;
   get particleOctree(): ParticleOctree<unknown> | undefined {
     return this.spatialRuntime.octree;
   }
@@ -475,7 +471,7 @@ class ParticleSystem extends THREE.Object3D {
       parent?: ParticleSystem,
       options?: SubSystemOptions,
     ): Promise<void> => {
-      if (visited.has(system)) return;
+      if (visited.has(system) || system._destroyed) return;
       visited.add(system);
       system._renderer = renderer;
       const modules = system.getModules(Module),
@@ -516,7 +512,13 @@ class ParticleSystem extends THREE.Object3D {
       for (const component of readbackRenderers) await component.prepareResources(system, renderer);
       for (const [child, childOptions] of system.subSystems) await visit(child, system, childOptions);
     };
-    await visit(this);
+    try {
+      await visit(this);
+    } catch (error) {
+      // Destroying a system releases the storage its pending programs capture. Preparation of a
+      // destroyed system has no result to deliver, so its failure is a cancellation, not an error.
+      if (!this._destroyed) throw error;
+    }
   }
 
   /** Persistent input selected by the ordinary GPU renderer handoff. @internal */
@@ -924,6 +926,23 @@ class ParticleSystem extends THREE.Object3D {
   private readonly _emitterContextVelocity = new THREE.Vector3();
   private _hasEmitterContextPreviousWorldPosition = false;
   private readonly _particleBoundsMin = new THREE.Vector3();
+
+  // Reusable per-step snapshots; none outlives _updateParticles.
+  private readonly _transientBasePool: ParticleCachedValues[] = [];
+
+  private readonly _transientBaseValues: ParticleCachedValues[] = [];
+
+  private _transientFrameScratch?: ParticleCachedValues;
+
+  private _permanentScratch?: ParticleCachedValues;
+
+  private readonly _frameVelocityScratch = new THREE.Vector3();
+
+  private readonly _baseVelocityScratch = new THREE.Vector3();
+
+  private readonly _beforePositionScratch = new THREE.Vector3();
+
+  private readonly _beforeVelocityScratch = new THREE.Vector3();
   private readonly _particleBoundsMax = new THREE.Vector3();
   private readonly _particleBoundsSize = new THREE.Vector3(1, 1, 1);
   private readonly _spatialEffectTravelBounds = new THREE.Box3();
@@ -937,18 +956,20 @@ class ParticleSystem extends THREE.Object3D {
   // ---------------------------------------------------------------------------
   /** Advances from wall-clock time, respecting pause, simulation distance, and population LOD. */
   update(): void {
-    if (!this.benchmarks.enabled) {
-      this.updateInterval();
-      return;
-    }
-    this.syncBenchmarks();
-    const end = this.benchmarks.begin('system/update');
-    try {
-      this.updateInterval();
-    } finally {
-      end?.();
-      this.benchmarks.frame();
-    }
+    withSceneSpatialEffectFrame(() => {
+      if (!this.benchmarks.enabled) {
+        this.updateInterval();
+        return;
+      }
+      this.syncBenchmarks();
+      const end = this.benchmarks.begin('system/update');
+      try {
+        this.updateInterval();
+      } finally {
+        end?.();
+        this.benchmarks.frame();
+      }
+    });
   }
 
   private updateInterval(): void {
@@ -1055,13 +1076,20 @@ class ParticleSystem extends THREE.Object3D {
     const previousDeltaTime = this.deltaTime;
     try {
       for (let frame = 0; frame < frames && !this._destroyed && !this._paused; frame += 1) {
-        this.deltaTime = this._scaleDeltaTime(deltaTime);
-        this._cameraDistanceSq = this._getSimulationDistanceSq();
-        this.syncRendererParents();
-        this._updateEmitterContextVelocity();
-        this._advanceSimulationInterval();
+        // Only the final step can be drawn before the caller renders; earlier steps skip render output.
+        this._deferFrameRender = frame < frames - 1;
+        this._skipIntermediateRender = this._deferFrameRender;
+        withSceneSpatialEffectFrame(() => {
+          this.deltaTime = this._scaleDeltaTime(deltaTime);
+          this._cameraDistanceSq = this._getSimulationDistanceSq();
+          this.syncRendererParents();
+          this._updateEmitterContextVelocity();
+          this._advanceSimulationInterval();
+        });
       }
     } finally {
+      this._deferFrameRender = false;
+      this._skipIntermediateRender = false;
       this.deltaTime = previousDeltaTime;
       this.lastFrame = Date.now();
     }
@@ -1093,6 +1121,8 @@ class ParticleSystem extends THREE.Object3D {
   }
 
   private _skipIntermediateRender = false;
+  /** An explicit multi-frame advance whose current frame is followed by another before any render. */
+  private _deferFrameRender = false;
   private _particlesIntegrated = false;
 
   /** @internal Shared by CPU modules and spatial effects, including conditions. */
@@ -1142,13 +1172,13 @@ class ParticleSystem extends THREE.Object3D {
       do {
         this.deltaTime = Math.min(step, remaining);
         remaining = Math.max(0, remaining - this.deltaTime);
-        this._skipIntermediateRender = remaining > 1e-12;
+        this._skipIntermediateRender = this._deferFrameRender || remaining > 1e-12;
         this._advanceSimulationStep(handleEndBehavior || this._skipIntermediateRender);
         this._clearSkippedSimulationTime();
       } while (remaining > 1e-12 && !this._destroyed && !this._paused);
     } finally {
       this.deltaTime = elapsed;
-      this._skipIntermediateRender = false;
+      this._skipIntermediateRender = this._deferFrameRender;
       this._clearSkippedSimulationTime();
     }
   }
@@ -1218,14 +1248,17 @@ class ParticleSystem extends THREE.Object3D {
     );
     this.benchmarks.reconcile('emitters', this.emitters);
     this.benchmarks.reconcile('renderers', this.renderers);
-    this.benchmarks.reconcile('effects', this._getSpatialEffects());
+    this.benchmarks.reconcile('effects', this._getSpatialEffects().map(effect => ({
+      benchmarks: effect.getSystemBenchmarks(this),
+      constructor: effect.constructor,
+    })));
     this.benchmarks.reconcile('systems', [...this.subSystems.keys()]);
   }
 
   private _processParticles() {
     this._particlesIntegrated = false;
     this._renderFrameToken = {};
-    this.renderers.forEach(renderer => renderer.advanceSimulation(this, this.deltaTime));
+    this.renderers.forEach(renderer => renderer.stepSimulation(this, this.deltaTime));
     this._updateLODQuality();
     // LOD destruction is deliberately separate from lifecycle death notification.
     if (!this.gpuSimulation._isGPUProcessingActive && this.quality < 1) {
@@ -1254,7 +1287,9 @@ class ParticleSystem extends THREE.Object3D {
       }
     }
 
-    this.particles.forEach(particle => particle.restore());
+    // Restoring undoes CPU render-time transients. After a GPU step there are none: transients ran on the
+    // GPU, and readback caches each mirror particle as it writes it, so restoring would rewrite the same values.
+    if (this._processingMode !== SpatialBackend.GPU) this.particles.forEach(particle => particle.restore());
     if (!this.gpuSimulation._isGPUProcessingActive) this.frameRuntime._updateCPUSourceFrames();
     this.updateBoundingBox();
 
@@ -1315,7 +1350,7 @@ class ParticleSystem extends THREE.Object3D {
     );
 
     const transientBaseValues =
-      transientPreMovementModifiers.length > 0 ? this.particles.map(particle => particle.snapshot()) : undefined;
+      transientPreMovementModifiers.length > 0 ? this._snapshotTransientBaseValues() : undefined;
 
     // Run transient pre-movement modules
     transientPreMovementModifiers.forEach(modifier =>
@@ -1348,6 +1383,9 @@ class ParticleSystem extends THREE.Object3D {
       this.renderers.forEach(renderer => {
         renderer.update(this.particles, this, this.deltaTime);
       });
+    } else if (!this._isPrewarming) {
+      // History-keeping renderers still record skipped steps; nothing is built for display.
+      this.renderers.forEach(renderer => renderer.recordSkippedStep(this.particles, this, this.deltaTime));
     }
     this._particlesIntegrated = false;
   }
@@ -1493,11 +1531,12 @@ class ParticleSystem extends THREE.Object3D {
       (!this.spatialEffectFilter || this.spatialEffectFilter(spatialEffect)) &&
       this._spatialEffectOverlapsTravelBounds(spatialEffect);
     const spatialEffects = this.spatialEffects.filter(accepts);
+    if (!this.scene) return spatialEffects;
 
-    this.scene?.traverse(object => {
-      if (object instanceof SpatialEffect && accepts(object) && !spatialEffects.includes(object))
-        spatialEffects.push(object);
-    });
+    const explicit = new Set(this.spatialEffects);
+    for (const effect of getSceneSpatialEffects(this.scene)) {
+      if (!explicit.has(effect) && accepts(effect)) spatialEffects.push(effect);
+    }
 
     return spatialEffects;
   }
@@ -1532,6 +1571,18 @@ class ParticleSystem extends THREE.Object3D {
     return this._spatialEffectTravelBounds.intersectsBox(effectBounds);
   }
 
+  private _snapshotTransientBaseValues(): ParticleCachedValues[] {
+    const particles = this.particles;
+    const pool = this._transientBasePool;
+    const values = this._transientBaseValues;
+    // The view's length bounds lookups; particles appended later have no base value.
+    values.length = particles.length;
+    for (let index = 0; index < particles.length; index += 1) {
+      values[index] = pool[index] = particles[index].snapshotInto(pool[index]);
+    }
+    return values;
+  }
+
   private _updateParticles(transientBaseValues?: ParticleCachedValues[], finalizers: Module[] = []) {
     const particles = this.particles;
     const originalLength = particles.length;
@@ -1541,7 +1592,9 @@ class ParticleSystem extends THREE.Object3D {
     for (let readIndex = 0; readIndex < originalLength; readIndex += 1) {
       const p = particles[readIndex];
       const transientBase = transientBaseValues?.[readIndex];
-      const transientFrame = transientBase ? p.snapshot() : undefined;
+      const transientFrame = transientBase
+        ? (this._transientFrameScratch = p.snapshotInto(this._transientFrameScratch))
+        : undefined;
 
       if (!p.alive) {
         this._notifyParticleDeath(p);
@@ -1579,8 +1632,8 @@ class ParticleSystem extends THREE.Object3D {
         transientBase && transientFrame
           ? this._getAdvancedPermanentValues(p, transientBase, transientFrame, gravityScale, deltaTime)
           : undefined;
-      const beforePosition = permanent && finalizers.length ? p.position.clone() : undefined;
-      const beforeVelocity = permanent && finalizers.length ? p.velocity.clone() : undefined;
+      const beforePosition = permanent && finalizers.length ? this._beforePositionScratch.copy(p.position) : undefined;
+      const beforeVelocity = permanent && finalizers.length ? this._beforeVelocityScratch.copy(p.velocity) : undefined;
       for (const module of finalizers) {
         if (!p.alive || (module.tags && !tagsIntersect(module.tags, p.tags ?? []))) continue;
         if (module.condition(p, deltaTime, module.executionContext!))
@@ -1650,9 +1703,10 @@ class ParticleSystem extends THREE.Object3D {
     gravityScale: number,
     deltaTime: number,
   ): ParticleCachedValues {
-    const next = particle.snapshot();
-    const frameVelocity = frame.velocity.clone().addScaledVector(this.gravity, gravityScale);
-    const baseVelocity = base.velocity.clone().addScaledVector(this.gravity, gravityScale);
+    // Every field of the scratch value is assigned below.
+    const next = (this._permanentScratch = particle.snapshotInto(this._permanentScratch));
+    const frameVelocity = this._frameVelocityScratch.copy(frame.velocity).addScaledVector(this.gravity, gravityScale);
+    const baseVelocity = this._baseVelocityScratch.copy(base.velocity).addScaledVector(this.gravity, gravityScale);
 
     next.lifetime = base.lifetime;
     next.position.copy(base.position).addScaledVector(frameVelocity, deltaTime * frame.speed);

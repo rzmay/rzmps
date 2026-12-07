@@ -33,7 +33,7 @@ separate smoke sprite layer to synchronize.
 
 ### Start with a broad, continuous source
 
-One hundred particles per second leave a 0.45-unit sphere. Radial speed 1.5 broadens the cloud while
+One hundred particles per second leave a 0.45-unit sphere. Radial speed 0.5 gently broadens the cloud while
 upward velocity 1.6 starts its ascent. Short 0.7-second lifetimes and shrinking splat support keep
 contributors local instead of letting them seed distant gas. There is no burst gate: continuity comes
 from ongoing emission and the field retaining previous contributions.
@@ -47,7 +47,7 @@ cloud, which makes it easier to adjust its appearance without changing depositio
 
 ### Encourage rising, rolling smoke rather than an expanding ground cloud
 
-Buoyancy two lifts warm gas, temperature dissipation 1.2 cools it, and density dissipation 0.35 removes
+Buoyancy two lifts warm gas, temperature dissipation 1.2 cools it, and density dissipation 0.75 removes
 it over time. Velocity dissipation damps motion independently. Scalar diffusion spreads concentration;
 turbulence noise introduces motion, while vorticity confinement preserves curls already present.
 These have different purposes: changing noise masking later will not make the simulated gas roll.
@@ -62,8 +62,8 @@ curve holds full contribution through age 0.65 before easing to zero. A two-valu
 would randomize instead of describing this timed fade. Collision kills contributors at surfaces; the
 gas simulation separately collects geometry so already-deposited gas respects obstacles.
 
-The 3+3 subdivisions demonstrate automatic quality from 0.125 to 0.25-unit cells, using reference sides
-8 through 16. `maxVolumeQuality: 16` prevents coarsening beyond 0.25, including when the physical domain
+The 4+3 subdivisions demonstrate automatic quality from 0.0625 to 0.125-unit cells, using reference sides
+8 through 16. `maxVolumeQuality: 16` prevents coarsening beyond 0.125, including when the physical domain
 keeps growing. Automatic padding follows actual gas support, and delayed shrinking avoids repeated
 domain changes. Render sampling remains a separate choice.
 

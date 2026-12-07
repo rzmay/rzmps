@@ -1316,12 +1316,33 @@ const thousandSpatialRegistry = GPUSpatialEffectRegistry.build(
 assert.equal(thousandSpatialRegistry.records.length, 1000);
 assert.equal(thousandSpatialRegistry.types.length, 1);
 
+// Built-in shapes evaluate their geometry on GPU, so they are not batched as primitive shapes by default.
+const geometryKillZone = KillZone.Sphere({}, 1, 16, 8);
+const geometryForceField = ParticleForceField.Sphere({ direction: new THREE.Vector3(1, 0, 0) }, 1, 16, 8);
+assert.equal(geometryKillZone.gpuSpatialType, undefined);
+assert.equal(geometryForceField.gpuSpatialType, undefined);
+assert.equal(GPUSpatialEffectRegistry.build([geometryKillZone, geometryForceField], spatialRegistrySystem, () => 0)
+  .records.length, 0);
+
+// The deprecated primitive batch remains available to opt in; it exercises registry parameter updates.
+const primitiveKillZone = (...args) => {
+  const effect = KillZone.Sphere(...args);
+  effect.gpuSpatialType = KillZone.GPU_SPATIAL_TYPE;
+  effect.writeGPUParameters = (target, offset, system) => effect.writeGPUInfluenceParameters(target, offset, system);
+  return effect;
+};
+const primitiveForceField = (...args) => {
+  const effect = ParticleForceField.Sphere(...args);
+  effect.gpuSpatialType = ParticleForceField.GPU_SPATIAL_TYPE;
+  effect.writeGPUParameters = (target, offset, system) => effect.writeStaticGPUParameters(target, offset, system);
+  return effect;
+};
 const builtInSpatialRegistry = GPUSpatialEffectRegistry.build(
   [
-    KillZone.Sphere({ position: new THREE.Vector3(-1, 0, 0) }, 1, 16, 8),
-    KillZone.Sphere({ position: new THREE.Vector3(1, 0, 0) }, 1, 16, 8),
-    ParticleForceField.Sphere({ direction: new THREE.Vector3(1, 0, 0), multiplier: 2 }, 1, 16, 8),
-    ParticleForceField.Sphere({ direction: new THREE.Vector3(0, 1, 0), multiplier: 4 }, 1, 16, 8),
+    primitiveKillZone({ position: new THREE.Vector3(-1, 0, 0) }, 1, 16, 8),
+    primitiveKillZone({ position: new THREE.Vector3(1, 0, 0) }, 1, 16, 8),
+    primitiveForceField({ direction: new THREE.Vector3(1, 0, 0), multiplier: 2 }, 1, 16, 8),
+    primitiveForceField({ direction: new THREE.Vector3(0, 1, 0), multiplier: 4 }, 1, 16, 8),
   ],
   spatialRegistrySystem,
   () => 0,
@@ -1388,7 +1409,7 @@ const localSpatialSystem = new ParticleSystem({
 localSpatialSystem.position.x = 2;
 const movingParent = new THREE.Group();
 movingParent.position.x = 5;
-const parentedForceField = ParticleForceField.Sphere({
+const parentedForceField = primitiveForceField({
   direction: new THREE.Vector3(1, 0, 0),
 }, 1, 16, 8);
 parentedForceField.position.x = 1;
@@ -1414,7 +1435,7 @@ assert.equal(
 assert.equal(parentedRegistry.stats.structuralBuilds, 1);
 assert.equal(parentedRegistry.stats.bvhRefits, 1);
 
-const addedForceField = ParticleForceField.Sphere({
+const addedForceField = primitiveForceField({
   direction: new THREE.Vector3(0, 0, 1),
   multiplier: 8,
 }, 1, 16, 8);

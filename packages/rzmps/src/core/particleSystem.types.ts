@@ -117,10 +117,6 @@ export interface ParticleSystemOptions {
   sourceLossBehavior: SourceLossBehavior;
   /** Requests GPU simulation when a WebGPURenderer and compatible components are available. */
   gpuProcessing: boolean;
-  /** Enables periodic GPU allocation and dispatch diagnostics. */
-  gpuDebug: boolean;
-  /** Frames between GPU diagnostic snapshots. */
-  gpuDebugInterval: number;
 
   /** Enables dynamic environment captures; requires renderer/camera context from rendering. */
 

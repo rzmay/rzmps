@@ -155,7 +155,10 @@ window.manyFluidColliders = async (sharedGeometry = false) => {
       for (let i = 0; i < solids.length; i++) {
         solidError = Math.max(solidError, Math.abs(referenceSolid[i] - solids[i]));
       }
+      // The second half holds wall velocity with the previous fluid fraction in w. That history
+      // differs between a first bake (-1, no history) and this rebake, independently of sampling.
       for (let i = 0; i < boundary.length; i++) {
+        if (i >= boundary.length / 2 && i % 4 === 3) continue;
         boundaryError = Math.max(boundaryError, Math.abs(referenceBoundary[i] - boundary[i]));
       }
     } finally {

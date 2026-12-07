@@ -273,6 +273,7 @@ export class ModuleGUI extends GUIEditorBase {
         minVolumeQuality: grid?.minVolumeQuality ?? options.minVolumeQuality ?? 2,
         maxVolumeQuality: grid?.maxVolumeQuality ?? options.maxVolumeQuality ?? Infinity,
       };
+      const controllers = {};
       ['brickSubdivisions', 'cellSubdivisions'].forEach(key =>
         quality
           .add(settings, key, 0, 8, 1)
@@ -301,15 +302,28 @@ export class ModuleGUI extends GUIEditorBase {
         .filter(key => !(candidate instanceof FluidSimulation) || ![
           'powerOfTwoBounds', 'cubicBounds', 'centeredAtOrigin', 'autoExpand',
         ].includes(key))
-        .forEach(key =>
-          quality
+        .forEach(key => {
+          controllers[key] = quality
             .add(settings, key)
             .name(this.prettyName(key))
             .onChange(value => {
-              candidate.setSpatialGridOptions({ [key]: value });
+              if (key === 'minVolumeQuality' || key === 'maxVolumeQuality') {
+                // Keep the quality range ordered while either end is edited, so the grid never sees an empty range.
+                const other = key === 'minVolumeQuality' ? 'maxVolumeQuality' : 'minVolumeQuality';
+                if (key === 'minVolumeQuality' ? value > settings[other] : value < settings[other]) {
+                  settings[other] = value;
+                  controllers[other]?.updateDisplay();
+                }
+                candidate.setSpatialGridOptions({
+                  minVolumeQuality: settings.minVolumeQuality,
+                  maxVolumeQuality: settings.maxVolumeQuality,
+                });
+              } else {
+                candidate.setSpatialGridOptions({ [key]: value });
+              }
               this.emitCode();
-            }),
-        );
+            });
+        });
       for (const key of ['minBounds', 'maxBounds']) {
         const value = settings[key];
         const vector = typeof value === 'number' ? { x: value, y: value, z: value } : value.clone();

@@ -18,6 +18,7 @@ type TorusGeometryArgs = ConstructorParameters<typeof THREE.TorusGeometry>;
 // Exists mainly as a shortcut rather than any sophisticated implementation
 /** Volume that expires matching particles through the normal lifecycle rather than directly splicing the population. */
 class KillZone extends SpatialEffect {
+  /** @deprecated Primitive-shape batch; kill zones now evaluate their geometry. Retained for custom use. */
   static readonly GPU_SPATIAL_TYPE: GPUSpatialEffectType = {
     key: 'rzmps.kill-zone.v1',
     parameterLayout: {
@@ -172,13 +173,6 @@ class KillZone extends SpatialEffect {
         });
       },
     });
-
-    if (this.supportsParameterizedGPUInfluence && this.canBatchGPUInfluence()) {
-      this.gpuSpatialType = KillZone.GPU_SPATIAL_TYPE;
-      this.writeGPUParameters = (target, offset, system) => {
-        this.writeGPUInfluenceParameters(target, offset, system);
-      };
-    }
   }
 }
 

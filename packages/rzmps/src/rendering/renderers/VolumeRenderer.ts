@@ -612,8 +612,10 @@ class VolumeRenderer extends Renderer {
     const captureDepth = !system.sceneRenderer || system.sceneRenderer instanceof WebGPURenderer;
     this.opaqueDepth.attach(system.scene, this.depthTest && captureDepth);
     this.syncLightingGrid();
-    this.noiseTime += deltaTime * this.densityNoiseSpeed;
-    this.gasElapsedTime.value += deltaTime;
+    // Noise and gas clocks cover every simulation step since the last draw, including skipped renders.
+    const elapsed = this.takeSteppedTime(deltaTime);
+    this.noiseTime += elapsed * this.densityNoiseSpeed;
+    this.gasElapsedTime.value += elapsed;
     this.gasModules = GasModule.collect(system, this.tags, GasModuleStage.Render);
     this.gpuNoiseTime.value = this.noiseTime;
     this.validateOptions();

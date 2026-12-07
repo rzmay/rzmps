@@ -288,6 +288,12 @@ export default class ParticleSpatialGrid<L extends SpatialAggregateLayout = Spat
 
   /** Applies grid options and rebuilds structural GPU work on the next update. */
   setOptions(options: Partial<Omit<ParticleSpatialGridOptions, 'bounds'>>): this {
+    // Validate before assigning anything, so a rejected edit leaves the current domain usable.
+    const minQuality = options.minVolumeQuality ?? this.minVolumeQuality;
+    const maxQuality = options.maxVolumeQuality ?? this.maxVolumeQuality;
+    if (!(minQuality > 0) || !Number.isFinite(minQuality) || maxQuality < minQuality || Number.isNaN(maxQuality)) {
+      throw new RangeError('Volume quality limits must be positive and increasing.');
+    }
     if (options.maxBounds !== undefined) {
       this._maxBounds.copy(boundsVector(options.maxBounds, Infinity));
     }

@@ -5,7 +5,7 @@ import { transformPointGPU } from '../../simulation/gpu/transforms.utils';
 import * as THREE from 'three';
 import { MeshBVH, type HitPointInfo } from 'three-mesh-bvh';
 import type { Node } from 'three/webgpu';
-import { If, abs, array, float, int, length, max, min, mix,
+import { If, abs, array, float, int, ivec3, length, max, min, mix,
   texture3D, uint, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import Particle, { type ParticleOptions } from '../../core/Particle';
 import { createSampleParticleGPU, modifyWithFeatherGPU, copyParticleValues,
@@ -127,6 +127,12 @@ type TorusGeometryArgs = ConstructorParameters<typeof THREE.TorusGeometry>;
 /** Scene-space modifier volume, discovered by particle systems or collected by specialized modules. */
 class SpatialEffect extends THREE.Object3D {
   readonly benchmarks = new Benchmarks();
+  private readonly _systemBenchmarks = new WeakMap<ParticleSystem, Benchmarks>();
+  private _hasPrimaryBenchmarkSystem = false;
+  /**
+   * @deprecated Parameter layout for the primitive-shape batch. Built-in effects now evaluate their
+   * geometry; retained for custom batched types.
+   */
   static readonly GPU_INFLUENCE_FIELDS: GPUSpatialParameterField[] = [
     { name: 'inverseRow0', type: 'vec4' },
     { name: 'inverseRow1', type: 'vec4' },
@@ -137,8 +143,10 @@ class SpatialEffect extends THREE.Object3D {
     { name: 'inverted', type: 'float' },
   ];
 
+  /** @deprecated See {@link SpatialEffect.GPU_INFLUENCE_FIELDS}. */
   static readonly GPU_INFLUENCE_ALIGNED_SIZE = 24;
 
+  /** @deprecated Primitive-shape approximation; built-in effects evaluate their geometry instead. */
   static testGPUInfluence(particle: GPUParticleLike, params: GPUSpatialParameterAccessor): Node<'float'> {
     const position = vec4(particle.position, 1);
     const local = vec3(
@@ -284,12 +292,17 @@ class SpatialEffect extends THREE.Object3D {
   private worldEffectPosition = new THREE.Vector3();
   private geometryBoundsSize = new THREE.Vector3();
   private closestPointInfo?: HitPointInfo;
+  // Transforms are fixed while one population is modified; public calls outside modify() recompute them.
+  private _batchSystem?: ParticleSystem;
+  private readonly _batchWorldToLocal = new THREE.Matrix4();
+  private readonly _batchSimulationToWorld = new THREE.Matrix4();
+  private _batchSimulationIsWorld = true;
+  private readonly _batchFeathers = new Map<Particle, number>();
   bakedFieldResolution: number;
   updatePolicy: GeometryUpdatePolicy;
   private _bakedFieldTexture?: THREE.Data3DTexture;
   private _bakedFieldGeometry?: THREE.BufferGeometry;
   private _bakedFieldGeometryKey = '';
-  private _bakedFieldFeather = -1;
   private _bakedFieldResolution = 0;
   private _version = 0;
   private readonly _bakedFieldMin = new THREE.Vector3();
@@ -300,6 +313,8 @@ class SpatialEffect extends THREE.Object3D {
   private readonly _gpuBakedFieldSizeNode = uniform(new THREE.Vector3(1, 1, 1), 'vec3') as Node<'vec3'> & {
     value: THREE.Vector3;
   };
+  private readonly _gpuBakedFieldCellsNode = uniform(1, 'float') as Node<'float'> & { value: number };
+  private readonly _gpuFeatherNode = uniform(0, 'float') as Node<'float'> & { value: number };
   private readonly _gpuWorldToLocalNode = uniform(new THREE.Matrix4(), 'mat4') as Node<'mat4'> & {
     value: THREE.Matrix4;
   };
@@ -373,7 +388,8 @@ class SpatialEffect extends THREE.Object3D {
     this.updatePolicy = resolvedOptions.updatePolicy ?? GeometryUpdatePolicy.Auto;
     this._test = resolvedOptions.test;
     this.geometry = resolvedOptions.geometry;
-    this._testGPU = resolvedOptions.testGPU ?? this.createAnalyticTestGPU() ?? undefined;
+    // Built-in shapes only supply geometry; GPU and CPU both evaluate that geometry.
+    this._testGPU = resolvedOptions.testGPU ?? undefined;
   }
 
   /** Refreshes transform uniforms used by non-batched and baked GPU influence paths. */
@@ -394,6 +410,7 @@ class SpatialEffect extends THREE.Object3D {
       this._gpuSimulationToWorldNode.value.identity();
     }
     this._gpuLocalDirectionNode.value.makeRotationFromQuaternion(effectRotation);
+    this._gpuFeatherNode.value = this.feather;
     if (!this._testGPU) this.ensureBakedField();
   }
 
@@ -512,14 +529,62 @@ class SpatialEffect extends THREE.Object3D {
     target[offset + 21] = this.inverted ? 1 : 0;
   }
 
+  /**
+   * Collector for this effect's runs in one system. The first system uses {@link benchmarks}; each further
+   * system, such as a subsystem sharing a scene effect, records under its own component.
+   * @internal
+   */
+  getSystemBenchmarks(system: ParticleSystem): Benchmarks {
+    let benchmarks = this._systemBenchmarks.get(system);
+    if (!benchmarks) {
+      benchmarks = this._hasPrimaryBenchmarkSystem ? new Benchmarks() : this.benchmarks;
+      this._hasPrimaryBenchmarkSystem = true;
+      this._systemBenchmarks.set(system, benchmarks);
+    }
+    return benchmarks;
+  }
+
   // Spatial test, whether or not this is within the effect's jurisdiction
   test(particle: Particle, particleSystem: ParticleSystem): boolean {
     if (this.tags && !tagsIntersect(this.tags, particle.tags ?? [])) return false;
     if (this._test) return this._test(particle, particleSystem, this);
 
-    getParticleWorldPosition(particle, particleSystem, this.localParticlePosition);
+    this.batchParticleWorldPosition(particle, particleSystem, this.localParticlePosition);
 
-    return this.getFeather(this.localParticlePosition) > 0;
+    const feather = this.getFeather(this.localParticlePosition);
+    if (feather > 0 && this._batchSystem === particleSystem) this._batchFeathers.set(particle, feather);
+    return feather > 0;
+  }
+
+  /**
+   * Spatial strength from zero through one for any particle: zero when tags or a custom test reject it,
+   * one when a custom test accepts it, and the eased geometry feather otherwise.
+   */
+  protected getParticleStrength(particle: Particle, particleSystem?: ParticleSystem): number {
+    if (this.tags && !tagsIntersect(this.tags, particle.tags ?? [])) return 0;
+    if (this._test) return this._test(particle, particleSystem as ParticleSystem, this) ? 1 : 0;
+    const cached = particleSystem && this._batchSystem === particleSystem
+      ? this._batchFeathers.get(particle)
+      : undefined;
+    if (cached !== undefined) return cached;
+    if (particleSystem) this.batchParticleWorldPosition(particle, particleSystem, this.localParticlePosition);
+    else this.localParticlePosition.copy(particle.position);
+    return this.getFeather(this.localParticlePosition);
+  }
+
+  /** Strength of a particle that test() has already accepted; a custom test accepts at full strength. */
+  protected getAcceptedStrength(particle: Particle, particleSystem: ParticleSystem): number {
+    if (this._test) return 1;
+    const cached = this._batchFeathers.get(particle);
+    if (cached !== undefined) return cached;
+    this.batchParticleWorldPosition(particle, particleSystem, this.localParticlePosition);
+    return this.getFeather(this.localParticlePosition);
+  }
+
+  private batchParticleWorldPosition(particle: Particle, system: ParticleSystem, target: THREE.Vector3): THREE.Vector3 {
+    if (this._batchSystem !== system) return getParticleWorldPosition(particle, system, target);
+    target.copy(particle.position);
+    return this._batchSimulationIsWorld ? target : target.applyMatrix4(this._batchSimulationToWorld);
   }
 
   containsWorldPosition(position: THREE.Vector3, updateMatrix = true): boolean {
@@ -549,8 +614,11 @@ class SpatialEffect extends THREE.Object3D {
     }
 
     this.localParticlePosition.copy(position);
-    this.updateWorldMatrix(true, false);
-    this.worldToLocal(this.localParticlePosition);
+    if (this._batchSystem) this.localParticlePosition.applyMatrix4(this._batchWorldToLocal);
+    else {
+      this.updateWorldMatrix(true, false);
+      this.worldToLocal(this.localParticlePosition);
+    }
 
     return this.getLocalFeather(this.localParticlePosition);
   }
@@ -568,6 +636,8 @@ class SpatialEffect extends THREE.Object3D {
     if (contains) return this.inverted ? 0 : 1;
     if (this.inverted) return 1;
     if (this.feather <= 0) return 0;
+    // The mesh is never closer than its bounds, so no closest point can be within the feather.
+    if (this.getLocalBounds().distanceToPoint(position) > this.feather) return 0;
 
     const hit = this.getCurrentBVH().closestPointToPoint(position, this.closestPointInfo, 0, this.feather);
 
@@ -577,9 +647,20 @@ class SpatialEffect extends THREE.Object3D {
     return this.easeFeather(1 - hit.distance / this.feather);
   }
 
+  /** Local-space distance to the geometry surface, negative inside; distance to the origin without geometry. */
+  protected getLocalSignedDistance(position: THREE.Vector3): number {
+    if (!this.geometry) return position.length();
+    const hit = this.getCurrentBVH().closestPointToPoint(position, this.closestPointInfo);
+    if (!hit) return Infinity;
+    this.closestPointInfo = hit;
+    return this.containsLocalPosition(position) ? -hit.distance : hit.distance;
+  }
+
   private containsLocalPosition(position: THREE.Vector3): boolean {
     if (!this.geometry) return false;
     if (!this.geometry.boundingBox) this.geometry.computeBoundingBox();
+    // A point outside the bounds cannot be inside the closed mesh; skip the ray votes.
+    if (this.geometry.boundingBox && !this.geometry.boundingBox.containsPoint(position)) return false;
     const diagonal = this.geometry.boundingBox?.getSize(this.geometryBoundsSize).length() ?? 0;
     return isPointInMesh(position, this.getCurrentBVH(), diagonal);
   }
@@ -622,72 +703,74 @@ class SpatialEffect extends THREE.Object3D {
     return this.conditionGPU(particle, context, this).select(strength, float(0)) as Node<'float'>;
   }
 
+  /** Geometry inclusion and linear feather from the baked surface field, before feather easing. */
   bakedFieldGPU(particle: GPUParticleLike): Node<'float'> {
+    this._gpuFeatherNode.value = this.feather;
+    const { distance } = this.sampleSurfaceGPU(this.getGPUParticleLocalPosition(particle));
+    if (this.inverted) return distance.greaterThan(0).select(float(1), float(0)) as Node<'float'>;
+    // Inside (negative distance) clamps to one; a zero feather leaves only the inside.
+    return float(1).sub(distance.div(this._gpuFeatherNode.max(Number.EPSILON))).clamp(0, 1) as Node<'float'>;
+  }
+
+  /**
+   * Reconstructs the local-space signed surface distance (negative inside) and outward normal from the
+   * baked field. Each cell stores the plane through its nearest surface point. The eight surrounding planes
+   * are blended, which is exact on flat faces, and the result is capped by the distance to the nearest of
+   * those surface points, which bounds the true distance near edges and corners. Beyond the field, that
+   * nearest surface point alone gives the distance.
+   */
+  protected sampleSurfaceGPU(local: Node<'vec3'>): {
+    distance: Node<'float'>;
+    normal: Node<'vec3'>;
+    /** Estimated nearest local surface point. */
+    point: Node<'vec3'>;
+  } {
     this.ensureBakedField();
-
-    if (!this._bakedFieldTexture) return float(0);
-
-    const localPosition = this.getGPUParticleLocalPosition(particle);
-    const uv = localPosition.sub(this._gpuBakedFieldMinNode).div(this._gpuBakedFieldSizeNode).clamp(0, 1);
-
-    return texture3D(this._bakedFieldTexture, uv).x as Node<'float'>;
-  }
-
-  private createAnalyticTestGPU(): SpatialEffectGPUTest | undefined {
-    if (!this.geometry) return undefined;
-
-    const { type } = this.geometry;
-    if (type === 'SphereGeometry' || type === 'IcosahedronGeometry') {
-      return particle => this.sphereTestGPU(particle);
+    if (!this._bakedFieldTexture) {
+      return {
+        distance: local.length() as Node<'float'>,
+        normal: local.div(local.length().max(Number.EPSILON)) as Node<'vec3'>,
+        point: vec3(0),
+      };
     }
 
-    if (type === 'BoxGeometry') {
-      return particle => this.boxTestGPU(particle);
+    const field = texture3D(this._bakedFieldTexture);
+    const cells = this._gpuBakedFieldCellsNode;
+    const cellSize = this._gpuBakedFieldSizeNode.div(cells);
+    const grid = local.sub(this._gpuBakedFieldMinNode).div(cellSize).clamp(0, cells);
+    const base = grid.floor().min(cells.sub(1)).toVar();
+    const fraction = grid.sub(base).toVar();
+    const cell = ivec3(base).toVar();
+    const blended = float(0).toVar();
+    const normal = vec3(0).toVar();
+    const nearest = float(3.4e38).toVar();
+    const nearestPoint = vec3(0).toVar();
+
+    for (let corner = 0; corner < 8; corner += 1) {
+      const offset = [corner & 1, (corner >> 1) & 1, (corner >> 2) & 1] as const;
+      const plane = field.load(cell.add(ivec3(...offset))).toVar();
+      const weights = vec3(...offset).mul(fraction).add(vec3(1).sub(vec3(...offset)).mul(vec3(1).sub(fraction)));
+      const weight = weights.x.mul(weights.y).mul(weights.z);
+      const center = this._gpuBakedFieldMinNode.add(base.add(vec3(...offset)).mul(cellSize));
+      const surfacePoint = center.sub(plane.xyz.mul(plane.xyz.dot(center).add(plane.w)));
+      blended.addAssign(plane.xyz.dot(local).add(plane.w).mul(weight));
+      normal.addAssign(plane.xyz.mul(weight));
+      const surfaceDistance = local.sub(surfacePoint).length().toVar();
+      nearestPoint.assign(surfaceDistance.lessThan(nearest).select(surfacePoint, nearestPoint));
+      nearest.assign(min(nearest, surfaceDistance));
     }
 
-    return undefined;
-  }
-
-  private sphereTestGPU(particle: GPUParticleLike): Node<'float'> {
-    const bounds = this.getLocalBounds();
-    const center = bounds.getCenter(new THREE.Vector3());
-    const size = bounds.getSize(new THREE.Vector3());
-    const radius = Math.max(size.x, size.y, size.z) * 0.5;
-    const localPosition = this.getGPUParticleLocalPosition(particle);
-    const distance = localPosition.sub(vec3(center)).length();
-    const inside = distance.lessThanEqual(float(radius));
-
-    if (this.inverted) {
-      return inside.select(float(0), float(1));
-    }
-
-    if (this.feather <= 0) {
-      return inside.select(float(1), float(0));
-    }
-
-    return inside.select(float(1), float(1).sub(distance.sub(radius).div(this.feather)).clamp(0, 1)) as Node<'float'>;
-  }
-
-  private boxTestGPU(particle: GPUParticleLike): Node<'float'> {
-    const bounds = this.getLocalBounds();
-    const center = bounds.getCenter(new THREE.Vector3());
-    const halfSize = bounds.getSize(new THREE.Vector3()).multiplyScalar(0.5);
-    const localPosition = this.getGPUParticleLocalPosition(particle);
-    const q = abs(localPosition.sub(vec3(center))).sub(vec3(halfSize));
-    const outside = vec3(max(q.x, float(0)), max(q.y, float(0)), max(q.z, float(0)));
-    const outsideDistance = outside.length();
-    const maxAxis = max(q.x, max(q.y, q.z));
-    const inside = maxAxis.lessThanEqual(float(0));
-
-    if (this.inverted) {
-      return inside.select(float(0), float(1));
-    }
-
-    if (this.feather <= 0) {
-      return inside.select(float(1), float(0));
-    }
-
-    return inside.select(float(1), float(1).sub(outsideDistance.div(this.feather)).clamp(0, 1)) as Node<'float'>;
+    // The field encloses the geometry, so points beyond it are outside. There the stored surface points
+    // bound the distance far better than planes extrapolated from the outermost cells.
+    const insideField = grid.equal(local.sub(this._gpuBakedFieldMinNode).div(cellSize)).all().toVar();
+    const distance = insideField.select(blended.sign().mul(min(blended.abs(), nearest)), nearest).toVar();
+    const unitNormal = normal.div(normal.length().max(Number.EPSILON)).toVar();
+    // Plane projection is accurate inside the field; beyond it, the nearest stored surface point is closer.
+    return {
+      distance: distance as Node<'float'>,
+      normal: unitNormal as Node<'vec3'>,
+      point: insideField.select(local.sub(unitNormal.mul(distance)), nearestPoint) as Node<'vec3'>,
+    };
   }
 
   protected getLocalBounds(): THREE.Box3 {
@@ -720,46 +803,80 @@ class SpatialEffect extends THREE.Object3D {
     return transformPointGPU(this.getGPUParticleWorldPosition(particle), this._gpuWorldToLocalNode);
   }
 
+  /**
+   * Bakes, per cell, the plane through the nearest surface point: an outward normal in xyz and the plane
+   * offset in w, so dot(normal, p) + w is the signed distance estimate. The field covers the geometry plus
+   * one cell, independent of feather; points beyond it use the outermost cells' surface points.
+   */
   protected ensureBakedField(): void {
-    if (!this.geometry && this.feather <= 0) {
+    if (!this.geometry) {
       this._bakedFieldTexture = undefined;
       return;
     }
 
     const geometryKey = this.getGeometryRevisionKey();
+    const resolution = this.bakedFieldResolution;
 
     if (
       this._bakedFieldTexture &&
       this._bakedFieldGeometry === this.geometry &&
-      this._bakedFieldFeather === this.feather &&
-      this._bakedFieldResolution === this.bakedFieldResolution &&
+      this._bakedFieldResolution === resolution &&
       this._bakedFieldGeometryKey === geometryKey
     )
       return;
 
-    const bounds = this.getBakedFieldLocalBounds();
-    const resolution = this.bakedFieldResolution;
-    const data = new Uint8Array(resolution * resolution * resolution);
-    const point = new THREE.Vector3();
-    const step = new THREE.Vector3(
-      resolution > 1 ? bounds.getSize(new THREE.Vector3()).x / (resolution - 1) : 0,
-      resolution > 1 ? bounds.getSize(new THREE.Vector3()).y / (resolution - 1) : 0,
-      resolution > 1 ? bounds.getSize(new THREE.Vector3()).z / (resolution - 1) : 0,
-    );
-
+    const geometry = this.geometry;
+    const bounds = this.getLocalBounds().clone();
+    const size = bounds.getSize(new THREE.Vector3());
+    bounds.expandByScalar(Math.max(size.x, size.y, size.z, Number.EPSILON) / Math.max(resolution - 3, 1));
+    bounds.getSize(this._bakedFieldSize).max(new THREE.Vector3(Number.EPSILON, Number.EPSILON, Number.EPSILON));
     this._bakedFieldMin.copy(bounds.min);
-    bounds.getSize(this._bakedFieldSize);
-    this._bakedFieldSize.max(new THREE.Vector3(Number.EPSILON, Number.EPSILON, Number.EPSILON));
     this._gpuBakedFieldMinNode.value.copy(this._bakedFieldMin);
     this._gpuBakedFieldSizeNode.value.copy(this._bakedFieldSize);
+    this._gpuBakedFieldCellsNode.value = resolution - 1;
 
-    let index = 0;
+    const bvh = this.getCurrentBVH();
+    const position = geometry.getAttribute('position');
+    const index = geometry.index;
+    const data = new Float32Array(resolution ** 3 * 4);
+    const point = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    const triangle = new THREE.Triangle();
+    let hit: HitPointInfo | null = null;
+    let offset = 0;
+
     for (let z = 0; z < resolution; z += 1) {
       for (let y = 0; y < resolution; y += 1) {
         for (let x = 0; x < resolution; x += 1) {
-          point.set(bounds.min.x + step.x * x, bounds.min.y + step.y * y, bounds.min.z + step.z * z);
-          data[index] = Math.round(THREE.MathUtils.clamp(this.getLocalFeather(point), 0, 1) * 255);
-          index += 1;
+          point.set(x, y, z).multiply(this._bakedFieldSize).divideScalar(resolution - 1).add(this._bakedFieldMin);
+          hit = bvh.closestPointToPoint(point, hit ?? undefined);
+          if (!hit) {
+            normal.set(0, 0, 0);
+            data.set([0, 0, 0, 0], offset);
+            offset += 4;
+            continue;
+          }
+
+          normal.subVectors(point, hit.point);
+          if (normal.lengthSq() > 1e-12) {
+            normal.normalize();
+            if (this.containsLocalPosition(point)) normal.negate();
+          } else {
+            // On the surface the offset has no direction; use the face normal, assuming outward winding.
+            const face = hit.faceIndex * 3;
+            triangle.setFromAttributeAndIndices(
+              position,
+              index?.getX(face) ?? face,
+              index?.getX(face + 1) ?? face + 1,
+              index?.getX(face + 2) ?? face + 2,
+            );
+            triangle.getNormal(normal);
+          }
+          data[offset] = normal.x;
+          data[offset + 1] = normal.y;
+          data[offset + 2] = normal.z;
+          data[offset + 3] = -normal.dot(hit.point);
+          offset += 4;
         }
       }
     }
@@ -770,10 +887,10 @@ class SpatialEffect extends THREE.Object3D {
     } else {
       this._bakedFieldTexture?.dispose();
       const texture = new THREE.Data3DTexture(data, resolution, resolution, resolution);
-      texture.format = THREE.RedFormat;
-      texture.type = THREE.UnsignedByteType;
-      texture.minFilter = THREE.LinearFilter;
-      texture.magFilter = THREE.LinearFilter;
+      texture.format = THREE.RGBAFormat;
+      texture.type = THREE.FloatType;
+      texture.minFilter = THREE.NearestFilter;
+      texture.magFilter = THREE.NearestFilter;
       texture.wrapS = THREE.ClampToEdgeWrapping;
       texture.wrapT = THREE.ClampToEdgeWrapping;
       texture.wrapR = THREE.ClampToEdgeWrapping;
@@ -781,19 +898,9 @@ class SpatialEffect extends THREE.Object3D {
       texture.needsUpdate = true;
       this._bakedFieldTexture = texture;
     }
-    this._bakedFieldGeometry = this.geometry;
-    this._bakedFieldFeather = this.feather;
+    this._bakedFieldGeometry = geometry;
     this._bakedFieldResolution = resolution;
     this._bakedFieldGeometryKey = geometryKey;
-  }
-
-  private getBakedFieldLocalBounds(): THREE.Box3 {
-    if (!this.geometry) {
-      const radius = Math.max(this.feather, Number.EPSILON);
-      return new THREE.Box3(new THREE.Vector3(-radius, -radius, -radius), new THREE.Vector3(radius, radius, radius));
-    }
-
-    return this.getLocalBounds().clone().expandByScalar(Math.max(this.feather, Number.EPSILON));
   }
 
   private getGeometryRevisionKey(): string {
@@ -809,28 +916,40 @@ class SpatialEffect extends THREE.Object3D {
   }
 
   modify(particles: Particle[], deltaTime: number, particleSystem: ParticleSystem): void {
-    const end = this.benchmarks.begin('update');
+    const end = this.getSystemBenchmarks(particleSystem).begin('update');
     try { this.modifyPopulation(particles, deltaTime, particleSystem); } finally { end?.(); }
   }
 
   private modifyPopulation(particles: Particle[], deltaTime: number, particleSystem: ParticleSystem): void {
-    particles
-      .filter(particle => particle.alive)
-      .filter(particle => this.test(particle, particleSystem))
-      .filter(particle => this.condition(particle))
-      .forEach(particle =>
-        this._modifyParticle(
-          particle,
-          particleSystem.getParticleDeltaTime?.(particle, deltaTime) ?? deltaTime,
-          particleSystem,
-        ),
-      );
+    this.updateWorldMatrix(true, false);
+    this._batchWorldToLocal.copy(this.matrixWorld).invert();
+    this._batchSimulationIsWorld = particleSystem.simulationSpace === 'world';
+    if (!this._batchSimulationIsWorld) {
+      particleSystem.updateWorldMatrix(true, false);
+      particleSystem.getSimulationToWorldMatrix(this._batchSimulationToWorld);
+    }
+    this._batchSystem = particleSystem;
+    try {
+      particles
+        .filter(particle => particle.alive)
+        .filter(particle => this.test(particle, particleSystem))
+        .filter(particle => this.condition(particle))
+        .forEach(particle =>
+          this._modifyParticle(
+            particle,
+            particleSystem.getParticleDeltaTime?.(particle, deltaTime) ?? deltaTime,
+            particleSystem,
+          ),
+        );
+    } finally {
+      this._batchSystem = undefined;
+      this._batchFeathers.clear();
+    }
   }
 
   protected _modifyParticle(particle: Particle, deltaTime: number, particleSystem: ParticleSystem): void {
-    getParticleWorldPosition(particle, particleSystem, this.localParticlePosition);
-
-    const feather = this._test ? 1 : this.getFeather(this.localParticlePosition);
+    // test() already sampled this particle's feather during the current modify() call.
+    const feather = this.getAcceptedStrength(particle, particleSystem);
     if (feather <= 0) return;
 
     if (this._modifyFeather) {
@@ -951,10 +1070,15 @@ class SpatialEffect extends THREE.Object3D {
   }
 
   private easeFeatherGPU(feather: Node<'float'>): Node<'float'> {
+    return this.easeGPU(value => this.easeFeather(value), feather);
+  }
+
+  /** Applies a CPU easing function on GPU through a 17-sample lookup table over zero through one. */
+  protected easeGPU(easing: (value: number) => number, value: Node<'float'>): Node<'float'> {
     const resolution = 17;
-    const values = Array.from({ length: resolution }, (_, index) => float(this.easeFeather(index / (resolution - 1))));
+    const values = Array.from({ length: resolution }, (_, index) => float(easing(index / (resolution - 1))));
     const samples = array(values);
-    const position = feather.clamp(0, 1).mul(resolution - 1);
+    const position = value.clamp(0, 1).mul(resolution - 1);
     const lowerPosition = position.floor();
     const lower = samples.element(int(lowerPosition)) as Node<'float'>;
     const upper = samples.element(int(lowerPosition.add(1).min(resolution - 1))) as Node<'float'>;

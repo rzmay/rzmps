@@ -37,26 +37,6 @@ static BOID_RANGE_INFLUENCE_THRESHOLD: number = 1e-6;
 
 ***
 
-<a id="gpu_debug"></a>
-
-### GPU\_DEBUG
-
-```ts
-static GPU_DEBUG: boolean = false;
-```
-
-***
-
-<a id="gpu_debug_interval"></a>
-
-### GPU\_DEBUG\_INTERVAL
-
-```ts
-static GPU_DEBUG_INTERVAL: number = 30;
-```
-
-***
-
 <a id="gpu_dynamic_value_resolution"></a>
 
 ### GPU\_DYNAMIC\_VALUE\_RESOLUTION

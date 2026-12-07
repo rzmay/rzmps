@@ -10,6 +10,19 @@ export const POINT_IN_MESH_DIRECTIONS = [
 ];
 
 const ray = new THREE.Ray();
+const hit = new THREE.Vector3();
+// Reused per call; containment queries run once per particle and must not allocate hit records.
+const distances: number[] = [];
+const collectHits = {
+  intersectsBounds: (box: THREE.Box3) => ray.intersectsBox(box),
+  intersectsTriangle: (triangle: THREE.Triangle) => {
+    // Double-sided, matching bvh.raycast(ray, THREE.DoubleSide).
+    if (ray.intersectTriangle(triangle.a, triangle.b, triangle.c, false, hit)) {
+      distances.push(hit.distanceTo(ray.origin));
+    }
+    return false;
+  },
+};
 
 export function countDistinctRayHits(
   point: THREE.Vector3,
@@ -18,17 +31,17 @@ export function countDistinctRayHits(
   epsilon: number,
 ): number {
   ray.set(point, direction);
-  const distances = bvh.raycast(ray, THREE.DoubleSide)
-    .map(({ distance }) => distance)
-    .sort((a, b) => a - b);
+  distances.length = 0;
+  bvh.shapecast(collectHits);
+  distances.sort((a, b) => a - b);
   let count = 0;
   let previous = -Infinity;
-  distances.forEach((distance) => {
+  for (const distance of distances) {
     if (distance - previous > epsilon) {
       count += 1;
       previous = distance;
     }
-  });
+  }
   return count;
 }
 

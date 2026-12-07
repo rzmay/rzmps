@@ -543,8 +543,17 @@ window.traceMultigrid = async () => {
 };
 
 window.testRestart = async () => {
+  const occupied = values => {
+    let count = 0;
+    for (let i = 0; i < values.length; i += 4) if (values[i] !== 0) count++;
+    return count;
+  };
+  const cells = gas.cellCount;
+  const occupiedBefore = occupied(await read(gas.densityCurrent.value));
   system.clearParticles();
   system.start();
+  // The restarted burst injects density at a random emitter position during this frame, so its peak
+  // varies by run; a retained field instead keeps every previously occupied cell non-zero.
   system.advanceFrames(1, 1 / 60);
   const values = await read(gas.densityCurrent.value);
   let maxDensity = 0, nonfinite = 0;
@@ -552,7 +561,8 @@ window.testRestart = async () => {
     if (!Number.isFinite(values[i])) nonfinite++;
     else maxDensity = Math.max(maxDensity, values[i]);
   }
-  return { maxDensity, nonfinite, capacity: gas.volumeGrid.capacity };
+  return { maxDensity, nonfinite, capacity: gas.volumeGrid.capacity, cells, occupiedBefore,
+    occupiedAfter: occupied(values) };
 };
 
 

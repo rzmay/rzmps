@@ -173,10 +173,14 @@ export function gasBenchmarkCases() {
             phases: { ...gas.capacityMetrics, ...gas.poolAllocation.metrics },
             retained: old.every((buffer, i) => {
               if (!packed.has(i)) return hash(buffer) === hash(next[i].slice(0, buffer.byteLength));
-              const planeBytes = oldCells * 16;
-              return hash(buffer.slice(0, planeBytes)) === hash(next[i].slice(0, planeBytes))
-                && hash(buffer.slice(planeBytes)) === hash(next[i].slice(gas.cellCount * 16,
-                  gas.cellCount * 16 + buffer.byteLength - planeBytes));
+              // Packed attributes hold one vec4 plane per cell; each plane moves to the new cell stride.
+              const planeBytes = oldCells * 16, nextPlaneBytes = gas.cellCount * 16;
+              for (let plane = 0; plane < buffer.byteLength / planeBytes; plane++) {
+                const before = buffer.slice(plane * planeBytes, (plane + 1) * planeBytes);
+                const after = next[i].slice(plane * nextPlaneBytes, plane * nextPlaneBytes + planeBytes);
+                if (hash(before) !== hash(after)) return false;
+              }
+              return true;
             }) };
           if (!state.lifecycle.capacity.retained) throw new Error('Capacity growth changed retained gas storage');
         }

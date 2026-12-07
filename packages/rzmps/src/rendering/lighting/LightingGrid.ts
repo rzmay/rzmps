@@ -12,6 +12,7 @@ import { boundsVector } from '../../spatial/structures/spatialGridDomain.utils';
 import { fibonacciDirections, directionTransfer, shRadianceGPU,
   SceneLightingCollection, lightVisible } from './lightingGrid.utils';
 import EnvironmentSH from './EnvironmentSH';
+import prepareComputePrograms from '../../utils/gpu/prepareComputePrograms';
 
 export interface LightingGridOptions {
   /** Cascade count. Defaults to two. */
@@ -176,7 +177,7 @@ export default class LightingGrid {
     this.update(renderer, scene, bounds, source);
     const nodes = this.cascades.flatMap(level => [level.injection!, level.merge!]);
     if (this.scatterNode) nodes.push(this.scatterNode);
-    await renderer.compileComputeAsync(nodes);
+    await prepareComputePrograms(renderer, nodes);
   }
 
   /** Update only changed lighting inputs. Density samplers and bounds are in world space. */

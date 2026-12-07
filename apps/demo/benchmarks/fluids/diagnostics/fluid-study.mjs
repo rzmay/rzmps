@@ -50,8 +50,8 @@ try {
   for (const strength of [0, 0.2, 2]) {
     await open('volumetricSmoke');
     await page.evaluate(() => window.runFrames(30));
-    await page.evaluate(strength => {
-      window.seedGas();
+    await page.evaluate(async strength => {
+      await window.seedGas();
       window.debugFluid.flip.vorticityStrength = strength;
     }, strength);
     const initial = await page.evaluate(() => window.runFrames(1));

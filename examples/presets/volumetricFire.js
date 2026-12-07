@@ -145,17 +145,17 @@ export default async function createVolumetricFire() {
       emissiveByTemperature: new Curve({ 0.08: 0, 0.45: 1 }),
       emissiveByDensity: new Curve({ 0: [0, Easing.linear], 0.125: [1, Easing.linear] }),
       // Hot gas has distinct flame tongues; smoke uses a gentler, slightly finer mask.
-      densityNoiseStrengthByTemperature: [0.25, 1.5],
-      densityNoiseContrastByTemperature: [0.5, 1.25],
-      densityNoiseFrequencyByTemperature: [1.25, 2],
-      densityNoiseStrength: 1,
-      densityNoiseContrast: 2,
+      densityNoiseStrengthByTemperature: [0.25, 0.75],
+      densityNoiseContrastByTemperature: [0.75, 2],
+      densityNoiseFrequencyByTemperature: [1.25, 5],
+      densityNoiseStrength: 2,
+      densityNoiseContrast: 1,
       densityNoiseFrequency: 1,
-      densityNoiseSpeed: 4,
+      densityNoiseSpeed: 2,
       densityNoiseOctaves: 1,
       // Smoke follows the flow; hot flame tongues retain their rapid, mostly unstretched flicker.
-      densityNoiseStretch: 0.25,
-      densityNoiseStretchByTemperature: [1, 0.1],
+      densityNoiseStretch: 1,
+      densityNoiseStretchByTemperature: [1, 0.5],
       densityNoiseStretchBySpeed: [0, 1],
     }),
     new LightRenderer({
@@ -194,7 +194,7 @@ export default async function createVolumetricFire() {
         radialSpeed: 1,
         initialValues: {
           lifetime: 0.9,
-          scale: 1.5,
+          scale: 2,
           velocity: new THREE.Vector3(0, 0.6, 0),
           color: '#ffffff',
           rotation: [-Math.PI, Math.PI],
@@ -228,7 +228,7 @@ export default async function createVolumetricFire() {
         materialOptions: {
           transmission: 1,
           distortionMap,
-          distortionStrength: 0.05,
+          distortionStrength: 0.025,
           depthWrite: false,
         },
       }),

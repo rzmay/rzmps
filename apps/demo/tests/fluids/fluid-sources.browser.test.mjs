@@ -29,6 +29,10 @@ test('gas source lifetime, alpha and source-particle collision bound grid inject
     for (const [remaining, alpha, dt] of [[1, 1, 0.01], [0.01, 1, 0.5], [1, 0.5, 0.01]]) {
       await open();
       amounts.push(await page.evaluate(async ({ remaining, alpha, dt }) => {
+        // Simulate each update as a single step. With substeps, an update longer than the catch-up
+        // budget discards its oldest time first, which would age the source out unsimulated.
+        window.debugFluid.flip.adaptiveTimestep = false;
+        window.debugFluid.system.substep = false;
         window.seedGasSource(remaining, alpha);
         return (await window.runFrames(1, dt)).field.sum;
       }, { remaining, alpha, dt }));

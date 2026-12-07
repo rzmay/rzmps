@@ -388,34 +388,44 @@ if (example === 'flipFluid' && new URLSearchParams(location.search).get('reviewL
 }
 if (memoryAttribution) memoryPhases.push({ phase: 'first populated', ...memoryAttribution.scan() });
 window.debugFluid = { renderer, scene, system, flip, camera, THREE, sceneLifecycle, resourceTracking,
-  memoryAttribution, memoryPhases,
+  memoryAttribution, memoryPhases, readField, cellCenters,
   gpu: { Fn, If, instanceIndex, storage, vec4, StorageBufferAttribute } };
 async function readField(attribute, channels = 4) {
   const values = new Float32Array(await renderer.getArrayBufferAsync(attribute));
-  const grid = flip.volumeGrid;
+  // Gas stores fields in its volume grid; FLIP stores them in its sparse work grid.
+  const grid = flip.volumeGrid ?? flip.workGrid;
   if (!grid) return values;
   const pages = new Uint32Array(await renderer.getArrayBufferAsync(grid.pagesAttribute));
-  const n = flip.resolution, b = grid.brickSide, bricks = n / b;
-  const dense = new Float32Array(n ** 3 * channels);
-  for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const page = pages[Math.floor(x / b) + bricks * (Math.floor(y / b) + bricks * Math.floor(z / b))];
+  // Automatic domains are rectangular, so index the dense copy by the grid's per-axis dimensions.
+  const { x: nx, y: ny, z: nz } = grid.gridDimensions, b = grid.brickSide;
+  const bx = nx / b, by = ny / b;
+  const dense = new Float32Array(nx * ny * nz * channels);
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+    const page = pages[Math.floor(x / b) + bx * (Math.floor(y / b) + by * Math.floor(z / b))];
     if (!page) continue;
     const packed = (page - 1) * b ** 3 + x % b + b * (y % b + b * (z % b));
-    const index = x + n * (y + n * z);
+    const index = x + nx * (y + ny * z);
     dense.set(values.subarray(packed * channels, (packed + 1) * channels), index * channels);
   }
   return dense;
 }
+/** Per-axis cell counts of the dense layouts returned by readField and readFaces. */
+function fieldDimensions() {
+  const grid = flip.volumeGrid ?? flip.workGrid;
+  return grid ? grid.gridDimensions.toArray() : [flip.resolution, flip.resolution, flip.resolution];
+}
+/** Dense MAC faces indexed x + (nx + 1) * (y + (ny + 1) * z), one face axis per vec4 channel. */
 async function readFaces() {
   const values = new Float32Array(await renderer.getArrayBufferAsync(flip.pressureProjection.attribute));
   const grid = flip.volumeGrid;
   if (!grid) return values;
   const pages = new Uint32Array(await renderer.getArrayBufferAsync(grid.pagesAttribute));
-  const n = flip.resolution, side = n + 1, b = grid.brickSide, bricks = n / b, bs = b + 1;
-  const dense = new Float32Array(side ** 3 * 4);
-  const owner = c => c.map(value => Math.max(0, Math.min(bricks - 1, Math.floor(value / b))));
-  const pageAt = c => pages[c[0] + bricks * (c[1] + bricks * c[2])];
-  for (let z = 0; z <= n; z++) for (let y = 0; y <= n; y++) for (let x = 0; x <= n; x++) {
+  const [nx, ny, nz] = fieldDimensions(), sx = nx + 1, sy = ny + 1, b = grid.brickSide, bs = b + 1;
+  const bricks = [nx / b, ny / b, nz / b];
+  const dense = new Float32Array(sx * sy * (nz + 1) * 4);
+  const owner = c => c.map((value, i) => Math.max(0, Math.min(bricks[i] - 1, Math.floor(value / b))));
+  const pageAt = c => pages[c[0] + bricks[0] * (c[1] + bricks[1] * c[2])];
+  for (let z = 0; z <= nz; z++) for (let y = 0; y <= ny; y++) for (let x = 0; x <= nx; x++) {
     for (let axis = 0; axis < 3; axis++) {
       const c = [x, y, z];
       let brick = owner(c);
@@ -429,19 +439,20 @@ async function readFaces() {
       const local = c.map((value, i) => value - brick[i] * b);
       if (local.some(value => value < 0 || value > b)) continue;
       const index = (page - 1) * bs ** 3 + local[0] + bs * (local[1] + bs * local[2]);
-      dense[4 * (x + side * (y + side * z)) + axis] = values[4 * index + axis];
+      dense[4 * (x + sx * (y + sy * z)) + axis] = values[4 * index + axis];
     }
   }
   return dense;
 }
-function activateDiagnosticGasDomain() {
+/** Makes every gas brick resident. Pool growth is asynchronous, so callers must await it. */
+async function activateDiagnosticGasDomain() {
   if (!flip.volumeGrid) return;
   const capacity = flip.volumeGrid.brickCount;
   if (flip.maxActiveBricks !== capacity) {
     flip.maxActiveBricks = capacity;
     system.advanceFrames(1, 1 / 60);
   }
-  flip.growBrickPool(renderer, capacity);
+  await flip.growBrickPool(renderer, capacity);
   const grid = flip.volumeGrid;
   renderer.compute(Fn(() => {
     grid.pages.element(instanceIndex).assign(instanceIndex.add(1));
@@ -465,6 +476,14 @@ window.probe = async (start, end, radius = 0.06) => {
   renderer.compute(node);
   return [...new Float32Array(await renderer.getArrayBufferAsync(output))];
 };
+/** World-space center of a cell in the dense layout returned by readField, x fastest. */
+function cellCenters(fluid) {
+  const origin = fluid.bounds.min, size = fluid.cellSize;
+  const n = (fluid.volumeGrid ?? fluid.workGrid)?.gridDimensions ?? new THREE.Vector3().setScalar(fluid.resolution);
+  return index => [index % n.x, Math.floor(index / n.x) % n.y, Math.floor(index / (n.x * n.y))]
+    .map((value, axis) => origin.getComponent(axis) + (value + 0.5) * size);
+}
+
 window.runFrames = async (frames, dt = 1 / 60) => {
   for (let i = 0; i < frames; i++) {
     sceneLifecycle?.update?.(dt);
@@ -488,12 +507,13 @@ window.runFrames = async (frames, dt = 1 / 60) => {
   let field;
   if (flip.densityCurrent) {
     const values = await readField(flip.densityCurrent.value);
+    const cellCenter = cellCenters(flip);
     let sum = 0, peak = 0, heat = 0, centroidX = 0, centroidY = 0;
     for (let i = 0; i < values.length; i += 4) {
       sum += values[i];
-      centroidX += values[i] * (flip.bounds.min.x + (i / 4 % flip.resolution + 0.5) * flip.cellSize);
-      centroidY += values[i] * (flip.bounds.min.y
-        + (Math.floor(i / 4 / flip.resolution) % flip.resolution + 0.5) * flip.cellSize);
+      const center = cellCenter(i / 4);
+      centroidX += values[i] * center[0];
+      centroidY += values[i] * center[1];
       peak = Math.max(peak, values[i]);
       heat += values[i + 1];
     }
@@ -503,7 +523,6 @@ window.runFrames = async (frames, dt = 1 / 60) => {
     let negative = 0, nonfinite = 0, maxColorError = 0, maxTemperatureError = 0;
     let minTemperature = Infinity, maxTemperature = -Infinity, maxColor = 0;
     let gaussianError = 0, expectedSum = 0;
-    const cellSize = flip.cellSize;
     for (let i = 0; i < values.length; i += 4) {
       const speedSq = velocities[i] ** 2 + velocities[i + 1] ** 2 + velocities[i + 2] ** 2;
       energy += speedSq * values[i];
@@ -524,10 +543,8 @@ window.runFrames = async (frames, dt = 1 / 60) => {
         [0.2, 0.4, 0.8].forEach((ratio, channel) => {
           maxColorError = Math.max(maxColorError, Math.abs(colors[i + channel] - values[i] * ratio));
         });
-        const index = i / 4, n = flip.resolution;
-        const x = flip.bounds.min.x + (index % n + 0.5) * cellSize - 0.3 * window.gaussianTime;
-        const y = flip.bounds.min.y + (Math.floor(index / n) % n + 0.5) * cellSize;
-        const z = flip.bounds.min.z + (Math.floor(index / (n * n)) + 0.5) * cellSize;
+        const [cx, y, z] = cellCenter(i / 4);
+        const x = cx - 0.3 * window.gaussianTime;
         const expected = Math.exp(-(x * x + y * y + z * z) / (2 * 0.35 ** 2));
         gaussianError += Math.abs(values[i] - expected);
         expectedSum += expected;
@@ -553,8 +570,10 @@ window.moveParticle = (position, velocity = [0, 0, 0], slot = 0, speed) => {
     });
   })().compute(buffers.count));
 };
-window.seedGas = (kind = 'rotating') => {
-  activateDiagnosticGasDomain();
+window.seedGas = async (kind = 'rotating') => {
+  await activateDiagnosticGasDomain();
+  // Analytic fields measure transport alone; live preset sources would keep injecting gas.
+  window.stopGasSources();
   flip.pressureProjection?.invalidate();
   const gaussian = ['gaussian', 'wall', 'mixed'].includes(kind);
   window.gaussianTime = kind === 'gaussian' ? 0 : undefined;
@@ -681,19 +700,21 @@ window.stopGasSources = () => {
 window.gasWallMetrics = async () => {
   const values = await readField(flip.densityCurrent.value);
   const solid = await readField(flip.solidAttribute, 1);
+  // Partially covered cells keep their open volume; only cells with no fluid fraction must stay empty.
+  const openness = await readField(flip.boundaryAttribute);
+  const center = cellCenters(flip);
   let leaked = 0, occupiedDensity = 0, solidCells = 0;
-  for (let index = 0; index < flip.resolution ** 3; index++) {
-    const x = flip.bounds.min.x + (index % flip.resolution + 0.5) * flip.cellSize;
-    if (x > 1) leaked += values[index * 4];
+  for (let index = 0; index < solid.length; index++) {
+    if (center(index)[0] > 1) leaked += values[index * 4];
     if (solid[index] > 0.5) {
-      occupiedDensity += values[index * 4];
+      if (openness[index * 4 + 3] <= 0) occupiedDensity += values[index * 4];
       solidCells += 1;
     }
   }
   return { leaked, occupiedDensity, solidCells };
 };
 window.projectGas = async (iterations, mode = 'smooth', fullDomain = true) => {
-  if (fullDomain) activateDiagnosticGasDomain();
+  if (fullDomain) await activateDiagnosticGasDomain();
   flip.pressureIterations = iterations;
   const seed = flip.computeCells(index => {
     const center = flip.cellCenter(flip.cellCoordinate(index));
@@ -708,15 +729,15 @@ window.projectGas = async (iterations, mode = 'smooth', fullDomain = true) => {
   const output = await readField(flip.velocityCurrentAttribute);
   const divergence = values => {
     let central = 0, forward = 0, count = 0;
-    const n = flip.resolution, h = flip.cellSize;
-    for (let z = 1; z < n - 1; z++) for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) {
-      const i = x + n * (y + n * z);
+    const [nx, ny, nz] = fieldDimensions(), h = flip.cellSize, dy = nx, dz = nx * ny;
+    for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+      const i = x + nx * (y + ny * z);
       const center = (values[(i + 1) * 4] - values[(i - 1) * 4]
-        + values[(i + n) * 4 + 1] - values[(i - n) * 4 + 1]
-        + values[(i + n * n) * 4 + 2] - values[(i - n * n) * 4 + 2]) / (2 * h);
+        + values[(i + dy) * 4 + 1] - values[(i - dy) * 4 + 1]
+        + values[(i + dz) * 4 + 2] - values[(i - dz) * 4 + 2]) / (2 * h);
       const face = (values[(i + 1) * 4] - values[i * 4]
-        + values[(i + n) * 4 + 1] - values[i * 4 + 1]
-        + values[(i + n * n) * 4 + 2] - values[i * 4 + 2]) / h;
+        + values[(i + dy) * 4 + 1] - values[i * 4 + 1]
+        + values[(i + dz) * 4 + 2] - values[i * 4 + 2]) / h;
       central += center * center;
       forward += face * face;
       count++;
@@ -729,18 +750,18 @@ window.projectGas = async (iterations, mode = 'smooth', fullDomain = true) => {
     const pressure = await readField(flip.pressureCurrentAttribute, 1);
     const rhs = await readField(flip.divergenceAttribute, 1);
     const solids = await readField(flip.solidAttribute, 1);
-    const n = flip.resolution, h = flip.cellSize, side = n + 1;
+    const dimensions = fieldDimensions(), [nx, ny, nz] = dimensions, h = flip.cellSize;
     const grid = flip.volumeGrid;
     const pages = grid ? new Uint32Array(await renderer.getArrayBufferAsync(grid.pagesAttribute)) : undefined;
     const active = (x, y, z) => {
       if (!grid) return true;
-      const b = grid.brickSide, bricks = n / b;
-      return pages[Math.floor(x / b) + bricks * (Math.floor(y / b) + bricks * Math.floor(z / b))] > 0;
+      const b = grid.brickSide, bx = nx / b, by = ny / b;
+      return pages[Math.floor(x / b) + bx * (Math.floor(y / b) + by * Math.floor(z / b))] > 0;
     };
-    const cell = (x, y, z) => x + n * (y + n * z);
-    const face = (x, y, z, axis) => faces[4 * (x + side * (y + side * z)) + axis];
+    const cell = (x, y, z) => x + nx * (y + ny * z);
+    const face = (x, y, z, axis) => faces[4 * (x + (nx + 1) * (y + (ny + 1) * z)) + axis];
     let before = 0, after = 0, residualError = 0, blockedFlux = 0, count = 0;
-    for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
       const i = cell(x, y, z);
       if (solids[i] >= 0.5 || !active(x, y, z)) continue;
       const projected = (face(x + 1, y, z, 0) - face(x, y, z, 0)
@@ -750,7 +771,7 @@ window.projectGas = async (iterations, mode = 'smooth', fullDomain = true) => {
       for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
         const c = [x, y, z];
         c[axis] += sign;
-        if (c[axis] < 0 || c[axis] >= n) laplacian -= 2 * pressure[i];
+        if (c[axis] < 0 || c[axis] >= dimensions[axis]) laplacian -= 2 * pressure[i];
         else if (solids[cell(...c)] < 0.5) laplacian += pressure[cell(...c)] - pressure[i];
         else {
           const f = [x, y, z];
@@ -854,8 +875,8 @@ window.testMovingFluidWall = async () => {
   return { moved, motion: flip.particleCollisionBackend.hasMotion,
     before, stats: { ...flip.particleCollisionBackend.stats } };
 };
-window.seedUniformGas = () => {
-  activateDiagnosticGasDomain();
+window.seedUniformGas = async () => {
+  await activateDiagnosticGasDomain();
   window.seedGasSource(0, 0);
   renderer.compute(flip.computeCells(index => {
     flip.densityCurrent.element(index).assign(vec4(0.5, 0.25, 0, 0));
@@ -866,11 +887,16 @@ window.seedUniformGas = () => {
 };
 window.gasCapFlux = async () => {
   const values = await readFaces();
-  const n = flip.resolution, side = n + 1;
+  const dimensions = fieldDimensions(), sx = dimensions[0] + 1, sy = dimensions[1] + 1;
   let flux = 0;
-  for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) for (const edge of [0, n]) {
-    for (const [axis, c] of [[0, [edge, a, b]], [1, [a, edge, b]], [2, [a, b, edge]]]) {
-      flux = Math.max(flux, Math.abs(values[4 * (c[0] + side * (c[1] + side * c[2])) + axis]));
+  for (let axis = 0; axis < 3; axis++) {
+    const [u, v] = [0, 1, 2].filter(other => other !== axis);
+    for (let a = 0; a < dimensions[u]; a++) for (let b = 0; b < dimensions[v]; b++) {
+      for (const edge of [0, dimensions[axis]]) {
+        const c = [0, 0, 0];
+        c[axis] = edge; c[u] = a; c[v] = b;
+        flux = Math.max(flux, Math.abs(values[4 * (c[0] + sx * (c[1] + sy * c[2])) + axis]));
+      }
     }
   }
   return flux;
@@ -890,9 +916,11 @@ window.checkGridBoundsAndCycle = async () => {
   })().compute(1));
   grid.rebuild(renderer, buffers, Symbol('capped-grid-check'));
   const bounds = await grid.readBounds(renderer);
-  const coordinate = new THREE.Vector3().setScalar(grid.cellsPerAxis / 2);
+  // Volume quality can resolve fewer cells than cellsPerAxis; address the grid by its active dimensions.
+  const dimensions = grid.gridDimensions;
+  const coordinate = dimensions.clone().divideScalar(2).floor();
   const position = coordinate.clone().addScalar(0.5)
-    .multiply(bounds.getSize(new THREE.Vector3()).divideScalar(grid.cellsPerAxis)).add(bounds.min);
+    .multiply(bounds.getSize(new THREE.Vector3()).divide(dimensions)).add(bounds.min);
   const bucket = grid.constructor.hashCoordinate(coordinate, grid.hashCapacity);
   const heads = storage(grid.headAttribute, 'uint', grid.headAttribute.count);
   const coordinates = storage(grid.coordinateAttribute, 'ivec4', grid.coordinateAttribute.count);

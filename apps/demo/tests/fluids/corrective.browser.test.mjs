@@ -99,7 +99,8 @@ try {
   const restart = await page.evaluate(() => window.testRestart());
   console.log('Restart:', restart);
   assert.equal(restart.nonfinite, 0);
-  assert(restart.maxDensity < 0.5, 'clear/reset must discard the previous persistent gas field');
+  assert(restart.occupiedBefore > restart.cells * 0.9, 'the restart fixture starts from an occupied field');
+  assert(restart.occupiedAfter < restart.occupiedBefore / 4, 'clear/reset must discard the previous persistent gas field');
   assert.deepEqual(errors, []);
   await fs.writeFile(path.join(output, 'metrics.json'), JSON.stringify({
     preparation, growth, iterative, multigrid, early, boundary, lifecycle, resized, transfers, restart,

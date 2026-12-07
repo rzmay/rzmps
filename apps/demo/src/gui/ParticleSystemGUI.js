@@ -490,8 +490,6 @@ export class ParticleSystemGUI {
     folder.add(system, 'simulationDistance', 0, 1000, 0.1).name('Simulation Distance');
     const gpuProcessing = folder.add(system, 'gpuProcessing').name('GPU Processing');
     if (this.viewState.renderer === 'webgl') gpuProcessing.disable();
-    folder.add(system, 'gpuDebug').name('GPU Debug');
-    folder.add(system, 'gpuDebugInterval', 1, 120, 1).name('GPU Debug Interval');
     const rendererMode = this.viewState.renderer;
     const gpuStatus = {
       get active() {

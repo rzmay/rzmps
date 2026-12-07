@@ -42,7 +42,7 @@ try {
   assert.equal(demoResponse.status(), 200);
   assert.equal(new URL(page.url()).pathname, '/', 'root must remain the demo after hydration');
   await page.waitForSelector('canvas');
-  assert.ok(await page.$('a[href="/docs/"]'), 'demo links to documentation');
+  assert.ok(await page.$('a[href^="/docs/"]'), 'demo links to documentation');
   const sidebar = '#landing-sidebar';
   const toggle = '.sidebar-toggle';
   await page.waitForSelector(sidebar, { visible: true });

@@ -160,6 +160,7 @@ export default class FluidPressureProjection {
   private pressureInitialized = false;
   private builds = new WeakMap<object, ComputeNode>();
   private centers = new WeakMap<object, ComputeNode>();
+  private passThrough = new WeakMap<object, WeakMap<object, ComputeNode>>();
   private divergenceNode?: ComputeNode;
   private pressureNodes: ComputeNode[] = [];
   private fallbackPressureNodes: ComputeNode[] = [];
@@ -1076,13 +1077,16 @@ export default class FluidPressureProjection {
     this.storageRenderer = renderer;
     const controls = this.controls?.();
     const { minimum, maximum, tolerance } = normalizePressureControls(iterations, controls);
+    // Zero iterations disable the projection. Faces are still rebuilt from the input for sampling,
+    // but a warm-started pressure retained from an earlier solve must not be applied.
+    const disabled = maximum === 0;
     this.toleranceNode.value = tolerance;
     this.minimumNode.value = minimum;
     this.initialIterationsNode.value = tolerance > 0 ? 0 : maximum;
     const reset = !this.pressureInitialized;
     this.build(renderer, input);
     this.pressureInitialized = true;
-    if (controls?.warmStart === false || reset) {
+    if (controls?.warmStart === false || reset || disabled) {
       this.resetPressureNode ??= this.compute(index => {
         this.pressure.element(index).assign(0);
       });
@@ -1396,7 +1400,17 @@ export default class FluidPressureProjection {
       });
     this.centers.set(input, centerNode);
     if (!centerNode.name) this.namePrograms(input);
-    renderer.compute(centerNode);
+    if (disabled) {
+      // Without pressure the cell velocity is unchanged; face averaging would only smooth it.
+      let outputs = this.passThrough.get(input);
+      if (!outputs) this.passThrough.set(input, (outputs = new WeakMap()));
+      let copy = outputs.get(output);
+      if (!copy) {
+        copy = this.compute(index => { output.element(index).assign(input.element(index)); });
+        outputs.set(output, copy);
+      }
+      renderer.compute(copy);
+    } else renderer.compute(centerNode);
     if ((controls?.diagnostics || controls?.measureVelocity) && !this.preparing && !this.readPending) {
       if (controls.diagnostics) this.measure(renderer, output, false);
       else this.measureVelocity(renderer, output);

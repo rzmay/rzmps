@@ -12,6 +12,7 @@ import { sparseCellIndex } from './sparseVolumeSampling.utils';
 import type { ParticleSpatialGridOptions, ParticleSpatialGridRenderer } from '../ParticleSpatialGrid';
 import type { GPUParticleRenderBufferState, GPUParticleUpdateContext } from '../../../simulation/gpu/Particle';
 import { destroyGPUStorageAttribute } from '../../../simulation/gpu/Particle';
+import prepareComputePrograms from '../../../utils/gpu/prepareComputePrograms';
 
 type UintStorage = { element(index: Node | number): Node<'uint'> };
 type Vec4Storage = { element(index: Node | number): Node<'vec4'> };
@@ -316,9 +317,7 @@ export default class SparseVolumeGrid extends SpatialGrid {
       renderer.compute = compute;
       this.setLayoutMetadata(old, this.gridDimensions);
     }
-    await (renderer as ParticleSpatialGridRenderer & {
-      compileComputeAsync?(nodes: ComputeNode[]): Promise<void>;
-    }).compileComputeAsync?.(nodes);
+    await prepareComputePrograms(renderer, nodes);
   }
 
   protected invalidateStructure(): void {

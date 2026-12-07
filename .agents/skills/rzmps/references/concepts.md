@@ -453,7 +453,7 @@ mix: spatial mixing is controlled by transport and `scalarDiffusion`.
 
 Continuous emission retains fractional spawn timing between updates. Each newborn simulates only the time after its birth within the current step; scheduled bursts retain their own times. Module `deltaTime` arguments are seconds available to the selected particle. `realtime` remains age in milliseconds, and `time` remains normalized age. Initialization hooks and spawn observers see age zero.
 
-`substep` defaults to `true`. Display updates and `advanceFrames()` divide large simulation deltas using `substepDeltaTime`, which defaults to `1 / prewarmFPS` (24 FPS by default). Each substep includes emission, modules, spatial queries, collisions, lifecycle events, and owned subsystems. Renderer handoff and live environment capture occur after the final step. Set `substep: false` to integrate an interval once while retaining accurate birth ages.
+`substep` defaults to `true`. Display updates and `advanceFrames()` divide large simulation deltas using `substepDeltaTime`, which defaults to `1 / prewarmFPS` (24 FPS by default). Each substep includes emission, modules, spatial queries, collisions, lifecycle events, and owned subsystems. Renderer handoff and live environment capture occur after the final step; an `advanceFrames()` call likewise builds renderer output only for its final step. Trails still record history on every step, and renderer clocks cover the skipped steps. Set `substep: false` to integrate an interval once while retaining accurate birth ages.
 
 `maxCatchup` defaults to `null`, which uses the larger of system duration and finite maximum initial emitter lifetimes. `Emitter.getMaxLifetime()` uses the shared `maxDynamicNumber` sampler for constants, ranges, sets, and functions. Functions sample normalized time using `ParticleSystem.Settings.GPU_DYNAMIC_VALUE_RESOLUTION`; these maxima are approximate and may miss peaks between samples. Opaque values with no readable finite samples return `null` and are ignored. The estimate follows runtime edits to duration and emitter definitions. Set `maxCatchup` to an explicit number of simulation-time seconds to override it. A separate internal safeguard limits work to 240 substeps per supplied interval.
 
@@ -2045,10 +2045,11 @@ With `automaticFeather: false`, both callbacks receive a strength from zero thro
 example applies feathering explicitly and identically. With automatic feathering enabled, RZMPS
 blends supported particle fields around the callback instead.
 
-`SpatialEffect.Sphere`, `Box`, `Cone`, and `Torus` supply matching built-in CPU and GPU tests. Add
-`conditionGPU` only when adding a custom CPU `condition`. Add `testGPU` when replacing the volume's
-inclusion rule with a custom `test`; it returns a float influence rather than a JavaScript boolean.
-Custom geometry without `testGPU` uses a baked influence field.
+`SpatialEffect.Sphere`, `Box`, `Cone`, and `Torus` only create geometry; the CPU and GPU both
+evaluate that geometry, so later edits to it apply on both. Add `conditionGPU` only when adding a
+custom CPU `condition`. Add `testGPU` when replacing the volume's inclusion rule with a custom
+`test`; it returns a float influence rather than a JavaScript boolean. Without `testGPU`, the GPU
+reads a baked surface field built from the geometry, described in [GPU processing](https://rzmps.rzmay.com/docs/guides/gpu-processing.html).
 
 Spatial effects are scene objects. Their transforms can move while
 `updatePolicy: GeometryUpdatePolicy.TransformDynamic` updates transform data without
@@ -2331,6 +2332,19 @@ scene.add(cleanup);
 ```
 
 Name the updraft (`updraft.name = 'updraft'`) before using the filter shown above. A filter cannot find an unnamed field by that name. The direction vector supplies acceleration while the field applies its timestep. In custom callbacks, multiply acceleration by deltaTime before adding it to velocity.
+
+Built-in effects such as `ParticleForceField` and `KillZone` are ordinary spatial effects with a
+preset modifier. They accept the same `position`, `scale`, `inverted`, `tags`, `condition`, `test`,
+`feather` and `priority` options as a custom effect, and they are selected the same way. A
+`feather` distance extends a force field's influence outside its volume, fading the force to zero at
+the feather's outer edge; a kill zone removes any particle with positive influence. With a custom
+`test`, the test decides inclusion and the influence is full strength.
+
+`radialFalloff: true` additionally fades a force field from full strength at its local origin to
+zero at its surface, measured along the line from the origin through the particle. Pass
+`radialFalloffEasing` to shape that ramp. The field applies forces itself, so `getForce(particle,
+system)` is only needed to inspect the force a particle would receive; its result includes the
+effect's tags, test, feather and falloff, before the multiplier, mass and timestep.
 
 For a custom volume modifier, use `SpatialEffect.Box((particle, deltaTime) => { ... }, options, width, height, depth)`. Scale and position it like another Object3D. A custom `test` option can replace the geometric inclusion rule, while `inverted` applies to the opposite side of a volume. Choose a permanent priority for forces and a transient priority for temporary color or scale changes.
 
@@ -3048,8 +3062,13 @@ module or spatial effect after birth.
 
 Custom `SpatialEffect` implementations pair the CPU `modify`, `condition`, and `test` callbacks
 with `modifyGPU`, `conditionGPU`, and `testGPU`. The GPU test returns a float influence from 0 to 1,
-which supplies feather strength to `modifyGPU`. Built-in analytic volumes are batched and indexed.
-Custom geometry uses a baked field, controlled by `bakedFieldResolution`; set `updatePolicy` to
+which supplies feather strength to `modifyGPU`. Without `testGPU`, geometry, including geometry
+from built-in shape factories, uses a baked surface field: for each of `bakedFieldResolution`³ cells
+(16 by default, 16 bytes each) it stores the plane through the cell's nearest surface point. The GPU
+reconstructs the signed surface distance from the eight surrounding cells, which is exact on flat
+faces and closely tracks the CPU's exact distance elsewhere, then applies `feather` and its easing
+from that distance. Feather changes therefore need no rebake. Raise the resolution for thin or
+highly curved geometry. Set `updatePolicy` to
 `Static`, `TransformDynamic`, or `GeometryDynamic` when automatic change detection is not the best
 fit. Custom tests are not bounds-filtered because RZMPS cannot assume they depend on geometry.
 
@@ -4262,6 +4281,12 @@ The generated compute and render shaders must fit the default eight-storage-buff
 
 Custom renderers implement `_update` for CPU input and `_updateGPU` for native GPU input. The public `update` and `updateGPU` methods perform base-class preprocessing before calling these hooks.
 
+A renderer is updated only for simulation steps that can be drawn. Catch-up substeps and the earlier
+steps of one `advanceFrames()` call skip it, and readback-driven renderers update when a readback
+arrives. Renderers with their own clocks, such as animated noise or aging state, should advance by
+`this.takeSteppedTime(deltaTime)` rather than `deltaTime`: it returns all simulation time since the
+renderer's previous draw, or `deltaTime` itself when the renderer is updated outside system steps.
+
 ## Migration
 
 Remove the former update-rate LOD settings from systems, emitters, modules, and renderers. Put distance/falloff/quality settings in `ParticleSystem.lod`. Replace renderer size compensation with `compensation: CompensationMode.Size`, or choose `Children` for density approximation. Emitter and renderer count selection are now coordinated by the simulated population; modules always update survivors at their normal frequency.
@@ -4340,10 +4365,11 @@ Use [First Spatial Effect](https://rzmps.rzmay.com/docs/guides/first-spatial-eff
 rather than traversing the scene inside every particle callback. If you override `prepare()`, call
 `super.prepare(context)` when you rely on the base spatial collection behavior.
 
-On GPU, built-in analytic effects can be parameterized, batched, and indexed together. A custom
-effect must provide GPU callbacks to run there; an unsupported generic effect is skipped rather
-than forcing the whole system to CPU. Geometry-backed custom effects can use a baked inclusion
-field, and `updatePolicy` distinguishes static, transform-only, and deforming geometry updates.
+Shape factories such as `KillZone.Sphere` only create geometry. CPU and GPU both evaluate that
+geometry, so edits to it apply on both. A custom effect must provide GPU callbacks to run there; an
+unsupported generic effect is skipped rather than forcing the whole system to CPU. Geometry-backed
+effects use a baked surface field on GPU, and `updatePolicy` distinguishes static, transform-only,
+and deforming geometry updates.
 Optional system bounds filtering applies only to effects whose built-in geometry test guarantees
 that bounds overlap is meaningful. See [GPU processing](https://rzmps.rzmay.com/docs/guides/gpu-processing.html) for callback signatures
 and update policies.

@@ -17,10 +17,11 @@ Use [First Spatial Effect](first-spatial-effect.md) to build a field. For expens
 rather than traversing the scene inside every particle callback. If you override `prepare()`, call
 `super.prepare(context)` when you rely on the base spatial collection behavior.
 
-On GPU, built-in analytic effects can be parameterized, batched, and indexed together. A custom
-effect must provide GPU callbacks to run there; an unsupported generic effect is skipped rather
-than forcing the whole system to CPU. Geometry-backed custom effects can use a baked inclusion
-field, and `updatePolicy` distinguishes static, transform-only, and deforming geometry updates.
+Shape factories such as `KillZone.Sphere` only create geometry. CPU and GPU both evaluate that
+geometry, so edits to it apply on both. A custom effect must provide GPU callbacks to run there; an
+unsupported generic effect is skipped rather than forcing the whole system to CPU. Geometry-backed
+effects use a baked surface field on GPU, and `updatePolicy` distinguishes static, transform-only,
+and deforming geometry updates.
 Optional system bounds filtering applies only to effects whose built-in geometry test guarantees
 that bounds overlap is meaningful. See [GPU processing](gpu-processing.md) for callback signatures
 and update policies.

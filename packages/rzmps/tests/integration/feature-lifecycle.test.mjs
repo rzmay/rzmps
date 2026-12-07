@@ -18,7 +18,7 @@ const makeSystem = () => new ParticleSystem({ emitters: [], modules: [], rendere
   const execution = {
     required: () => true,
     lifecycle: () => system.gpuSimulation._gpuLifecycleGeneration,
-    identity: () => undefined, tags: () => undefined, debug: () => {},
+    identity: () => undefined, tags: () => undefined,
     deliver: event => received.push(event),
   };
   system.eventRuntime.scheduleReadback(buffer, {

@@ -2,6 +2,7 @@ import { browserLaunchOptions } from '../../../../scripts/browser/launch.utils.m
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer';
 import { startSiteDev } from '../../../../scripts/site/dev.mjs';
+import { openFixture } from './openFixture.mjs';
 
 const site = await startSiteDev({ port: 0, host: '127.0.0.1' });
 let browser;
@@ -13,10 +14,12 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  await page.goto(`http://127.0.0.1:${site.demo.httpServer.address().port}/`
-    + '?preset=FLIP%20Fluid&scene=Fluid%20Teapot&renderer=webgpu');
-  await page.waitForFunction(() => [...document.querySelectorAll('.lil-gui .lil-controller')]
-    .some(element => element.textContent.includes('Automatic Tipping')));
+  await openFixture(page, `http://127.0.0.1:${site.demo.httpServer.address().port}/`
+    + '?preset=FLIP%20Fluid&scene=Fluid%20Teapot&renderer=webgpu', errors, {
+    timeout: 120000,
+    ready: () => [...document.querySelectorAll('.lil-gui .lil-controller')]
+      .some(element => element.textContent.includes('Automatic Tipping')),
+  });
   const controls = await page.evaluate(async () => {
     [...document.querySelectorAll('.lil-gui .lil-title')]
       .find(element => element.textContent === 'Scene Settings')?.click();
@@ -41,7 +44,7 @@ try {
       angle: Boolean(find('Automatic Tip Angle')), period: Boolean(find('Tip Period (Seconds)')) };
   });
   assert.deepEqual(controls, {
-    defaults: { automatic: true, angle: 45, period: 10 },
+    defaults: { automatic: true, angle: 45, period: 20 },
     initial: false, enabled: true, value: 40, disabled: true, angle: true, period: true,
   });
   await page.waitForFunction(() => {

@@ -9,6 +9,7 @@ import {
   Module,
   Particle,
   ParticleSystem,
+  SpatialEffect,
   ThreeGPUCollisionBackend,
 } from '../../build/index.mjs';
 
@@ -242,6 +243,27 @@ test('systems collect component scopes and retain available providers while disa
   const backend = new ThreeGPUCollisionBackend();
   assert.equal(backend.benchmarks.snapshot().uploadBytes, 0);
   backend.destroy();
+});
+
+test('a shared spatial effect records each system\'s runs under that system', () => {
+  const effect = SpatialEffect.Sphere(() => {}, null, 100);
+  const parent = new ParticleSystem({ emitters: [], renderers: [], spatialEffects: [effect], duration: 100 });
+  const child = new ParticleSystem({ emitters: [], renderers: [], spatialEffects: [effect], duration: 100 });
+  parent.addSubSystem(child);
+  parent.particles.push(new Particle({ lifetime: 10 }));
+  child.particles.push(new Particle({ lifetime: 10 }));
+  try {
+    parent.benchmarks.start();
+    // Separate drawn frames: render-time effects skip intermediate steps of one multi-frame advance.
+    for (let frame = 0; frame < 3; frame++) parent.advanceFrames(1, 1 / 60);
+    const updates = Object.entries(parent.benchmarks.report().metrics)
+      .filter(([name]) => /effects\/SpatialEffect-\d+\/update$/.test(name));
+    assert.equal(updates.length, 2, 'the parent and its subsystem each own a metric');
+    assert(updates.some(([name]) => name.startsWith('systems/')));
+    for (const [name, metric] of updates) assert.equal(metric.count, 3, `${name} has one sample per frame`);
+  } finally {
+    parent.destroy();
+  }
 });
 
 test('repeated stop is stable, new sessions clear old timings, and detached spans cannot leak', () => {

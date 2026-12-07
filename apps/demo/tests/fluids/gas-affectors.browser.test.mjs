@@ -52,7 +52,10 @@ try {
   close(result.transient.density[0], 0.25); close(result.transient.density[1], 0.75);
   close(result.transient.color[1], 0.25);
   assert.deepEqual(result.transient.repeated, result.transient.density);
-  close(result.feather[0], 0.1); close(result.feather[1], -0.25); close(result.feather[2], -0.25);
+  // GPU feather comes from the baked surface field, which approximates the exact CPU distance.
+  const nearly = (actual, expected) => assert(Math.abs(actual - expected) < Math.abs(expected) * 0.05,
+    `${actual} != ${expected}`);
+  nearly(result.feather[0], 0.1); nearly(result.feather[1], -0.25); nearly(result.feather[2], -0.25);
   assert.deepEqual(result.transformed, [0, 0, 0, 0]);
   assert.deepEqual(result.benchmark.map(row => row.dispatches), [0, 20, 60]);
   assert.deepEqual(errors, []);

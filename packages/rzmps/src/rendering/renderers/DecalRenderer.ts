@@ -684,7 +684,8 @@ export default class DecalRenderer extends Renderer {
   protected _update(particles: Particle[], _system: ParticleSystem, deltaTime: number): void {
     this.prepareMaterialTextures(_system, acceptMultiple(this.material)!);
     this.ageFromRenderer(_system, deltaTime);
-    this.projectContinuous(particles, deltaTime || this.readbackDeltaTime);
+    // New attachments look back over every step since the last draw, including steps whose render was skipped.
+    this.projectContinuous(particles, this.takeSteppedTime(deltaTime || this.readbackDeltaTime));
   }
 
   protected override async prepareReadbackParticles(

@@ -17,7 +17,6 @@ export interface GPUEventReadbackExecution {
   lifecycle(): number;
   identity(slot: number, generation: number): Particle | undefined;
   tags(mask: number): Tag[] | undefined;
-  debug(message: string, data: unknown): void;
   deliver(event: GPUEventReadbackBatch['events'][number]): void;
 }
 
@@ -66,7 +65,7 @@ export default class EventRuntime {
 
   readonly _gpuCompletedEventBatches = new Map<number, GPUEventReadbackBatch>();
 
-  readonly _gpuDeliveredDeathEvents = new Set<string>();
+  readonly _gpuDeliveredDeathEvents = new Set<number>();
 
   _gpuEventOverflowCount = 0;
 
@@ -207,13 +206,8 @@ export default class EventRuntime {
 
         this._gpuCompletedEventBatches.set(batch.sequence, batch);
         this.flushGPU(execution);
-      } catch (error) {
+      } catch {
         if (lifecycleGeneration !== execution.lifecycle()) return;
-        execution.debug('event readback failed', {
-          sequence,
-          error,
-          errorMessage: error instanceof Error ? error.message : String(error),
-        });
         this._gpuCompletedEventBatches.set(sequence, {
           sequence,
           events: [],
@@ -237,12 +231,6 @@ export default class EventRuntime {
 
       if (batch.overflowCount > 0 || batch.rawEventCount > batch.capacity) {
         this._gpuEventOverflowCount += Math.max(batch.overflowCount, batch.rawEventCount - batch.capacity);
-        execution.debug('event buffer overflow', {
-          sequence: batch.sequence,
-          rawEventCount: batch.rawEventCount,
-          capacity: batch.capacity,
-          overflowCount: batch.overflowCount,
-        });
       }
 
       batch.events.forEach(execution.deliver);
