@@ -86,16 +86,6 @@ optional executionContext?: EventExecutionContext;
 gpuExecutionContext: GPUEventExecutionContext;
 ```
 
-***
-
-<a id="capacity"></a>
-
-### CAPACITY
-
-```ts
-readonly static CAPACITY: 1024 = 1024;
-```
-
 ## Accessors
 
 <a id="gpunative"></a>
@@ -153,6 +143,22 @@ Names selected by this component, including callback subscriptions supplied by s
 ##### Returns
 
 readonly `string`[]
+
+***
+
+<a id="capacity"></a>
+
+### CAPACITY
+
+#### Get Signature
+
+```ts
+get static CAPACITY(): number;
+```
+
+##### Returns
+
+`number`
 
 ## Methods
 
@@ -265,7 +271,7 @@ Clears batches and unsubscribes when a component is removed or its system is des
 ### visibleSystems()
 
 ```ts
-visibleSystems(system?, scope?): ParticleSystem[];
+visibleSystems(system?, scope?): ParticleSystem<any>[];
 ```
 
 Selects producers without forwarding or traversing beyond immediate relatives.
@@ -274,7 +280,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 ##### system?
 
-[`ParticleSystem`](ParticleSystem.md) = `...`
+[`ParticleSystem`](ParticleSystem.md)\<`any`\> = `...`
 
 ##### scope?
 
@@ -282,4 +288,4 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 #### Returns
 
-[`ParticleSystem`](ParticleSystem.md)[]
+[`ParticleSystem`](ParticleSystem.md)\<`any`\>[]

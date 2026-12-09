@@ -73,7 +73,7 @@ import { VolumeDensityMapping } from '../../enums/VolumeDensityMapping';
 import type { ValueByParameter } from '../../values/valueByParameter.types';
 import { generateGPUParticleNoise4D } from '../../utils/noise.utils';
 
-const VolumeRayResult = struct({ color: 'vec4', firstDepth: 'float' });
+const VolumeRayResult = /* @__PURE__ */ struct({ color: 'vec4', firstDepth: 'float' });
 // Three's current struct declarations omit its proxy accessors.
 type VolumeRayValue = {
   toVar(): VolumeRayValue;

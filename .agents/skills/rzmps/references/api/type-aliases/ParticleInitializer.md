@@ -6,17 +6,25 @@
 
 [API Reference](../index.md) / ParticleInitializer
 
-# Type Alias: ParticleInitializer
+# Type Alias: ParticleInitializer\<Data\>
 
 ```ts
-type ParticleInitializer = (particle, context) => void;
+type ParticleInitializer<Data> = (particle, context) => void;
 ```
+
+## Type Parameters
+
+<a id="data"></a>
+
+### Data
+
+`Data` = `any`
 
 ## Parameters
 
 ### particle
 
-[`Particle`](../classes/Particle.md)
+[`Particle`](../classes/Particle.md)\<`Data`\>
 
 ### context
 

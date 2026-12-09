@@ -6,17 +6,25 @@
 
 [API Reference](../index.md) / ModuleUpdate
 
-# Type Alias: ModuleUpdate
+# Type Alias: ModuleUpdate\<Data\>
 
 ```ts
-type ModuleUpdate = (particle, deltaTime, context) => void;
+type ModuleUpdate<Data> = (particle, deltaTime, context) => void;
 ```
+
+## Type Parameters
+
+<a id="data"></a>
+
+### Data
+
+`Data` = `any`
 
 ## Parameters
 
 ### particle
 
-[`Particle`](../classes/Particle.md)
+[`Particle`](../classes/Particle.md)\<`Data`\>
 
 ### deltaTime
 

@@ -6,8 +6,16 @@
 
 [API Reference](../index.md) / ModuleCondition
 
-# Type Alias: ModuleCondition
+# Type Alias: ModuleCondition\<Data\>
 
 ```ts
-type ModuleCondition = ParticleCondition<ModuleExecutionContext>;
+type ModuleCondition<Data> = ParticleCondition<ModuleExecutionContext, Data>;
 ```
+
+## Type Parameters
+
+<a id="data"></a>
+
+### Data
+
+`Data` = `any`

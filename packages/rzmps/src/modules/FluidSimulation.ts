@@ -124,19 +124,23 @@ export interface FluidSimulationOptions extends Partial<ModuleOptions> {
   resolution: number;
 }
 
+const CollectedFluidCollider: typeof FluidCollider = class extends FluidCollider {
+  override testGPU(particle: GPUParticleLike): Node<'float'> {
+    return this.bakedFieldGPU(particle);
+  }
+
+  override get canCacheGridOccupancy(): boolean {
+    return (
+      this.updatePolicy === GeometryUpdatePolicy.Static || this.updatePolicy === GeometryUpdatePolicy.TransformDynamic
+    );
+  }
+};
+
 abstract class FluidSimulation extends Module {
   /** Collected meshes use their baked occupancy test, rather than a user callback. @internal */
-  static readonly CollectedFluidCollider: typeof FluidCollider = class extends FluidCollider {
-    override testGPU(particle: GPUParticleLike): Node<'float'> {
-      return this.bakedFieldGPU(particle);
-    }
-
-    override get canCacheGridOccupancy(): boolean {
-      return (
-        this.updatePolicy === GeometryUpdatePolicy.Static || this.updatePolicy === GeometryUpdatePolicy.TransformDynamic
-      );
-    }
-  };
+  static get CollectedFluidCollider(): typeof FluidCollider {
+    return CollectedFluidCollider;
+  }
 
   collisionOptions?: FluidCollisionOptions;
   private readonly collectedColliders = new Map<

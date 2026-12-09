@@ -47,6 +47,27 @@ const module = new Module(() => {}, {
 });
 ```
 
+## Analytic volumes
+
+Mesh volumes answer containment and feather distance with ray casts and closest-point queries. For a
+sphere, box or capsule, an analytic signed distance is exact and cheaper on both backends. Spread a
+`SpatialShape` into any effect's options:
+
+```ts
+const field = new ParticleForceField({ ...SpatialShape.Capsule(0.5, 2), feather: 0.25 });
+```
+
+A signed distance is evaluated in the effect's local space, after its position, rotation and scale: it is
+negative inside, zero on the surface and positive outside. `feather` is measured with the same local
+distance, so a scaled effect scales its feather too. For a custom volume, supply `signedDistance` and its
+TSL equivalent `signedDistanceGPU`; GPU simulation needs both.
+
+The inclusion rule is chosen in this order: a custom `test` decides inclusion outright, then
+`signedDistance`, then `geometry`. Geometry supplied alongside a signed distance only provides bounds and
+helper visualization; `SpatialShape` includes a low-resolution mesh for that purpose and never builds a
+BVH. `bounds` overrides the geometry bounds used for culling. A signed distance with neither geometry nor
+bounds is unbounded and never culled.
+
 ## Sampling ordinary effects
 
 `effect.sampleDeltas(position, partialState, dt, system)` reuses a scratch particle and delta objects.

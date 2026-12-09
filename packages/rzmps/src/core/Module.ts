@@ -42,13 +42,15 @@ export interface ModuleGPUExecutionContext extends GPUParticleUpdateContext {
   readonly spatialEffects: SpatialEffectCollection;
 }
 
-export type ModuleUpdate = (
-  particle: Particle,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ModuleUpdate<Data = any> = (
+  particle: Particle<Data>,
   deltaTime: number,
   context: ModuleExecutionContext,
 ) => void;
 
-export type ModuleCondition = ParticleCondition<ModuleExecutionContext>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ModuleCondition<Data = any> = ParticleCondition<ModuleExecutionContext, Data>;
 
 export type ModuleGPUUpdate = (
   /** Shader-node particle view; mutate fields through TSL assignment methods. */
@@ -59,8 +61,9 @@ export type ModuleGPUUpdate = (
 
 export type ModuleGPUCondition = ParticleGPUCondition<ModuleGPUExecutionContext>;
 
-export interface ModuleOptions extends EventReceiverOptions {
-  initializeParticle?: ParticleInitializer;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export interface ModuleOptions<Data = any> extends EventReceiverOptions {
+  initializeParticle?: ParticleInitializer<Data>;
   initializeParticleGPU?: GPUParticleInitializer;
   /** Shared preparation work, called once before processing particles. */
   prepare: (context: ModuleExecutionContext) => void;
@@ -76,7 +79,7 @@ export interface ModuleOptions extends EventReceiverOptions {
 
   tags: StrictMultiple<Tag>;
   /** Additional per-particle predicate, evaluated after tag matching. */
-  condition: ModuleCondition;
+  condition: ModuleCondition<Data>;
   /** Optional TSL condition callback for GPU processing. */
   conditionGPU: ModuleGPUCondition | null;
   /** TSL modifier used when GPU processing is active. */
@@ -100,20 +103,40 @@ export interface ModuleOptions extends EventReceiverOptions {
   spatialGridOptions: Partial<ParticleSpatialGridOptions>;
 }
 
-/** Per-particle modifier with priority phases, tag filtering, and a once-per-update preparation hook. */
-export default class Module extends EventReceiver {
-  public static readonly Priority = Priority;
+const ModulePriority = Priority;
+let moduleCPUUnsupported: ModuleUpdate = () => {
+  throw new Error('This particle module does not support CPU processing.');
+};
+let moduleGPUUnsupported: ModuleGPUUpdate = () => {
+  throw new Error('This particle module does not support GPU processing.');
+};
+
+/**
+ * Per-particle modifier with priority phases, tag filtering, and a once-per-update preparation hook.
+ * `Data` types `particle.data` in the callbacks; it is TypeScript-only and defaults to `any`.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default class Module<Data = any> extends EventReceiver {
+  static get Priority() {
+    return ModulePriority;
+  }
 
   /** Whether this module participates in ordinary per-particle modification. */
   get modifiesParticles(): boolean { return true; }
 
-  static CPU_UNSUPPORTED: ModuleUpdate = () => {
-    throw new Error('This particle module does not support CPU processing.');
-  };
+  static get CPU_UNSUPPORTED(): ModuleUpdate {
+    return moduleCPUUnsupported;
+  }
+  static set CPU_UNSUPPORTED(value: ModuleUpdate) {
+    moduleCPUUnsupported = value;
+  }
 
-  static GPU_UNSUPPORTED: ModuleGPUUpdate = () => {
-    throw new Error('This particle module does not support GPU processing.');
-  };
+  static get GPU_UNSUPPORTED(): ModuleGPUUpdate {
+    return moduleGPUUnsupported;
+  }
+  static set GPU_UNSUPPORTED(value: ModuleGPUUpdate) {
+    moduleGPUUnsupported = value;
+  }
 
   declare executionContext?: ModuleExecutionContext;
 
@@ -121,11 +144,11 @@ export default class Module extends EventReceiver {
   // Useful for pre-processing or combining priority stages.
   public dependents: Module[] = [];
   /** Optional birth hooks; ordinary modifier modules do not run initialization work. */
-  initializeParticle?(particle: Particle, context: ParticleInitializationContext): void;
+  initializeParticle?(particle: Particle<Data>, context: ParticleInitializationContext): void;
   initializeParticleGPU?(particle: GPUParticleLike, context: GPUParticleInitializationContext): void;
 
   tags?: Tag[];
-  condition: ModuleCondition;
+  condition: ModuleCondition<Data>;
   conditionGPU?: ModuleGPUCondition;
   private readonly _hasCustomCondition: boolean;
   private readonly collectedSpatialEffects = new SpatialEffectCollection();
@@ -169,11 +192,11 @@ export default class Module extends EventReceiver {
   }
 
   /** Wraps a per-particle callback; options select filtering, spatial collection, and priority. */
-  public _modify: ModuleUpdate;
+  public _modify: ModuleUpdate<Data>;
   /** @internal Function-defined preparation hook, preserved by demo serialization. */
   public readonly _prepare?: (context: ModuleExecutionContext) => void;
 
-  constructor(modify: ModuleUpdate, options: Partial<ModuleOptions> = {}) {
+  constructor(modify: ModuleUpdate<Data>, options: Partial<ModuleOptions<Data>> = {}) {
     super(options);
     this._modify = modify;
     this.initializeParticle = options.initializeParticle ?? this.initializeParticle;

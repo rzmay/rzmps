@@ -15,6 +15,7 @@ import {
 } from 'three/tsl';
 import type { GPUParticleLike } from './Particle';
 import {
+  destroyStorageAttribute,
   enumValueCount,
   initializeStorageAttribute,
   orderedFloatNode,
@@ -45,7 +46,7 @@ enum AllocationCounter {
   HasBounds,
 }
 
-const GPU_ALLOCATION_COUNTER_COUNT = enumValueCount(AllocationCounter);
+const GPU_ALLOCATION_COUNTER_COUNT = /* @__PURE__ */ enumValueCount(AllocationCounter);
 
 /** Production telemetry for saturation, culling, and allocation-pressure monitoring. */
 export interface GPUAllocationDiagnostics {
@@ -317,6 +318,10 @@ export class GPUAllocationBufferState {
 
   initialize(renderer: GPUStorageBufferRenderer): void {
     initializeStorageAttribute(renderer, this.attribute);
+  }
+
+  dispose(renderer: GPUStorageBufferRenderer | undefined): void {
+    destroyStorageAttribute(renderer, this.attribute);
   }
 
   reset(sequence: number, startingActiveCount = 0, cullingMode = 0): void {

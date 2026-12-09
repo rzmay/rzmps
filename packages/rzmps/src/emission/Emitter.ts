@@ -56,7 +56,11 @@ import {
   vec4,
 } from 'three/tsl';
 import { GPUDynamicParameterStore } from '../values/GPUDynamicParameterStore';
-import type { PackedFloatStorage, PackedUintStorage } from '../utils/gpu/storage.utils';
+import {
+  bitcastFloatToUint, destroyStorageAttribute, type GPUStorageBufferRenderer, type PackedFloatStorage,
+  type PackedUintStorage,
+} from '../utils/gpu/storage.utils';
+import { hasRandomSource, random } from '../values/random.utils';
 
 export type SpawnBurst = {
   /** Normalized emission-cycle time, clamped to the range 0 through 1. */
@@ -476,7 +480,13 @@ class Emitter extends EventReceiver {
       const requested = runtime.requestCount();
 
       const initializeParticle = (claimIndex: Node<'uint'>) => {
-        const seed = instanceIndex.add(particle.generation.mul(65537)).add(uint(context.emitterIndex * 4099));
+        // Unseeded systems keep the original inputs. Seeded systems hash the birth's ordinal and the simulation
+        // time instead of the thread and slot that won the claim, which vary between otherwise identical runs.
+        const gpuSeed = context.system.gpuSeed;
+        const seed = gpuSeed.equal(uint(0)).select(
+          instanceIndex.add(particle.generation.mul(65537)),
+          claimIndex.add(bitcastFloatToUint(context.elapsedTimeNode).mul(65537)).add(gpuSeed),
+        ).add(uint(context.emitterIndex * 4099));
         particle.lodPriority.assign(uint(hash(seed.add(9173)).mul(this._gpuQuality).mul(4294967040)));
         let sampledPosition: Node<'vec3'>;
         let sampledNormal: Node<'vec3'>;
@@ -1225,7 +1235,10 @@ class Emitter extends EventReceiver {
     if (rate > 0) {
       const secondsPerParticle = 1000 / rate;
       // Stable sub-interval phases avoid lockstep birth ages across independent persistent sources.
-      if (firstUpdate && finiteSource) state.lastSpawn -= seedrandom.tychei(state.key).quick() * secondsPerParticle;
+      if (firstUpdate && finiteSource) {
+        const phase = hasRandomSource() ? random() : seedrandom.tychei(state.key).quick();
+        state.lastSpawn -= phase * secondsPerParticle;
+      }
       const spawnClock = elapsedMilliseconds ?? now;
       const particlesDue = Math.floor((spawnClock - state.lastSpawn) / secondsPerParticle + 1e-9);
 
@@ -1332,6 +1345,20 @@ class Emitter extends EventReceiver {
   }
 
   /** @internal Releases this owner's clocks, including direct update() contexts. */
+  /**
+   * Releases event subscriptions, GPU sampling buffers and the source shape's owned resources. Called when
+   * the owning system is destroyed or removes the emitter; see {@link EmissionShape.dispose} for what a shape
+   * releases. `renderer` is the WebGPU renderer that allocated the sampling buffers.
+   */
+  override dispose(renderer?: GPUStorageBufferRenderer): void {
+    super.dispose();
+    for (const attribute of [this._gpuVolumeSampling?.vectors, this._gpuGeometrySampling?.vectors,
+      this._gpuGeometrySampling?.triangles]) if (attribute) destroyStorageAttribute(renderer, attribute);
+    this._gpuVolumeSampling = undefined;
+    this._gpuGeometrySampling = undefined;
+    this.source.dispose();
+  }
+
   releaseInstances(system: ParticleSystem): void {
     for (const instance of this._instances.get(system.id)?.values() ?? []) instance.active = false;
     this._instances.delete(system.id);
@@ -1343,11 +1370,28 @@ class Emitter extends EventReceiver {
     return this._distancePosition.setFromMatrixPosition(context.transform);
   }
 
+  /**
+   * @internal One ordinary birth for a data record; see {@link ParticleSystem.emitRecords}. `initialize` runs
+   * after the emitter's initial values and before module initializers, which receive the record in context.
+   */
+  emitRecord(
+    particles: Particle[],
+    context: Partial<EmissionContext>,
+    particleSystem: ParticleSystem,
+    record: unknown,
+    recordIndex: number,
+    initialize?: (particle: Particle) => void,
+  ): Particle | undefined {
+    const birth = { record, recordIndex, initialize };
+    return this.spawnParticle(particles, context.time ?? 0, context, particleSystem, birth);
+  }
+
   private spawnParticle(
     particles: Particle[],
     time: number,
     emissionContext: Partial<EmissionContext>,
     particleSystem: ParticleSystem,
+    birth?: { record: unknown; recordIndex: number; initialize?: (particle: Particle) => void },
   ): Particle | undefined {
     const sourceFrame = particleSystem.getSourceEmissionFrame(emissionContext.source);
     if (
@@ -1457,14 +1501,16 @@ class Emitter extends EventReceiver {
     });
 
     if (sourceFrame) particle.transformSimulationFrame(sourceFrame);
-    particle.lodPriority = particleSystem.quality * Math.random();
+    particle.lodPriority = particleSystem.quality * random();
     if (!particleSystem.addParticle(particle, particles)) return undefined;
     particleSystem.bindParticleSource(particle, context.source);
+    birth?.initialize?.(particle);
     particleSystem.initializeParticle(particle, {
       system: particleSystem,
       source: context.source,
       event: context.event,
       sourceToWorld: context.sourceToWorld,
+      ...(birth && { record: birth.record, recordIndex: birth.recordIndex }),
     });
     return particle;
   }
@@ -1474,7 +1520,7 @@ class Emitter extends EventReceiver {
 
     switch (this.tagSelection) {
       case 'random':
-        return [this.tags[Math.floor(Math.random() * this.tags.length)]];
+        return [this.tags[Math.floor(random() * this.tags.length)]];
       case 'distribute':
         this._lastTagIndex = (this._lastTagIndex + 1) % this.tags.length;
         return [this.tags[this._lastTagIndex]];

@@ -19,7 +19,7 @@ import { EventOrigin } from '../enums/EventOrigin';
 import Benchmarks from './Benchmarks';
 import GlobalSettings from './GlobalSettings';
 import * as THREE from 'three';
-import { If, uint } from 'three/tsl';
+import { If, uint, uniform } from 'three/tsl';
 import { WebGPURenderer } from 'three/webgpu';
 import type { CollisionHit } from '../collision/collision.types';
 import EmissionRuntime from '../emission/EmissionRuntime';
@@ -37,7 +37,9 @@ import { emptyGPUEvents, SharedGPUEventBatch, type GPUEventBatch } from '../even
 import { GPUEventBufferState, GPU_EVENT_FLOAT_SLOT_COUNT } from '../events/gpu/EventBuffer';
 import { isWebGPURenderer } from '../utils/gpu/isWebGPURenderer';
 import type { PackedFloatStorage } from '../utils/gpu/storage.utils';
-import Collision, { type CollisionListener } from '../modules/Collision';
+import type Collision from '../modules/Collision';
+import type { CollisionListener } from '../modules/Collision';
+import isCollisionModule from '../modules/isCollisionModule';
 import { MaterialCopyRegistry } from '../rendering/compositing/MaterialCopyRegistry';
 import LiveCubemap, { PARTICLE_RENDERER_OBJECT_KEY } from '../rendering/renderers/LiveCubemap';
 import SpriteRenderer from '../rendering/renderers/SpriteRenderer';
@@ -74,10 +76,20 @@ import Particle, {
 import Renderer from './Renderer';
 import tagsIntersect from './tags/tagsIntersect';
 import { clampFinite } from '../utils/numericOptions.utils';
+import { createRandomSource, random, seedToUint, withRandomSource, type RandomSource } from '../values/random.utils';
 
-/** Owns particle simulation and renderer objects; attach to a Three.js scene and update once per frame. */
-class ParticleSystem extends THREE.Object3D {
-  static readonly Settings = GlobalSettings;
+const ParticleSystemSettings = GlobalSettings;
+
+/**
+ * Owns particle simulation and renderer objects; attach to a Three.js scene and update once per frame.
+ * `Data` types `particle.data` for this system's particles, listeners and record emission; it is
+ * TypeScript-only and defaults to `any`.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+class ParticleSystem<Data = any> extends THREE.Object3D {
+  static get Settings() {
+    return ParticleSystemSettings;
+  }
 
   // Construction and default configuration
 
@@ -96,6 +108,7 @@ class ParticleSystem extends THREE.Object3D {
     this._gpuProcessing = options.gpuProcessing ?? true;
     this.duration = options.duration ?? 10;
     this.prewarm = options.prewarm ?? false;
+    this.seed = options.seed;
     this.prewarmFPS = options.prewarmFPS ?? 24;
     this.substep = options.substep ?? true;
     this.maxCatchup = options.maxCatchup ?? null;
@@ -232,7 +245,7 @@ class ParticleSystem extends THREE.Object3D {
     notifyDeath: particle => this._notifyParticleDeath(particle),
   });
   readonly benchmarks = new Benchmarks({ beforeSnapshot: () => this.syncBenchmarks(), name: () => this.name });
-  particles: Particle[] = [];
+  particles: Particle<Data>[] = [];
   emitters: Emitter[] = [];
   modules: Module[] = [];
   spatialEffects: SpatialEffect[] = [];
@@ -262,6 +275,44 @@ class ParticleSystem extends THREE.Object3D {
   duration: number;
   prewarm: boolean;
   prewarmFPS: number;
+  /** Zero-rate emitter used by emitRecords when the system has none. */
+  private _recordEmitter: Emitter | undefined;
+  private _seed: number | string | undefined;
+  private _randomSource: RandomSource | undefined;
+  /** Uniform for GPU hash offsets; zero when unseeded. */
+  readonly gpuSeed = uniform(0, 'uint');
+
+  /**
+   * Seed of this system's random stream, or undefined for unseeded behavior. Assigning reseeds the stream;
+   * {@link reset} also restarts it. Unseeded subsystems draw from their parent's stream.
+   */
+  get seed(): number | string | undefined {
+    return this._seed;
+  }
+  set seed(value: number | string | undefined) {
+    this._seed = value;
+    this._randomSource = value === undefined ? undefined : createRandomSource(value);
+    this.gpuSeed.value = value === undefined ? 0 : seedToUint(value);
+  }
+
+  /**
+   * Next value in [0, 1) from this system's stream: seeded when {@link seed} is set, otherwise the active
+   * parent stream or Math.random. Use it in custom modules and initializers for reproducible runs.
+   */
+  random(): number {
+    return this._randomSource ? this._randomSource() : random();
+  }
+
+  /** Restarts this system's stream and those of its registered subsystems from their seeds. */
+  private _restartRandom(): void {
+    this.seed = this._seed;
+    this.subSystems.forEach((_options, subSystem) => subSystem._restartRandom());
+  }
+
+  /** Runs simulation work with this system's stream as the library's random source. */
+  private _withRandom<T>(work: () => T): T {
+    return withRandomSource(this._randomSource, work);
+  }
   /**
    * Whether to divide large simulation intervals into smaller steps.
    *
@@ -458,10 +509,28 @@ class ParticleSystem extends THREE.Object3D {
   // ---------------------------------------------------------------------------
   // GPU preparation and execution capabilities
   // ---------------------------------------------------------------------------
-  /** Allocate/compile component resources without emitting, advancing time, or dispatching simulation work.
-   * The renderer must already be initialized. Ordinary update remains valid without this optional call. */
-  public async prepare(renderer: WebGPURenderer = this.sceneRenderer as WebGPURenderer): Promise<void> {
-    if (!ParticleSystem.isWebGPURenderer(renderer)) throw new Error('GPU preparation requires a WebGPU renderer.');
+  /**
+   * Allocates and compiles component resources without emitting, advancing time, or dispatching simulation
+   * work, so the first visible frame does not pay for them. Ordinary update remains valid without this call.
+   *
+   * With a WebGPURenderer (initialized), prepares GPU simulation programs, module resources and renderer
+   * pipelines. With a WebGLRenderer, compiles the materials of this system's and its subsystems' renderer
+   * objects and uploads textures whose images have already loaded.
+   *
+   * Preparation does not load assets: a texture given as a URL is still loading when its renderer is
+   * constructed. Load textures first (for example with `TextureLoader.loadAsync`) and pass the textures.
+   * @param camera - Camera used for WebGL program selection; defaults to the scene camera of the last update.
+   */
+  public async prepare(
+    renderer: WebGPURenderer | THREE.WebGLRenderer = this.sceneRenderer as WebGPURenderer,
+    camera?: THREE.Camera,
+  ): Promise<void> {
+    if (!ParticleSystem.isWebGPURenderer(renderer)) {
+      if ((renderer as { isWebGLRenderer?: boolean } | undefined)?.isWebGLRenderer) {
+        return this._prepareWebGL(renderer as THREE.WebGLRenderer, camera);
+      }
+      throw new Error('Preparation requires a WebGPU or WebGL renderer.');
+    }
     const visited = new Set<ParticleSystem>();
     const visit = async (
       system: ParticleSystem,
@@ -516,6 +585,46 @@ class ParticleSystem extends THREE.Object3D {
       // destroyed system has no result to deliver, so its failure is a cancellation, not an error.
       if (!this._destroyed) throw error;
     }
+  }
+
+  private async _prepareWebGL(renderer: THREE.WebGLRenderer, camera?: THREE.Camera): Promise<void> {
+    const systems: ParticleSystem[] = [];
+    const collect = (system: ParticleSystem) => {
+      if (system._destroyed || systems.includes(system)) return;
+      systems.push(system);
+      system.subSystems.forEach((_options, child) => collect(child));
+    };
+    collect(this);
+    const textures = new Set<THREE.Texture>();
+    const targets = new Set<THREE.Object3D>();
+    for (const system of systems) {
+      system._renderer = renderer;
+      system.emitters.forEach(emitter => emitter.syncGPUConfiguration());
+      system.renderers.forEach(component => {
+        component.syncGPUConfiguration();
+        component.selectRenderBackend(renderer);
+      });
+      // Renderer geometry attributes select program variants; build them from the current population.
+      system.updateRenderers(false);
+      // WebGLRenderer.compile visits hidden objects too, including WebGPU-only node materials, so compile
+      // only what this backend draws.
+      system.traverseVisible(object => {
+        const materials = (object as THREE.Mesh).material;
+        if (!materials) return;
+        targets.add(object);
+        for (const material of Array.isArray(materials) ? materials : [materials]) {
+          for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value);
+          const uniforms = (material as THREE.ShaderMaterial).uniforms ?? {};
+          for (const uniform of Object.values(uniforms)) {
+            if (uniform?.value instanceof THREE.Texture) textures.add(uniform.value);
+          }
+        }
+      });
+    }
+    const view = camera ?? this.sceneCamera ?? new THREE.PerspectiveCamera();
+    await Promise.all([...targets].map(object => renderer.compileAsync(object, view, this.scene ?? undefined)));
+    // Images still loading upload on first use instead.
+    for (const texture of textures) if (texture.image) renderer.initTexture(texture);
   }
 
   /** Persistent input selected by the ordinary GPU renderer handoff. @internal */
@@ -953,7 +1062,7 @@ class ParticleSystem extends THREE.Object3D {
   // ---------------------------------------------------------------------------
   /** Advances from wall-clock time, respecting pause, simulation distance, and population LOD. */
   update(): void {
-    withSceneSpatialEffectFrame(() => {
+    this._withRandom(() => withSceneSpatialEffectFrame(() => {
       if (!this.benchmarks.enabled) {
         this.updateInterval();
         return;
@@ -966,7 +1075,7 @@ class ParticleSystem extends THREE.Object3D {
         end?.();
         this.benchmarks.frame();
       }
-    });
+    }));
   }
 
   private updateInterval(): void {
@@ -1048,6 +1157,10 @@ class ParticleSystem extends THREE.Object3D {
    * Finite systems can naturally end, including their configured end behavior.
    */
   public advanceFrames(frames: number, deltaTime: number = 1 / 60): void {
+    this._withRandom(() => this._advanceFrames(frames, deltaTime));
+  }
+
+  private _advanceFrames(frames: number, deltaTime: number): void {
     if (!this.benchmarks.enabled) {
       this.advanceIntervals(frames, deltaTime);
       return;
@@ -1558,6 +1671,8 @@ class ParticleSystem extends THREE.Object3D {
     this._spatialEffectTravelBounds.copy(this.boundingBox).expandByScalar(maxVelocity * travelTime);
 
     const effectBounds = effect.getWorldBounds();
+    // Unbounded signed-distance volumes cannot be culled.
+    if (!Number.isFinite(effectBounds.max.x - effectBounds.min.x)) return true;
     if (this.simulationSpace !== SimulationSpace.World) {
       this.updateWorldMatrix(true, false);
       this._spatialEffectBoundsInverse.copy(this.getSimulationToWorldMatrix()).invert();
@@ -1739,9 +1854,9 @@ class ParticleSystem extends THREE.Object3D {
     }
     this.subSystems.forEach((options, subSystem) => {
       if (subSystem.gpuSimulation._canUpdateAsGPUSubSystem(this, options)) {
-        subSystem._updateAsGPUSubSystem(this, options, this.deltaTime);
+        subSystem._withRandom(() => subSystem._updateAsGPUSubSystem(this, options, this.deltaTime));
       } else {
-        subSystem._updateAsSubSystem(
+        subSystem._withRandom(() => subSystem._updateAsSubSystem(
           [
             ...(this.gpuSimulation._isGPUProcessingActive
               ? this.gpuSimulation._gpuContinuousSourceSnapshots
@@ -1750,7 +1865,7 @@ class ParticleSystem extends THREE.Object3D {
           ],
           options,
           this.deltaTime,
-        );
+        ));
       }
     });
 
@@ -1849,7 +1964,7 @@ class ParticleSystem extends THREE.Object3D {
 
     if (children) this._iterateChildren(child => child.start(false));
 
-    this._prewarm();
+    this._withRandom(() => this._prewarm());
   }
 
   /** Freezes emission and simulation while playing; propagates to subsystems and optionally child systems. */
@@ -1886,8 +2001,9 @@ class ParticleSystem extends THREE.Object3D {
     if (clearParticles) this.clearParticles(false);
   }
 
-  /** Stop, clear all CPU/GPU state and timing, then begin a fresh run. */
+  /** Stop, clear all CPU/GPU state and timing, then begin a fresh run; a seeded stream restarts from its seed. */
   public reset(children: boolean = true): void {
+    this._restartRandom();
     this.renderers.forEach(renderer => renderer.reset());
     this.stop(true, false);
     this.start(false);
@@ -1928,7 +2044,9 @@ class ParticleSystem extends THREE.Object3D {
     this.eventRuntime.disposeJournal(gpuRenderer);
     this._destroyed = true;
     this.benchmarks.dispose();
-    for (const component of [...this.emitters, ...this.modules, ...this.renderers]) component.dispose();
+    for (const emitter of this.emitters) emitter.dispose(gpuRenderer);
+    for (const component of [...this.modules, ...this.renderers]) component.dispose();
+    this._recordEmitter?.dispose(gpuRenderer);
     this.eventRuntime._eventObservers.clear();
     this.stop(true, children);
 
@@ -2005,7 +2123,7 @@ class ParticleSystem extends THREE.Object3D {
     const index = this.emitters.indexOf(emitter);
 
     if (index !== -1) {
-      emitter.dispose();
+      emitter.dispose(ParticleSystem.isWebGPURenderer(this.sceneRenderer) ? this.sceneRenderer : undefined);
       this.emitters.splice(index, 1);
       this._populationEstimates.clear();
       this.remove(emitter.source);
@@ -2111,6 +2229,53 @@ class ParticleSystem extends THREE.Object3D {
     source.prepareEmission = undefined;
     this._dispatchSourceEvent(source, 'death');
     this.subSystems.forEach((_options, child) => child.emitters.forEach(emitter => emitter.clearContext(id, child)));
+  }
+
+  /**
+   * Emits one particle per record, in order, through an emitter's ordinary birth path; a one-shot burst whose
+   * births carry application data. Nothing persists afterwards: no sources, emitter clocks or per-frame work.
+   *
+   * Each birth samples the emitter's source and initial values, then `initialize(particle, record, index)` runs,
+   * then module initializers, which receive `record` and `recordIndex` in their context. Store anything you
+   * need later on `particle.data`; storage indices and particle order are not identities.
+   *
+   * @param records - Records to emit, one particle each.
+   * @param initialize - Assigns record-specific attributes, for example position or color.
+   * @param options.emitter - Emitter whose source and initial values apply; defaults to the first emitter,
+   * or a zero-rate default emitter when the system has none. It need not be one of the system's emitters.
+   * @returns Particles aligned with `records`. An entry is undefined when the capacity policy rejected that
+   * birth: with MaxCulling.New, records beyond maxParticles are dropped. With MaxCulling.Old the oldest
+   * particles are removed instead, at the next step on CPU, including earlier records when there are more
+   * records than maxParticles. On CPU the particles are live, initialized and spawn listeners have run when this
+   * returns.
+   * When the GPU owns emission, births are initialized on the CPU and claimed by the GPU allocator during the
+   * next simulation step; births beyond free GPU capacity are dropped there, and only GPU particle
+   * attributes (not `particle.data`) reach the GPU.
+   */
+  public emitRecords<Record>(
+    records: ArrayLike<Record>,
+    initialize?: (particle: Particle<Data>, record: Record, index: number) => void,
+    options: { emitter?: Emitter } = {},
+  ): (Particle<Data> | undefined)[] {
+    const births: (Particle<Data> | undefined)[] = new Array(records.length).fill(undefined);
+    if (this._destroyed) return births;
+    const emitter = options.emitter ?? this.emitters[0] ?? (this._recordEmitter ??= new Emitter({ rate: 0 }));
+    // GPU-owned emission claims slots on the GPU, as for CPU-sourced births in emitter updates.
+    const stage = this.isGPUProcessingActive && this.emissionRuntime._stagingBirths;
+    const target = stage ? this.emissionRuntime._stagedBirths : this.particles;
+    const context = { ...this.getEmitterContext(), key: 'records' };
+    // CPU populations are otherwise trimmed at the next step; reject excess births now so the result is exact.
+    const limit = !stage && this.maxCullingMode === MaxCulling.New && !this.gpuSimulation._usesGPUStableParticleSlots()
+      ? Math.max(0, this.maxParticles - target.length) : records.length;
+    this._withRandom(() => {
+      for (let index = 0; index < Math.min(records.length, limit); index += 1) {
+        const record = records[index];
+        births[index] = emitter.emitRecord(target, context, this, record, index,
+          initialize && (particle => initialize(particle, record, index)));
+      }
+    });
+    if (!stage) for (const particle of births) if (particle) this._notifySpawn(particle);
+    return births;
   }
 
   /** Targets either a registered source or a live simulated particle by its stable ID. */
@@ -2290,25 +2455,25 @@ class ParticleSystem extends THREE.Object3D {
    */
 
   /** Registers a synchronous listener for particle expiry; returns the system for composition. */
-  public onDeath(listener: ParticleListener): this {
+  public onDeath(listener: ParticleListener<Data>): this {
     this.eventRuntime._deathListeners.push(listener);
     return this;
   }
 
   /** Unregisters a previously attached death listener. */
-  public removeDeathListener(listener: ParticleListener): this {
+  public removeDeathListener(listener: ParticleListener<Data>): this {
     this.eventRuntime._deathListeners = this.eventRuntime._deathListeners.filter(value => value !== listener);
     return this;
   }
 
   /** Registers a synchronous listener for emitter births. */
-  public onSpawn(listener: ParticleListener): this {
+  public onSpawn(listener: ParticleListener<Data>): this {
     this.eventRuntime._spawnListeners.push(listener);
     return this;
   }
 
   /** Unregisters a previously attached spawn listener. */
-  public removeSpawnListener(listener: ParticleListener): this {
+  public removeSpawnListener(listener: ParticleListener<Data>): this {
     this.eventRuntime._spawnListeners = this.eventRuntime._spawnListeners.filter(value => value !== listener);
     return this;
   }
@@ -2401,7 +2566,7 @@ class ParticleSystem extends THREE.Object3D {
   private _dispatchGPUCollisionEvent(particle: Particle, collision: CollisionHit): void {
     this.modules
       .flatMap(module => module.withDependents())
-      .filter((module): module is Collision => module instanceof Collision)
+      .filter((module): module is Collision => isCollisionModule(module))
       .forEach(module => module.notifyGPUCollision(particle, collision));
     this.eventRuntime._collisionListeners.forEach(listener => listener(particle, collision));
     this._dispatchSourceEvent(particle, 'collision', collision, true);

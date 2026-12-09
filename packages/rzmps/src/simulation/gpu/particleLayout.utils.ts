@@ -34,9 +34,9 @@ export enum ParticleRenderFloatSlot {
   MaterialCopyV,
 }
 
-export const FLOAT_SLOT_COUNT = enumValueCount(ParticleFloatSlot);
+export const FLOAT_SLOT_COUNT = /* @__PURE__ */ enumValueCount(ParticleFloatSlot);
 
-export const RENDER_FLOAT_SLOT_COUNT = enumValueCount(ParticleRenderFloatSlot);
+export const RENDER_FLOAT_SLOT_COUNT = /* @__PURE__ */ enumValueCount(ParticleRenderFloatSlot);
 
 export const UINT_SLOT_COUNT = 1;
 

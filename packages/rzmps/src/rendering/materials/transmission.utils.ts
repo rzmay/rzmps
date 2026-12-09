@@ -8,15 +8,16 @@ type CubeCopyBackend = {
   _copyFramebufferToTexture?: (...args: unknown[]) => void;
 };
 
-export const useSceneDepth = uniform(1).onRenderUpdate(({ camera }) =>
+// Pure wrappers let bundlers drop these uniforms from applications that never use transmission.
+export const useSceneDepth = /* @__PURE__ */ (() => uniform(1).onRenderUpdate(({ camera }) =>
   LiveCubemap.isLiveCubemapCamera(camera ?? undefined) ? 0 : 1,
-);
+))();
 
-export const useTransmission = uniform(1).onRenderUpdate(({ camera, renderer }) => {
+export const useTransmission = /* @__PURE__ */ (() => uniform(1).onRenderUpdate(({ camera, renderer }) => {
   const backend = renderer?.backend as CubeCopyBackend | undefined;
   return LiveCubemap.isLiveCubemapCamera(camera ?? undefined)
     && backend?.isWebGPUBackend && !backend._copyFramebufferToTexture ? 0 : 1;
-});
+}))();
 
 /** Keep scene-color textures per render target, avoiding resize/upload churn between probe and main views. */
 export function sceneColor(uv: Node<'vec2'> = viewportUV): Node<'vec3'> {

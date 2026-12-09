@@ -8,6 +8,7 @@ import SpatialEffect, {
   type SpatialEffectOptions,
 } from './SpatialEffect';
 import type { GPUParticleLike, GPUParticleUpdateContext } from '../../simulation/gpu/Particle';
+import { libraryCreated } from '../../utils/ownership.utils';
 
 type BoxGeometryArgs = ConstructorParameters<typeof THREE.BoxGeometry>;
 type SphereGeometryArgs = ConstructorParameters<typeof THREE.SphereGeometry>;
@@ -24,9 +25,12 @@ export type FluidColliderOptions = Partial<Omit<
   particleCollision?: boolean;
 };
 
+// Shared invisible material for collision meshes, created on first use.
+let sharedCollisionMaterial: THREE.MeshBasicMaterial | undefined;
+const collisionMaterial = () => (sharedCollisionMaterial ??= new THREE.MeshBasicMaterial({ visible: false }));
+
 /** A hard spatial boundary sampled by Eulerian fluid simulations at cell centers. */
 export default class FluidCollider extends SpatialEffect {
-  private static readonly collisionMaterial = new THREE.MeshBasicMaterial({ visible: false });
   gridOccupancy: boolean;
   particleCollision: boolean;
   private readonly collisionMesh: THREE.Mesh;
@@ -58,7 +62,7 @@ export default class FluidCollider extends SpatialEffect {
     const { options, geometryArgs } = FluidCollider.resolveFactoryArgs<BoxGeometryArgs>(
       first, second, rest,
     );
-    return new FluidCollider({ ...options, geometry: new THREE.BoxGeometry(...geometryArgs) });
+    return new FluidCollider({ ...options, geometry: libraryCreated(new THREE.BoxGeometry(...geometryArgs)) });
   }
 
   static Sphere(
@@ -72,7 +76,7 @@ export default class FluidCollider extends SpatialEffect {
     const { options, geometryArgs } = FluidCollider.resolveFactoryArgs<SphereGeometryArgs>(
       first, second, rest,
     );
-    return new FluidCollider({ ...options, geometry: new THREE.SphereGeometry(...geometryArgs) });
+    return new FluidCollider({ ...options, geometry: libraryCreated(new THREE.SphereGeometry(...geometryArgs)) });
   }
 
   constructor(options: FluidColliderOptions = {}) {
@@ -85,7 +89,7 @@ export default class FluidCollider extends SpatialEffect {
     this.customOccupancy = options.test !== undefined || options.testGPU != null
       || options.featherEasing !== undefined;
     this.particleCollision = options.particleCollision ?? true;
-    this.collisionMesh = new THREE.Mesh(this.geometry, FluidCollider.collisionMaterial);
+    this.collisionMesh = new THREE.Mesh(this.geometry, collisionMaterial());
     this.collisionMesh.name = 'Fluid Collider GPU Geometry';
     this.add(this.collisionMesh);
   }

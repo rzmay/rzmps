@@ -130,7 +130,9 @@ negative is permanent before movement,
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`priority`](ModuleOptions.md#priority)
+```ts
+Partial.priority
+```
 
 ***
 
@@ -146,4 +148,6 @@ Restricts processing to particles sharing a selected tag; omission accepts every
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`tags`](ModuleOptions.md#tags)
+```ts
+Partial.tags
+```

@@ -178,9 +178,7 @@ realtime: number = 0;
 
 #### Implementation of
 
-```ts
-SubSystemSource.realtime
-```
+[`Particle`](Particle.md).[`realtime`](Particle.md#realtime)
 
 ***
 

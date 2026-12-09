@@ -20,14 +20,14 @@
 ### condition?
 
 ```ts
-optional condition?: ModuleCondition;
+optional condition?: ModuleCondition<any>;
 ```
 
 Additional per-particle predicate, evaluated after tag matching.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`condition`](ModuleOptions.md#condition)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`condition`](../Supporting-Types/interfaces/NoiseOptions.md#condition)
 
 ***
 
@@ -43,7 +43,7 @@ Optional TSL condition callback for GPU processing.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`conditionGPU`](ModuleOptions.md#conditiongpu)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`conditionGPU`](../Supporting-Types/interfaces/NoiseOptions.md#conditiongpu)
 
 ***
 
@@ -108,12 +108,12 @@ Spatial frequency of the noise; larger values produce smaller features. Defaults
 ### initializeParticle?
 
 ```ts
-optional initializeParticle?: ParticleInitializer;
+optional initializeParticle?: ParticleInitializer<any>;
 ```
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`initializeParticle`](ModuleOptions.md#initializeparticle)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`initializeParticle`](../Supporting-Types/interfaces/NoiseOptions.md#initializeparticle)
 
 ***
 
@@ -127,7 +127,7 @@ optional initializeParticleGPU?: GPUParticleInitializer;
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`initializeParticleGPU`](ModuleOptions.md#initializeparticlegpu)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`initializeParticleGPU`](../Supporting-Types/interfaces/NoiseOptions.md#initializeparticlegpu)
 
 ***
 
@@ -159,7 +159,9 @@ TSL modifier used when GPU processing is active.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`modifyGPU`](ModuleOptions.md#modifygpu)
+```ts
+Partial.modifyGPU
+```
 
 ***
 
@@ -191,7 +193,7 @@ Aggregate factory used while rebuilding the managed CPU ParticleOctree.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`octreeAggregator`](ModuleOptions.md#octreeaggregator)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`octreeAggregator`](../Supporting-Types/interfaces/NoiseOptions.md#octreeaggregator)
 
 ***
 
@@ -207,7 +209,7 @@ Configures and implicitly enables the managed CPU ParticleOctree.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`octreeOptions`](ModuleOptions.md#octreeoptions)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`octreeOptions`](../Supporting-Types/interfaces/NoiseOptions.md#octreeoptions)
 
 ***
 
@@ -265,7 +267,7 @@ Shared preparation work, called once before processing particles.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`prepare`](ModuleOptions.md#prepare)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`prepare`](../Supporting-Types/interfaces/NoiseOptions.md#prepare)
 
 ***
 
@@ -284,7 +286,7 @@ negative is permanent before movement,
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`priority`](ModuleOptions.md#priority)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`priority`](../Supporting-Types/interfaces/NoiseOptions.md#priority)
 
 ***
 
@@ -302,7 +304,7 @@ Constructors discover scene matches; instances include that exact effect directl
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`requireSpatialEffects`](ModuleOptions.md#requirespatialeffects)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`requireSpatialEffects`](../Supporting-Types/interfaces/NoiseOptions.md#requirespatialeffects)
 
 ***
 
@@ -340,7 +342,7 @@ Filters effects collected by this module.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`spatialEffectFilter`](ModuleOptions.md#spatialeffectfilter)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`spatialEffectFilter`](../Supporting-Types/interfaces/NoiseOptions.md#spatialeffectfilter)
 
 ***
 
@@ -356,7 +358,7 @@ Explicit module effect collection; supplying an empty array suppresses automatic
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`spatialEffects`](ModuleOptions.md#spatialeffects)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`spatialEffects`](../Supporting-Types/interfaces/NoiseOptions.md#spatialeffects)
 
 ***
 
@@ -372,7 +374,7 @@ Configures and implicitly enables the managed GPU ParticleSpatialGrid.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`spatialGridOptions`](ModuleOptions.md#spatialgridoptions)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`spatialGridOptions`](../Supporting-Types/interfaces/NoiseOptions.md#spatialgridoptions)
 
 ***
 
@@ -400,7 +402,7 @@ Restricts processing to particles sharing a selected tag; omission accepts every
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`tags`](ModuleOptions.md#tags)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`tags`](../Supporting-Types/interfaces/NoiseOptions.md#tags)
 
 ***
 
@@ -448,7 +450,7 @@ Enables a managed CPU ParticleOctree with default options.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`useOctree`](ModuleOptions.md#useoctree)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`useOctree`](../Supporting-Types/interfaces/NoiseOptions.md#useoctree)
 
 ***
 
@@ -464,4 +466,4 @@ Enables a managed GPU ParticleSpatialGrid with default options.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`useSpatialGrid`](ModuleOptions.md#usespatialgrid)
+[`NoiseOptions`](../Supporting-Types/interfaces/NoiseOptions.md).[`useSpatialGrid`](../Supporting-Types/interfaces/NoiseOptions.md#usespatialgrid)

@@ -19,14 +19,16 @@
 ### condition?
 
 ```ts
-optional condition?: ModuleCondition;
+optional condition?: ModuleCondition<any>;
 ```
 
 Additional per-particle predicate, evaluated after tag matching.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`condition`](ModuleOptions.md#condition)
+```ts
+Partial.condition
+```
 
 ***
 
@@ -42,7 +44,9 @@ Optional TSL condition callback for GPU processing.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`conditionGPU`](ModuleOptions.md#conditiongpu)
+```ts
+Partial.conditionGPU
+```
 
 ***
 
@@ -79,12 +83,14 @@ optional eventScope?: EventScope;
 ### initializeParticle?
 
 ```ts
-optional initializeParticle?: ParticleInitializer;
+optional initializeParticle?: ParticleInitializer<any>;
 ```
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`initializeParticle`](ModuleOptions.md#initializeparticle)
+```ts
+Partial.initializeParticle
+```
 
 ***
 
@@ -98,7 +104,9 @@ optional initializeParticleGPU?: GPUParticleInitializer;
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`initializeParticleGPU`](ModuleOptions.md#initializeparticlegpu)
+```ts
+Partial.initializeParticleGPU
+```
 
 ***
 
@@ -114,7 +122,9 @@ TSL modifier used when GPU processing is active.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`modifyGPU`](ModuleOptions.md#modifygpu)
+```ts
+Partial.modifyGPU
+```
 
 ***
 
@@ -130,7 +140,9 @@ Aggregate factory used while rebuilding the managed CPU ParticleOctree.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`octreeAggregator`](ModuleOptions.md#octreeaggregator)
+```ts
+Partial.octreeAggregator
+```
 
 ***
 
@@ -146,7 +158,9 @@ Configures and implicitly enables the managed CPU ParticleOctree.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`octreeOptions`](ModuleOptions.md#octreeoptions)
+```ts
+Partial.octreeOptions
+```
 
 ***
 
@@ -172,7 +186,9 @@ Shared preparation work, called once before processing particles.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`prepare`](ModuleOptions.md#prepare)
+```ts
+Partial.prepare
+```
 
 ***
 
@@ -191,7 +207,9 @@ negative is permanent before movement,
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`priority`](ModuleOptions.md#priority)
+```ts
+Partial.priority
+```
 
 ***
 
@@ -209,7 +227,9 @@ Constructors discover scene matches; instances include that exact effect directl
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`requireSpatialEffects`](ModuleOptions.md#requirespatialeffects)
+```ts
+Partial.requireSpatialEffects
+```
 
 ***
 
@@ -305,7 +325,9 @@ Filters effects collected by this module.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`spatialEffectFilter`](ModuleOptions.md#spatialeffectfilter)
+```ts
+Partial.spatialEffectFilter
+```
 
 ***
 
@@ -321,7 +343,9 @@ Explicit module effect collection; supplying an empty array suppresses automatic
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`spatialEffects`](ModuleOptions.md#spatialeffects)
+```ts
+Partial.spatialEffects
+```
 
 ***
 
@@ -337,7 +361,9 @@ Configures and implicitly enables the managed GPU ParticleSpatialGrid.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`spatialGridOptions`](ModuleOptions.md#spatialgridoptions)
+```ts
+Partial.spatialGridOptions
+```
 
 ***
 
@@ -353,7 +379,9 @@ Restricts processing to particles sharing a selected tag; omission accepts every
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`tags`](ModuleOptions.md#tags)
+```ts
+Partial.tags
+```
 
 ***
 
@@ -369,7 +397,9 @@ Enables a managed CPU ParticleOctree with default options.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`useOctree`](ModuleOptions.md#useoctree)
+```ts
+Partial.useOctree
+```
 
 ***
 
@@ -385,4 +415,6 @@ Enables a managed GPU ParticleSpatialGrid with default options.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`useSpatialGrid`](ModuleOptions.md#usespatialgrid)
+```ts
+Partial.useSpatialGrid
+```

@@ -39,7 +39,7 @@ import type { Vector3Input } from '../../values/valueInput.types';
 import type { CollisionHit } from '../../collision/collision.types';
 import type { GPUParticleBufferState, GPUParticleRenderBufferState } from '../../simulation/gpu/Particle';
 import type { GPUParticleReadbackField } from '../../simulation/gpu/GPUSelectiveReadbackState';
-import Collision from '../../modules/Collision';
+import isCollisionModule from '../../modules/isCollisionModule';
 import ThreeCollisionBackend from '../../collision/ThreeCollisionBackend';
 import { isIgnoredCollisionObject } from '../../collision/isIgnoredCollisionObject';
 import evaluateDynamicNumber from '../../values/evaluateDynamicNumber';
@@ -52,6 +52,7 @@ import seedrandom from 'seedrandom';
 import particleRatio from '../../core/particleRatio';
 import { intersectionSurface, type SurfaceSample } from '../compositing/MaterialCopyRegistry';
 import { clampFinite } from '../../utils/numericOptions.utils';
+import { random } from '../../values/random.utils';
 
 export const DECAL_RENDERER_USER_DATA_KEY = '__rzmps_decalRenderer';
 
@@ -199,23 +200,33 @@ interface DecalTrigger {
   source: SubSystemSource;
 }
 
+// Created on first access, since the entries are this class's own static methods.
+let decalDirection: Pick<typeof DecalRenderer, 'Forward' | 'Radial' | 'Intersect'> | undefined;
+let decalSelection: Pick<typeof DecalRenderer, 'Nearest' | 'Farthest' | 'All' | 'Random'> | undefined;
+
 /** Persistent CPU-clipped surface decals driven by lifecycle events or a per-particle projection rate. */
 export default class DecalRenderer extends Renderer {
   protected get groupingRatio(): number {
     return 1;
   }
-  static readonly Direction = {
-    Forward: DecalRenderer.Forward,
-    Radial: DecalRenderer.Radial,
-    Intersect: DecalRenderer.Intersect,
-  };
-  static readonly Selection = {
-    Nearest: DecalRenderer.Nearest,
-    Farthest: DecalRenderer.Farthest,
-    All: DecalRenderer.All,
-    Random: DecalRenderer.Random,
-  };
-  static readonly Warp = decalWarps;
+  static get Direction() {
+    return (decalDirection ??= {
+      Forward: DecalRenderer.Forward,
+      Radial: DecalRenderer.Radial,
+      Intersect: DecalRenderer.Intersect,
+    });
+  }
+  static get Selection() {
+    return (decalSelection ??= {
+      Nearest: DecalRenderer.Nearest,
+      Farthest: DecalRenderer.Farthest,
+      All: DecalRenderer.All,
+      Random: DecalRenderer.Random,
+    });
+  }
+  static get Warp() {
+    return decalWarps;
+  }
   warp?: DecalWarpInput;
   surfaceLossPolicy = SurfaceLossPolicy.Destroy;
   private readonly projections = new WeakMap<DecalInstance, DecalProjection>();
@@ -281,7 +292,7 @@ export default class DecalRenderer extends Renderer {
     const shuffled = hits.slice();
 
     for (let i = shuffled.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = Math.floor(random() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
     }
 
@@ -1062,7 +1073,7 @@ export default class DecalRenderer extends Renderer {
   ): THREE.Intersection[] {
     const backend = system.modules
       .flatMap(module => module.withDependents())
-      .find(module => module instanceof Collision)?.backend;
+      .find(module => isCollisionModule(module))?.backend;
 
     // Reuse collision membership and filters; otherwise collect supported scene meshes once.
     const targets: THREE.Mesh[] = [];

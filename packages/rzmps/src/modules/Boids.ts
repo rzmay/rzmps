@@ -72,13 +72,20 @@ export interface BoidsOptions extends Partial<ModuleOptions> {
   neighborRadius: DynamicValue<number>;
 }
 
+const BoidsBoidAffector = BoidAffector;
+const BoidsBoidAffectorHelper = BoidAffectorHelper;
+
 /**
  * Flocking steering using spatial aggregates and tagged affectors; prepare once per system update before modifying
  * particles.
  */
 class Boids extends Module {
-  static readonly BoidAffector = BoidAffector;
-  static readonly BoidAffectorHelper = BoidAffectorHelper;
+  static get BoidAffector() {
+    return BoidsBoidAffector;
+  }
+  static get BoidAffectorHelper() {
+    return BoidsBoidAffectorHelper;
+  }
 
   octree?: ParticleOctree<BoidAggregate>;
 

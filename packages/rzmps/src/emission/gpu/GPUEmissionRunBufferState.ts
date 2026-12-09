@@ -107,6 +107,10 @@ export class GPUEmissionRunBufferState {
     this.snapshots.initialize(renderer);
   }
 
+  dispose(renderer: GPUStorageBufferRenderer | undefined): void {
+    this.snapshots.dispose(renderer);
+  }
+
   reset(): void {
     this.snapshots.upload([]);
     this.snapshots.ensureCount(this.capacity);

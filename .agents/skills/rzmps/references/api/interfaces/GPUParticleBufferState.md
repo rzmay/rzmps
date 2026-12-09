@@ -248,7 +248,7 @@ Full synchronization path; selective readback is pooled by ParticleSystem separa
 
 ##### particles
 
-[`Particle`](../classes/Particle.md)[]
+[`Particle`](../classes/Particle.md)\<`any`\>[]
 
 #### Returns
 
@@ -272,7 +272,7 @@ sync(
 
 ##### particles
 
-[`Particle`](../classes/Particle.md)[]
+[`Particle`](../classes/Particle.md)\<`any`\>[]
 
 ##### tagMaskForParticle?
 
@@ -304,7 +304,7 @@ upload(
 
 ##### particles
 
-[`Particle`](../classes/Particle.md)[]
+[`Particle`](../classes/Particle.md)\<`any`\>[]
 
 ##### tagMaskForParticle?
 

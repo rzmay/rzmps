@@ -22,6 +22,11 @@ interface SlotState {
   color: THREE.Vector4;
 }
 
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+let nextDecalResource = 1;
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+const decalResources = new WeakMap<object, number>();
+
 /** One compatible shared material, geometrically growing storage, independently recyclable decal slots. @internal */
 export default class DecalBatch {
   readonly mesh: THREE.BatchedMesh;
@@ -41,8 +46,6 @@ export default class DecalBatch {
   private readonly receivers = new WeakMap<THREE.Object3D, ReceiverTransform>();
   private readonly states = new WeakMap<DecalBatchSlot, SlotState>();
 
-  private static readonly resources = new WeakMap<object, number>();
-  private static nextResource = 1;
 
   /** Per-instance tint/alpha do not split otherwise compatible templates. Opaque resources stay distinct. */
   static materialKey(material: THREE.Material): string {
@@ -65,10 +68,10 @@ export default class DecalBatch {
         if ('uuid' in value) return [key, value.uuid];
         if ('toArray' in value && typeof value.toArray === 'function') return [key, value.toArray()];
         if (Array.isArray(value) && value.every(item => item === null || typeof item !== 'object')) return [key, value];
-        let id = this.resources.get(value);
+        let id = decalResources.get(value);
         if (!id) {
-          id = this.nextResource++;
-          this.resources.set(value, id);
+          id = nextDecalResource++;
+          decalResources.set(value, id);
         }
         return [key, id];
       });

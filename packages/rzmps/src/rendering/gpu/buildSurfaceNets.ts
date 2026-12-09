@@ -16,11 +16,12 @@ import {
 } from 'three/tsl';
 import type { SurfaceExtractor, SurfaceVectorStorage as Vec4Storage } from './LiquidSurface';
 
-const corners = Array.from({ length: 8 }, (_, i) => [i & 1, (i >> 1) & 1, (i >> 2) & 1]);
-const edges = corners.flatMap((_, i) => [1, 2, 4].filter(bit => !(i & bit)).map(bit => [i, i | bit]));
+const corners = /* @__PURE__ */ Array.from({ length: 8 }, (_, i) => [i & 1, (i >> 1) & 1, (i >> 2) & 1]);
+const edges = /* @__PURE__ */ (() =>
+  corners.flatMap((_, i) => [1, 2, 4].filter(bit => !(i & bit)).map(bit => [i, i | bit])))();
 
 /** Shared dual-cell vertices with connected quads and optional topology-preserving mesh smoothing. */
-export const buildSurfaceNets: SurfaceExtractor = Object.assign(
+export const buildSurfaceNets: SurfaceExtractor = /* @__PURE__ */ Object.assign(
   (context: Parameters<SurfaceExtractor>[0]) => {
     const {
       grid,

@@ -23,6 +23,11 @@ Lifetime-module callbacks receive normalized particle age, from `0` to `1`. Emit
 instead receive normalized emission-cycle time. A callback is evaluated in its component’s context; it does not receive
 wall-clock seconds.
 
+To follow an authored curve, wrap its evaluation in a function, for example `(t) => curve.evaluate(t)`. To
+work in seconds, multiply `t` by the particle lifetime or system duration yourself. Seconds-based behavior
+that does not depend on age, such as a value that oscillates with simulation time, belongs in a custom
+module, which receives each step's `deltaTime`.
+
 | Form           | Example                       | Behavior                               |
 | -------------- | ----------------------------- | -------------------------------------- |
 | Static value   | `2`                           | Always returns the same value.         |

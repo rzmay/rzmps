@@ -52,6 +52,27 @@ readonly snapshots: GPUParticleBufferState;
 
 ## Methods
 
+<a id="dispose"></a>
+
+### dispose()
+
+```ts
+dispose(renderer): void;
+```
+
+#### Parameters
+
+##### renderer
+
+  \| [`GPUStorageBufferRenderer`](../interfaces/GPUStorageBufferRenderer.md)
+  \| `undefined`
+
+#### Returns
+
+`void`
+
+***
+
 <a id="event"></a>
 
 ### event()

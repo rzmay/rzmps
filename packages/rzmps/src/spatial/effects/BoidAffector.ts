@@ -13,6 +13,7 @@ import SpatialEffect, {
 } from './SpatialEffect';
 import type { Node } from 'three/webgpu';
 import { vec3 } from 'three/tsl';
+import { libraryCreated } from '../../utils/ownership.utils';
 
 // No custom test allowed here
 export interface BoidAffectorOptions extends Omit<SpatialEffectOptions, 'test'> {
@@ -27,11 +28,15 @@ enum Weight {
   Obstacle = -1,
 }
 
+const BoidWeight = Weight;
+
 /** Scene-space flocking target or obstacle, collected by Boids modules and filtered by tags. */
 class BoidAffector extends SpatialEffect {
   // Decides default range for boid affectors
 
-  static readonly Weight = Weight;
+  static get Weight() {
+    return BoidWeight;
+  }
 
   override get modifiesParticles(): boolean { return false; }
 
@@ -55,7 +60,7 @@ class BoidAffector extends SpatialEffect {
     const { options, geometryArgs } = BoidAffector.resolveFactoryArgs<
       ConstructorParameters<typeof THREE.BoxGeometry>
     >(first, second, args);
-    return new BoidAffector({ ...options, geometry: new THREE.BoxGeometry(...geometryArgs) });
+    return new BoidAffector({ ...options, geometry: libraryCreated(new THREE.BoxGeometry(...geometryArgs)) });
   }
 
   static Sphere(
@@ -80,7 +85,7 @@ class BoidAffector extends SpatialEffect {
     >(first, second, args);
     return new BoidAffector({
       ...resolved.options,
-      geometry: new THREE.SphereGeometry(...resolved.geometryArgs),
+      geometry: libraryCreated(new THREE.SphereGeometry(...resolved.geometryArgs)),
     });
   }
 
@@ -106,7 +111,7 @@ class BoidAffector extends SpatialEffect {
     >(first, second, args);
     return new BoidAffector({
       ...resolved.options,
-      geometry: new THREE.ConeGeometry(...resolved.geometryArgs),
+      geometry: libraryCreated(new THREE.ConeGeometry(...resolved.geometryArgs)),
     });
   }
 
@@ -132,7 +137,7 @@ class BoidAffector extends SpatialEffect {
     >(first, second, args);
     return new BoidAffector({
       ...resolved.options,
-      geometry: new THREE.TorusGeometry(...resolved.geometryArgs),
+      geometry: libraryCreated(new THREE.TorusGeometry(...resolved.geometryArgs)),
     });
   }
 

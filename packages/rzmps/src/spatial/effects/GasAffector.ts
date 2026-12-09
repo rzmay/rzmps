@@ -9,6 +9,7 @@ import type { ValueByParameter } from '../../values/valueByParameter.types';
 import type { Vector3Input } from '../../values/valueInput.types';
 import { GPUDynamicParameterStore } from '../../values/GPUDynamicParameterStore';
 import Priority from '../../enums/Priority';
+import { libraryCreated } from '../../utils/ownership.utils';
 
 /** Shader-local specific gas state. Heat and color are premultiplied again by the owning solver. */
 export interface GasCellGPU {
@@ -69,7 +70,7 @@ export default class GasAffector extends SpatialEffect {
     const { modify, options, geometryArgs } = GasAffector.resolveFactoryArgs<
       ConstructorParameters<typeof THREE.BoxGeometry>
     >(first, second, args);
-    return new GasAffector(modify, { ...options, geometry: new THREE.BoxGeometry(...geometryArgs) });
+    return new GasAffector(modify, { ...options, geometry: libraryCreated(new THREE.BoxGeometry(...geometryArgs)) });
   }
 
   static Sphere(
@@ -100,7 +101,7 @@ export default class GasAffector extends SpatialEffect {
     >(first, second, args);
     return new GasAffector(resolved.modify, {
       ...resolved.options,
-      geometry: new THREE.SphereGeometry(...resolved.geometryArgs),
+      geometry: libraryCreated(new THREE.SphereGeometry(...resolved.geometryArgs)),
     });
   }
 
@@ -132,7 +133,7 @@ export default class GasAffector extends SpatialEffect {
     >(first, second, args);
     return new GasAffector(resolved.modify, {
       ...resolved.options,
-      geometry: new THREE.ConeGeometry(...resolved.geometryArgs),
+      geometry: libraryCreated(new THREE.ConeGeometry(...resolved.geometryArgs)),
     });
   }
 
@@ -164,7 +165,7 @@ export default class GasAffector extends SpatialEffect {
     >(first, second, args);
     return new GasAffector(resolved.modify, {
       ...resolved.options,
-      geometry: new THREE.TorusGeometry(...resolved.geometryArgs),
+      geometry: libraryCreated(new THREE.TorusGeometry(...resolved.geometryArgs)),
     });
   }
 

@@ -50,7 +50,9 @@ import type { GPUSpatialRegion, SpatialAggregator, SpatialAggregateLayout } from
 import GPUSpatialRegions from './gpu/GPUSpatialRegions';
 
 import SpatialGrid from './SpatialGrid';
-import { boundsVector, createSpatialDomain, normalizeQualityLimits, type SpatialGuardDepth } from './spatialGridDomain.utils';
+import {
+  boundsVector, createSpatialDomain, normalizeQualityLimits, type SpatialGuardDepth,
+} from './spatialGridDomain.utils';
 
 const EMPTY_LINK = 0;
 enum BoundsReduction {
@@ -68,7 +70,7 @@ enum BoundsReduction {
   MaximumVelocityY,
   MaximumVelocityZ,
 }
-const REDUCTION_WORDS = enumValueCount(BoundsReduction);
+const REDUCTION_WORDS = /* @__PURE__ */ enumValueCount(BoundsReduction);
 const DEFAULT_BOUNDS = new THREE.Box3(
   new THREE.Vector3(-0.5, -0.5, -0.5),
   new THREE.Vector3(0.5, 0.5, 0.5),

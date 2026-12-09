@@ -106,16 +106,18 @@ export class GPUCollisionEventWriter {
   }
 }
 
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+let nextCollisionEventBufferVersion = 1;
+
 export class GPUCollisionEventBufferState {
   readonly capacity: number;
   readonly version: number;
   readonly attribute: StorageBufferAttribute;
-  private static nextVersion = 1;
 
   constructor(capacity: number) {
     this.capacity = Math.max(1, capacity);
-    this.version = GPUCollisionEventBufferState.nextVersion;
-    GPUCollisionEventBufferState.nextVersion += 1;
+    this.version = nextCollisionEventBufferVersion;
+    nextCollisionEventBufferVersion += 1;
     this.attribute = new StorageBufferAttribute(new Float32Array(this.capacity * 7 * 4), 4);
   }
 
@@ -137,7 +139,7 @@ enum EventCounter {
   OverflowCount,
 }
 
-const GPU_EVENT_COUNTER_COUNT = enumValueCount(EventCounter);
+const GPU_EVENT_COUNTER_COUNT = /* @__PURE__ */ enumValueCount(EventCounter);
 
 enum EventFloatSlot {
   PositionSpeed,
@@ -164,7 +166,7 @@ enum EventFloatSlot {
   CollisionMaterialCopyV,
 }
 
-export const GPU_EVENT_FLOAT_SLOT_COUNT = Object.keys(EventFloatSlot).filter(key => isNaN(Number(key))).length;
+export const GPU_EVENT_FLOAT_SLOT_COUNT = /* @__PURE__ */ enumValueCount(EventFloatSlot);
 
 export interface GPUEventRecord {
   type: number;
@@ -437,6 +439,9 @@ export class GPUEventWriter {
   }
 }
 
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+let nextEventBufferVersion = 1;
+
 export class GPUEventBufferState {
   readonly capacity: number;
   readonly version: number;
@@ -462,15 +467,14 @@ export class GPUEventBufferState {
   private framePending = false;
   private dirtySnapshot = true;
   private readonly floatData: Float32Array;
-  private static nextVersion = 1;
 
   constructor(capacity: number, readonly journal = false) {
     this.capacity = nextPowerOfTwo(capacity);
     this.counterLength = journal ? 4 + 1024 * 4 : GPU_EVENT_COUNTER_COUNT;
     this.floatLength = this.capacity * GPU_EVENT_FLOAT_SLOT_COUNT * (journal ? 2 : 1);
     this.counterData = new Uint32Array(this.counterLength);
-    this.version = GPUEventBufferState.nextVersion;
-    GPUEventBufferState.nextVersion += 1;
+    this.version = nextEventBufferVersion;
+    nextEventBufferVersion += 1;
     this.floatData = new Float32Array(this.floatLength * 4);
     this.counterAttribute = new StorageBufferAttribute(this.counterData, 1);
     this.floatAttribute = new StorageBufferAttribute(this.floatData, 4);

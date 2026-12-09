@@ -38,6 +38,19 @@ Samples per axis for a custom geometry's baked GPU influence field.
 
 ***
 
+<a id="bounds"></a>
+
+### bounds
+
+```ts
+bounds: Box3;
+```
+
+Local-space bounds of the influenced region, before feathering. Overrides geometry bounds. Without
+geometry or bounds, a `signedDistance` volume is unbounded and is never culled.
+
+***
+
 <a id="condition"></a>
 
 ### condition
@@ -82,7 +95,8 @@ TSL equivalent of a custom CPU condition.
 feather: number;
 ```
 
-World-space transition distance outside the volume.
+Transition distance outside the volume, measured in the effect's local space (world units when the
+effect is unscaled). Without geometry or a signed distance, it is the world distance from the origin.
 
 ***
 
@@ -136,6 +150,19 @@ TSL modifier required for the effect to run during GPU simulation.
 
 ***
 
+<a id="ownsgeometry"></a>
+
+### ownsGeometry
+
+```ts
+ownsGeometry: boolean;
+```
+
+Whether [SpatialEffect.dispose](../classes/SpatialEffect.md#dispose) releases the geometry. Defaults to true for geometry the library
+created (factories, defaults and SpatialShape) and false for geometry you pass in.
+
+***
+
 <a id="position"></a>
 
 ### position
@@ -172,6 +199,32 @@ Local scale of the effect volume.
 
 ***
 
+<a id="signeddistance"></a>
+
+### signedDistance
+
+```ts
+signedDistance: SpatialEffectSignedDistance;
+```
+
+Signed distance in the effect's local space (after its position, rotation and scale): negative inside,
+zero on the surface, positive outside. Replaces geometry queries for containment, feathering, radial
+falloff and surface sampling. Geometry, when also supplied, still provides bounds and visualization.
+
+***
+
+<a id="signeddistancegpu"></a>
+
+### signedDistanceGPU
+
+```ts
+signedDistanceGPU: SpatialEffectSignedDistanceGPU;
+```
+
+TSL equivalent of `signedDistance`, required for GPU simulation when `signedDistance` is set.
+
+***
+
 <a id="tags"></a>
 
 ### tags
@@ -192,7 +245,8 @@ Restricts the effect to particles with a matching tag.
 test: SpatialEffectTest;
 ```
 
-Custom inclusion predicate replacing the geometry test.
+Custom accept/reject predicate replacing the volume test. Accepted particles receive full strength
+without feathering or bounds culling. `signedDistance` may still be supplied for radial falloff.
 
 ***
 

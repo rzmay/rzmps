@@ -6,9 +6,10 @@
 
 [API Reference](../index.md) / Module
 
-# Class: Module
+# Class: Module\<Data\>
 
 Per-particle modifier with priority phases, tag filtering, and a once-per-update preparation hook.
+`Data` types `particle.data` in the callbacks; it is TypeScript-only and defaults to `any`.
 
 ## Extends
 
@@ -51,6 +52,14 @@ Per-particle modifier with priority phases, tag filtering, and a once-per-update
 - [`GasModule`](GasModule.md)
 - [`SurfaceAttachment`](SurfaceAttachment.md)
 
+## Type Parameters
+
+<a id="data"></a>
+
+### Data
+
+`Data` = `any`
+
 ## Constructors
 
 <a id="constructor"></a>
@@ -58,22 +67,22 @@ Per-particle modifier with priority phases, tag filtering, and a once-per-update
 ### Constructor
 
 ```ts
-new Module(modify, options?): Module;
+new Module<Data>(modify, options?): Module<Data>;
 ```
 
 #### Parameters
 
 ##### modify
 
-[`ModuleUpdate`](../type-aliases/ModuleUpdate.md)
+[`ModuleUpdate`](../type-aliases/ModuleUpdate.md)\<`Data`\>
 
 ##### options?
 
-`Partial`\<[`ModuleOptions`](../interfaces/ModuleOptions.md)\> = `{}`
+`Partial`\<[`ModuleOptions`](../interfaces/ModuleOptions.md)\<`Data`\>\> = `{}`
 
 #### Returns
 
-`Module`
+`Module`\<`Data`\>
 
 #### Overrides
 
@@ -86,7 +95,7 @@ new Module(modify, options?): Module;
 ### \_modify
 
 ```ts
-_modify: ModuleUpdate;
+_modify: ModuleUpdate<Data>;
 ```
 
 Wraps a per-particle callback; options select filtering, spatial collection, and priority.
@@ -112,7 +121,7 @@ readonly benchmarks: Benchmarks;
 ### condition
 
 ```ts
-condition: ModuleCondition;
+condition: ModuleCondition<Data>;
 ```
 
 ***
@@ -132,7 +141,7 @@ optional conditionGPU?: ModuleGPUCondition;
 ### dependents
 
 ```ts
-dependents: Module[] = [];
+dependents: Module<any>[] = [];
 ```
 
 ***
@@ -333,50 +342,6 @@ readonly useOctree: boolean;
 readonly useSpatialGrid: boolean;
 ```
 
-***
-
-<a id="capacity"></a>
-
-### CAPACITY
-
-```ts
-readonly static CAPACITY: 1024 = 1024;
-```
-
-#### Inherited from
-
-[`EventReceiver`](EventReceiver.md).[`CAPACITY`](EventReceiver.md#capacity)
-
-***
-
-<a id="cpu_unsupported"></a>
-
-### CPU\_UNSUPPORTED
-
-```ts
-static CPU_UNSUPPORTED: ModuleUpdate;
-```
-
-***
-
-<a id="gpu_unsupported"></a>
-
-### GPU\_UNSUPPORTED
-
-```ts
-static GPU_UNSUPPORTED: ModuleGPUUpdate;
-```
-
-***
-
-<a id="priority-1"></a>
-
-### Priority
-
-```ts
-readonly static Priority: typeof Priority;
-```
-
 ## Accessors
 
 <a id="gpunative"></a>
@@ -568,6 +533,106 @@ get version(): number;
 ##### Returns
 
 `number`
+
+***
+
+<a id="capacity"></a>
+
+### CAPACITY
+
+#### Get Signature
+
+```ts
+get static CAPACITY(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Inherited from
+
+[`EventReceiver`](EventReceiver.md).[`CAPACITY`](EventReceiver.md#capacity)
+
+***
+
+<a id="cpu_unsupported"></a>
+
+### CPU\_UNSUPPORTED
+
+#### Get Signature
+
+```ts
+get static CPU_UNSUPPORTED(): ModuleUpdate;
+```
+
+##### Returns
+
+[`ModuleUpdate`](../type-aliases/ModuleUpdate.md)
+
+#### Set Signature
+
+```ts
+set static CPU_UNSUPPORTED(value): void;
+```
+
+##### Parameters
+
+###### value
+
+[`ModuleUpdate`](../type-aliases/ModuleUpdate.md)
+
+##### Returns
+
+`void`
+
+***
+
+<a id="gpu_unsupported"></a>
+
+### GPU\_UNSUPPORTED
+
+#### Get Signature
+
+```ts
+get static GPU_UNSUPPORTED(): ModuleGPUUpdate;
+```
+
+##### Returns
+
+[`ModuleGPUUpdate`](../type-aliases/ModuleGPUUpdate.md)
+
+#### Set Signature
+
+```ts
+set static GPU_UNSUPPORTED(value): void;
+```
+
+##### Parameters
+
+###### value
+
+[`ModuleGPUUpdate`](../type-aliases/ModuleGPUUpdate.md)
+
+##### Returns
+
+`void`
+
+***
+
+<a id="priority-1"></a>
+
+### Priority
+
+#### Get Signature
+
+```ts
+get static Priority(): typeof Priority;
+```
+
+##### Returns
+
+*typeof* [`Priority`](../Supporting-Types/enumerations/Priority.md)
 
 ## Methods
 
@@ -904,7 +969,7 @@ Optional birth hooks; ordinary modifier modules do not run initialization work.
 
 ##### particle
 
-[`Particle`](Particle.md)
+[`Particle`](Particle.md)\<`Data`\>
 
 ##### context
 
@@ -958,7 +1023,7 @@ Applies tag and condition selection before invoking the particle callback.
 
 ##### particles
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ##### deltaTime
 
@@ -1102,7 +1167,7 @@ syncGPUConfiguration(): void;
 ### visibleSystems()
 
 ```ts
-visibleSystems(system?, scope?): ParticleSystem[];
+visibleSystems(system?, scope?): ParticleSystem<any>[];
 ```
 
 Selects producers without forwarding or traversing beyond immediate relatives.
@@ -1111,7 +1176,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 ##### system?
 
-[`ParticleSystem`](ParticleSystem.md) = `...`
+[`ParticleSystem`](ParticleSystem.md)\<`any`\> = `...`
 
 ##### scope?
 
@@ -1119,7 +1184,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 #### Returns
 
-[`ParticleSystem`](ParticleSystem.md)[]
+[`ParticleSystem`](ParticleSystem.md)\<`any`\>[]
 
 #### Inherited from
 
@@ -1132,11 +1197,11 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 ### withDependents()
 
 ```ts
-withDependents(): Module[];
+withDependents(): Module<any>[];
 ```
 
 Flattens dependents before this module; priority sorting still determines execution phases.
 
 #### Returns
 
-`Module`[]
+`Module`\<`any`\>[]

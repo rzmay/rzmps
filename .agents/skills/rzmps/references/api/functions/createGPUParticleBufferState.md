@@ -21,7 +21,7 @@ function createGPUParticleBufferState(
 
 ### particles
 
-[`Particle`](../classes/Particle.md)[]
+[`Particle`](../classes/Particle.md)\<`any`\>[]
 
 ### capacity?
 

@@ -115,10 +115,12 @@ export interface GasModuleOptions extends Partial<Pick<ModuleOptions, 'priority'
   deps?: readonly unknown[] | (() => readonly unknown[]);
 }
 
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+let nextGasModuleId = 0;
+
 /** GPU gas-cell counterpart of Module, discovered by GasSimulation and VolumeRenderer. */
 export default class GasModule extends Module {
-  private static nextId = 0;
-  private readonly gasId = GasModule.nextId++;
+  private readonly gasId = nextGasModuleId++;
   private readonly graphStates = new Map<GasModuleStage, { values: readonly unknown[]; revision: number }>();
   readonly options: GasModuleOptions;
   enabled: boolean;

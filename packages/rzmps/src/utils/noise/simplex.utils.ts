@@ -5,8 +5,8 @@ import { latticeHash } from './hash.utils';
 // Radius² 0.5 makes omitted corners vanish on simplex boundaries; wider kernels can jump at rank changes.
 // Scalar gains preserve useful variance with the unnormalized 12/32 edge-gradient sets.
 const f = Math.fround;
-const F3 = f(1 / 3), G3 = f(1 / 6);
-const F4 = f((Math.sqrt(5) - 1) / 4), G4 = f((5 - Math.sqrt(5)) / 20);
+const F3 = /* @__PURE__ */ f(1 / 3), G3 = /* @__PURE__ */ f(1 / 6);
+const F4 = /* @__PURE__ */ f((Math.sqrt(5) - 1) / 4), G4 = /* @__PURE__ */ f((5 - Math.sqrt(5)) / 20);
 
 function contribution3(i: number, j: number, k: number, x: number, y: number, z: number): number {
   const attenuation = Math.max(0.5 - x * x - y * y - z * z, 0);

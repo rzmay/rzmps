@@ -45,7 +45,7 @@ optional options?: SubSystemOptions;
 ### parent?
 
 ```ts
-optional parent?: ParticleSystem;
+optional parent?: ParticleSystem<any>;
 ```
 
 ***

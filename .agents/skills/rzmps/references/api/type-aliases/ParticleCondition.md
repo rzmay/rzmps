@@ -6,10 +6,10 @@
 
 [API Reference](../index.md) / ParticleCondition
 
-# Type Alias: ParticleCondition\<Context\>
+# Type Alias: ParticleCondition\<Context, Data\>
 
 ```ts
-type ParticleCondition<Context> = (particle, deltaTime, context) => boolean;
+type ParticleCondition<Context, Data> = (particle, deltaTime, context) => boolean;
 ```
 
 Shared particle predicate, used before a component performs per-particle work.
@@ -22,11 +22,17 @@ Shared particle predicate, used before a component performs per-particle work.
 
 `Context` = [`EventExecutionContext`](../interfaces/EventExecutionContext.md)
 
+<a id="data"></a>
+
+### Data
+
+`Data` = `any`
+
 ## Parameters
 
 ### particle
 
-[`Particle`](../classes/Particle.md)
+[`Particle`](../classes/Particle.md)\<`Data`\>
 
 ### deltaTime
 

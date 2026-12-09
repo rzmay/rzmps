@@ -1,6 +1,6 @@
 import type ParticleSystem from '../core/ParticleSystem';
 import type { ParticleSystemGPUEmissionSupportReport } from '../core/particleSystem.types';
-import Collision from '../modules/Collision';
+import isCollisionModule from '../modules/isCollisionModule';
 
 /** Audits emitter and subsystem GPU support without changing the emission graph. */
 export default function getGPUEmissionSupport(system: ParticleSystem): ParticleSystemGPUEmissionSupportReport {
@@ -15,7 +15,7 @@ export default function getGPUEmissionSupport(system: ParticleSystem): ParticleS
     if (typeof options.shouldEmit === 'function' && !options.shouldEmitGPU) {
       subReasons.push('Subsystem shouldEmit function requires an explicit GPU predicate.');
     }
-    if (options.emitOnCollision && !system.modules.some(module => module instanceof Collision && module.supportsGPU)) {
+    if (options.emitOnCollision && !system.modules.some(module => isCollisionModule(module) && module.supportsGPU)) {
       subReasons.push('Collision-triggered GPU emission requires a GPU collision event producer.');
     }
     const childReport = subSystem.getGPUEmissionSupport();

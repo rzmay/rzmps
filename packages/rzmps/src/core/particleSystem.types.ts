@@ -49,6 +49,12 @@ export interface ParticleSystemOptions {
   /** Simulates a cycle before normal playback begins.
    * @defaultValue false */
   prewarm: boolean;
+  /**
+   * Seeds this system's CPU random stream and offsets its GPU hashes, so a fresh run replays the same
+   * stochastic choices for the same inputs. Omit for unseeded behavior. See the Integrating With Applications
+   * guide for CPU and GPU guarantees.
+   */
+  seed: number | string;
   /** Fixed prewarm steps per second; invalid values fall back to 24.
    * @defaultValue 24 */
   prewarmFPS: number;
@@ -201,7 +207,8 @@ export interface SubSystemOptions {
   impulseThreshold: number;
 }
 
-export type ParticleListener = (particle: Particle) => void;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ParticleListener<Data = any> = (particle: Particle<Data>) => void;
 
 /** Describes whether every emitter and subsystem can use GPU-native emission. */
 export interface ParticleSystemGPUEmissionSupportReport {

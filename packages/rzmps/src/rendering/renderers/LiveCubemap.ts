@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import CubeRenderTarget from 'three/src/renderers/common/CubeRenderTarget.js';
-import { WebGPURenderer } from 'three/webgpu';
+// The public three/webgpu export shares the prebuilt bundle; a three/src path would duplicate its modules.
+import { CubeRenderTarget, WebGPURenderer } from 'three/webgpu';
 
 export const LIVE_CUBEMAP_CAMERA_KEY = '__rzmps_liveCubemapCamera';
 export const PARTICLE_RENDERER_OBJECT_KEY = '__rzmps_particleRendererObject';

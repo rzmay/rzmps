@@ -1,5 +1,6 @@
 import seedrandom from 'seedrandom';
 import type { TaggedChoice, TaggedSelection } from './prepareTaggedSelection';
+import { random as nextRandom } from '../../values/random.utils';
 
 /** Returns a flattened leaf index, or -1 for no match. Arrays choose among resolvable branches. */
 export default function selectByTags<T>(
@@ -30,7 +31,7 @@ export default function selectByTags<T>(
     if (node.first === undefined) for (const child of node.children) if (matches(child)) count++;
     if (!count) return -1;
 
-    const random = index === undefined ? seed === undefined ? Math.random()
+    const random = index === undefined ? seed === undefined ? nextRandom()
       : seedrandom.tychei(node.id ? `${seed}:${node.id}` : seed).quick() : 0;
     const selection = Math.floor(index ?? random * count) + Math.floor(offset);
     let remaining = ((selection % count) + count) % count;

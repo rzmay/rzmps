@@ -172,16 +172,20 @@ export default class SimulationFrames {
     return target;
   }
 
+  // Per-particle conversions reuse one scratch matrix instead of allocating a frame per call.
+  private readonly _conversionMatrix = new THREE.Matrix4();
+
   simulationToWorld(position: THREE.Vector3): THREE.Vector3 {
-    return position.applyMatrix4(this.getSimulationToWorldMatrix());
+    return position.applyMatrix4(this.getSimulationToWorldMatrix(this._conversionMatrix));
   }
 
   worldToSimulation(position: THREE.Vector3): THREE.Vector3 {
-    return position.applyMatrix4(this.getSimulationToWorldMatrix().invert());
+    return position.applyMatrix4(this.getSimulationToWorldMatrix(this._conversionMatrix).invert());
   }
 
   getSimulationWorldQuaternion(target = new THREE.Quaternion()): THREE.Quaternion {
-    return target.setFromRotationMatrix(new THREE.Matrix4().extractRotation(this.getSimulationToWorldMatrix()));
+    const frame = this.getSimulationToWorldMatrix(this._conversionMatrix);
+    return target.setFromRotationMatrix(frame.extractRotation(frame));
   }
 
   resolveSimulationFrame(particle?: Particle, target = new THREE.Matrix4()): THREE.Matrix4 {

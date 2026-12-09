@@ -6,17 +6,25 @@
 
 [API Reference](../index.md) / ParticleListener
 
-# Type Alias: ParticleListener
+# Type Alias: ParticleListener\<Data\>
 
 ```ts
-type ParticleListener = (particle) => void;
+type ParticleListener<Data> = (particle) => void;
 ```
+
+## Type Parameters
+
+<a id="data"></a>
+
+### Data
+
+`Data` = `any`
 
 ## Parameters
 
 ### particle
 
-[`Particle`](../classes/Particle.md)
+[`Particle`](../classes/Particle.md)\<`Data`\>
 
 ## Returns
 

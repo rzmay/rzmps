@@ -148,6 +148,38 @@ position: Vector3;
 
 ***
 
+<a id="record"></a>
+
+### record?
+
+```ts
+readonly optional record?: unknown;
+```
+
+Application record this particle was emitted for by [ParticleSystem.emitRecords](../classes/ParticleSystem.md#emitrecords).
+
+#### Inherited from
+
+[`ParticleInitializationContext`](ParticleInitializationContext.md).[`record`](ParticleInitializationContext.md#record)
+
+***
+
+<a id="recordindex"></a>
+
+### recordIndex?
+
+```ts
+readonly optional recordIndex?: number;
+```
+
+Position of [record](ParticleInitializationContext.md#record) in the array passed to [ParticleSystem.emitRecords](../classes/ParticleSystem.md#emitrecords).
+
+#### Inherited from
+
+[`ParticleInitializationContext`](ParticleInitializationContext.md).[`recordIndex`](ParticleInitializationContext.md#recordindex)
+
+***
+
 <a id="scale"></a>
 
 ### scale

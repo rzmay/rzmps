@@ -54,8 +54,9 @@ variants as well as transfer/pressure programs. Preparation on a populated syste
 state, the simulation clock and the event-frame sequence; reset/reprepare uses the replacement bindings.
 
 Preparation is optional: normal updates can still build resources lazily. It does not promise
-that every renderer, material, or population-dependent kernel is compiled. CPU/WebGL systems
-should use their normal lifecycle instead of calling this WebGPU preparation method.
+that every renderer, material, or population-dependent kernel is compiled. With a `WebGLRenderer`,
+`prepare` compiles renderer materials and uploads loaded textures instead; see
+[preparing before the first frame](application-integration.md#preparing-before-the-first-frame).
 
 ### Particle capacity growth
 

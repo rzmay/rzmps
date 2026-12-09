@@ -14,20 +14,17 @@ assert.equal(fixedSamples.length, 64);
 assert.ok(fixedSamples.every(({ radius }) => radius >= 0));
 assert.equal(fixed.getVolumeSamples(), fixedSamples, 'unchanged geometry should reuse its table');
 
-const savedRandom = Math.random;
-let haltonSamples;
-try {
-  Math.random = () => 0;
-  const haltonShape = new EmissionShape({
-    geometry: new THREE.BoxGeometry(2, 2, 2),
-    source: EmissionSource.Volume,
-    volumeSamples: 8,
-  });
-  haltonSamples = haltonShape.getVolumeSamples();
-} finally {
-  Math.random = savedRandom;
-}
-assert.ok(haltonSamples[0].position.distanceTo(new THREE.Vector3(0, -1 / 3, -0.6)) < 1e-6);
+// The Halton rotation derives from the geometry, so identical geometry bakes an identical table without
+// consuming any random stream (seeded runs and GPU program builds must agree).
+const haltonShape = () => new EmissionShape({
+  geometry: new THREE.BoxGeometry(2, 2, 2),
+  source: EmissionSource.Volume,
+  volumeSamples: 8,
+});
+const haltonSamples = haltonShape().getVolumeSamples();
+assert.deepEqual(haltonShape().getVolumeSamples().map(({ position }) => position.toArray()),
+  haltonSamples.map(({ position }) => position.toArray()));
+assert.ok(haltonSamples.every(({ position }) => position.toArray().every(value => Math.abs(value) <= 1)));
 assert.equal(
   new Set(haltonSamples.map(({ position: samplePosition }) => (
     samplePosition.toArray().map((component) => component.toFixed(6)).join(':')

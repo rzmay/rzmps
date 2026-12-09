@@ -102,5 +102,7 @@ Check the selected renderer and custom material compatibility using [compatibili
 
 Update root systems once; parents own subsystem timing. Follow Module, Renderer, Emitter, and SpatialEffect CPU/GPU extension hooks and priority semantics. Do not treat WebGPU rendering as proof of GPU simulation; check component support and `isGPUProcessingActive`. Use features present in the installed version and current branch. Reference files are generated from human documentation; edit their canonical source instead.
 
+For application integration, read the "Integrating With Applications" guide in [concepts](concepts.md) before writing glue code: use `emitRecords` for one particle per data record and `particle.data` (typed through `ParticleSystem<Data>`) rather than particle order or storage indices; `seed` and `system.random()` for reproducible runs; `prepare(renderer)` for WebGL or WebGPU warmup after loading textures; polling `ended` and `liveParticleCount` for completion; and `destroy()` plus `ownsGeometry` for cleanup. Prefer `SpatialShape` over meshes for spheres, boxes and capsules.
+
 Repository preview scripts and `examples/` are checkout tools. In a consumer project, adapt an example to its existing rendering loop or use a repository checkout for previews; do not assume consumers have repository npm scripts. Read the [installation guidance](#installation) before installing the skill or changing agent configuration.
 <!-- skill:instructions:end -->
