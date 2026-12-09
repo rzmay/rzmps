@@ -624,380 +624,6 @@ unionCoverage: boolean = false;
 optional warp?: DecalWarpInput;
 ```
 
-***
-
-<a id="capacity"></a>
-
-### CAPACITY
-
-```ts
-readonly static CAPACITY: 1024 = 1024;
-```
-
-#### Inherited from
-
-[`Renderer`](Renderer.md).[`CAPACITY`](Renderer.md#capacity)
-
-***
-
-<a id="direction-1"></a>
-
-### Direction
-
-```ts
-readonly static Direction: object;
-```
-
-#### Forward
-
-```ts
-Forward: (rotation) => DecalDirectionSampler = DecalRenderer.Forward;
-```
-
-Local +Y forward transformed by particle rotation, with an optional local XYZ offset in radians.
-
-##### Parameters
-
-###### rotation?
-
-`Vector3` = `...`
-
-##### Returns
-
-[`DecalDirectionSampler`](../type-aliases/DecalDirectionSampler.md)
-
-#### Intersect
-
-```ts
-Intersect: () => DecalDirectionSampler = DecalRenderer.Intersect;
-```
-
-Samples the movement segment covered by the ordinary continuous projection interval.
-
-##### Returns
-
-[`DecalDirectionSampler`](../type-aliases/DecalDirectionSampler.md)
-
-#### Radial
-
-```ts
-Radial: (subdivisions) => DecalDirectionSampler = DecalRenderer.Radial;
-```
-
-Deterministic Fibonacci sphere, with exactly subdivisions unit directions.
-
-##### Parameters
-
-###### subdivisions
-
-`number`
-
-##### Returns
-
-[`DecalDirectionSampler`](../type-aliases/DecalDirectionSampler.md)
-
-***
-
-<a id="selection"></a>
-
-### Selection
-
-```ts
-readonly static Selection: object;
-```
-
-#### All
-
-```ts
-All: (hits, _particle, n) => Intersection<Object3D<Object3DEventMap>>[] = DecalRenderer.All;
-```
-
-##### Parameters
-
-###### hits
-
-`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
-
-###### \_particle
-
-[`Particle`](Particle.md)
-
-###### n?
-
-`number` = `-1`
-
-##### Returns
-
-`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
-
-#### Farthest
-
-```ts
-Farthest: (hits, _particle, n) => Intersection<Object3D<Object3DEventMap>>[] = DecalRenderer.Farthest;
-```
-
-##### Parameters
-
-###### hits
-
-`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
-
-###### \_particle
-
-[`Particle`](Particle.md)
-
-###### n?
-
-`number` = `1`
-
-##### Returns
-
-`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
-
-#### Nearest
-
-```ts
-Nearest: (hits, _particle, n) => Intersection<Object3D<Object3DEventMap>>[] = DecalRenderer.Nearest;
-```
-
-##### Parameters
-
-###### hits
-
-`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
-
-###### \_particle
-
-[`Particle`](Particle.md)
-
-###### n?
-
-`number` = `1`
-
-##### Returns
-
-`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
-
-#### Random
-
-```ts
-Random: (hits, particle, n) => Intersection<Object3D<Object3DEventMap>>[] = DecalRenderer.Random;
-```
-
-Shuffles candidates without replacement; defaults to one random hit. Negative n returns every hit shuffled.
-
-##### Parameters
-
-###### hits
-
-`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
-
-###### particle
-
-[`Particle`](Particle.md)
-
-###### n?
-
-`number` = `1`
-
-##### Returns
-
-`Intersection`\<`Object3D`\<`Object3DEventMap`\>\>[]
-
-***
-
-<a id="warp-1"></a>
-
-### Warp
-
-```ts
-readonly static Warp: object = decalWarps;
-```
-
-#### Perspective
-
-```ts
-Perspective: (perspective) => DecalWarp;
-```
-
-##### Parameters
-
-###### perspective
-
-`Vector2`
-
-##### Returns
-
-[`DecalWarp`](../interfaces/DecalWarp.md)
-
-#### Rotate
-
-```ts
-Rotate: (rotation) => DecalWarp;
-```
-
-##### Parameters
-
-###### rotation
-
-`number`
-
-##### Returns
-
-[`DecalWarp`](../interfaces/DecalWarp.md)
-
-#### Scale
-
-```ts
-Scale: (scale) => DecalWarp;
-```
-
-##### Parameters
-
-###### scale
-
-`number` \| `Vector2`
-
-##### Returns
-
-[`DecalWarp`](../interfaces/DecalWarp.md)
-
-#### Skew
-
-```ts
-Skew: (skew) => DecalWarp;
-```
-
-##### Parameters
-
-###### skew
-
-`Vector2`
-
-##### Returns
-
-[`DecalWarp`](../interfaces/DecalWarp.md)
-
-#### Combine()
-
-```ts
-Combine(...warps): DecalWarpSampler;
-```
-
-Arguments apply left to right: Combine(A, B) maps p to B * A * p.
-
-##### Parameters
-
-###### warps
-
-...readonly [`DecalWarpInput`](../type-aliases/DecalWarpInput.md)[]
-
-##### Returns
-
-[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
-
-#### FromPoints()
-
-```ts
-FromPoints(
-   from,
-   to,
-   maxStretch?,
-   overlap?,
-   stretchThreshold?
-): DecalWarpSampler;
-```
-
-Fit the tangent footprint between two world-space points, centered halfway between them.
-Preserve its crosswise width and do not shrink below its original length along the connection.
-Stretch starts beyond stretchThreshold times the original footprint length. Overlap scales the
-extra length beyond that coverage, extending both ends equally; the stretch cap can limit coverage.
-Point vectors are read at placement time, so callers can update them between collision events.
-Base texture rotation is applied before this deformation, as with the other warp factories.
-
-##### Parameters
-
-###### from
-
-`Vector3`
-
-Previous world-space contact point.
-
-###### to
-
-`Vector3`
-
-Current world-space contact point.
-
-###### maxStretch?
-
-`number` = `4`
-
-Maximum length multiplier; defaults to 4 and is clamped to at least 1.
-
-###### overlap?
-
-`number` = `1`
-
-Multiplier of required extra length; 1 fits, 1.2 adds 20% to that extension. Default/minimum 1.
-
-###### stretchThreshold?
-
-`number` = `1`
-
-Nonnegative cutoff in footprint widths; default 1. Zero disables the cutoff.
-Use 0.5 to start stretching beyond half a width. Negative/nonfinite values fall back to 1.
-
-##### Returns
-
-[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
-
-#### FromRay()
-
-```ts
-FromRay(maxStretch?): DecalWarpSampler;
-```
-
-Stretch along the placement ray. maxStretch caps the length multiplier (default 4, minimum 1).
-
-##### Parameters
-
-###### maxStretch?
-
-`number` = `4`
-
-##### Returns
-
-[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
-
-#### FromVelocity()
-
-```ts
-FromVelocity(maxStretch?, factor?): DecalWarpSampler;
-```
-
-Projectively splatter forward along world-space incoming motion, anchoring the impact and rear extent.
-Total extent along motion scales by min(maxStretch, 1 + factor * world-space tangential speed).
-The rear remains close to its original shape while the front stretches and flares; the footprint is off-center.
-
-##### Parameters
-
-###### maxStretch?
-
-`number` = `4`
-
-Maximum length multiplier; defaults to 4 and is clamped to at least 1.
-
-###### factor?
-
-`number` = `1`
-
-Additional stretch per world unit/second of tangential speed; defaults to 1, minimum 0.
-
-##### Returns
-
-[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
-
 ## Accessors
 
 <a id="batchdiagnostics"></a>
@@ -1502,6 +1128,256 @@ Current renderer population, including generated children; GPU counts use availa
 
 [`Renderer`](Renderer.md).[`visibleInstanceCount`](Renderer.md#visibleinstancecount)
 
+***
+
+<a id="capacity"></a>
+
+### CAPACITY
+
+#### Get Signature
+
+```ts
+get static CAPACITY(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`CAPACITY`](Renderer.md#capacity)
+
+***
+
+<a id="direction-1"></a>
+
+### Direction
+
+#### Get Signature
+
+```ts
+get static Direction(): Pick<typeof default, "Forward" | "Radial" | "Intersect">;
+```
+
+##### Returns
+
+`Pick`\<*typeof* `default`, `"Forward"` \| `"Radial"` \| `"Intersect"`\>
+
+***
+
+<a id="selection"></a>
+
+### Selection
+
+#### Get Signature
+
+```ts
+get static Selection(): Pick<typeof default, "Nearest" | "Farthest" | "All" | "Random">;
+```
+
+##### Returns
+
+`Pick`\<*typeof* `default`, `"Nearest"` \| `"Farthest"` \| `"All"` \| `"Random"`\>
+
+***
+
+<a id="warp-1"></a>
+
+### Warp
+
+#### Get Signature
+
+```ts
+get static Warp(): object;
+```
+
+##### Returns
+
+###### Perspective
+
+```ts
+Perspective: (perspective) => DecalWarp;
+```
+
+###### Parameters
+
+###### perspective
+
+`Vector2`
+
+###### Returns
+
+[`DecalWarp`](../interfaces/DecalWarp.md)
+
+###### Rotate
+
+```ts
+Rotate: (rotation) => DecalWarp;
+```
+
+###### Parameters
+
+###### rotation
+
+`number`
+
+###### Returns
+
+[`DecalWarp`](../interfaces/DecalWarp.md)
+
+###### Scale
+
+```ts
+Scale: (scale) => DecalWarp;
+```
+
+###### Parameters
+
+###### scale
+
+`number` \| `Vector2`
+
+###### Returns
+
+[`DecalWarp`](../interfaces/DecalWarp.md)
+
+###### Skew
+
+```ts
+Skew: (skew) => DecalWarp;
+```
+
+###### Parameters
+
+###### skew
+
+`Vector2`
+
+###### Returns
+
+[`DecalWarp`](../interfaces/DecalWarp.md)
+
+###### Combine()
+
+```ts
+Combine(...warps): DecalWarpSampler;
+```
+
+Arguments apply left to right: Combine(A, B) maps p to B * A * p.
+
+###### Parameters
+
+###### warps
+
+...readonly [`DecalWarpInput`](../type-aliases/DecalWarpInput.md)[]
+
+###### Returns
+
+[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
+
+###### FromPoints()
+
+```ts
+FromPoints(
+   from,
+   to,
+   maxStretch?,
+   overlap?,
+   stretchThreshold?
+): DecalWarpSampler;
+```
+
+Fit the tangent footprint between two world-space points, centered halfway between them.
+Preserve its crosswise width and do not shrink below its original length along the connection.
+Stretch starts beyond stretchThreshold times the original footprint length. Overlap scales the
+extra length beyond that coverage, extending both ends equally; the stretch cap can limit coverage.
+Point vectors are read at placement time, so callers can update them between collision events.
+Base texture rotation is applied before this deformation, as with the other warp factories.
+
+###### Parameters
+
+###### from
+
+`Vector3`
+
+Previous world-space contact point.
+
+###### to
+
+`Vector3`
+
+Current world-space contact point.
+
+###### maxStretch?
+
+`number` = `4`
+
+Maximum length multiplier; defaults to 4 and is clamped to at least 1.
+
+###### overlap?
+
+`number` = `1`
+
+Multiplier of required extra length; 1 fits, 1.2 adds 20% to that extension. Default/minimum 1.
+
+###### stretchThreshold?
+
+`number` = `1`
+
+Nonnegative cutoff in footprint widths; default 1. Zero disables the cutoff.
+Use 0.5 to start stretching beyond half a width. Negative/nonfinite values fall back to 1.
+
+###### Returns
+
+[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
+
+###### FromRay()
+
+```ts
+FromRay(maxStretch?): DecalWarpSampler;
+```
+
+Stretch along the placement ray. maxStretch caps the length multiplier (default 4, minimum 1).
+
+###### Parameters
+
+###### maxStretch?
+
+`number` = `4`
+
+###### Returns
+
+[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
+
+###### FromVelocity()
+
+```ts
+FromVelocity(maxStretch?, factor?): DecalWarpSampler;
+```
+
+Projectively splatter forward along world-space incoming motion, anchoring the impact and rear extent.
+Total extent along motion scales by min(maxStretch, 1 + factor * world-space tangential speed).
+The rear remains close to its original shape while the front stretches and flares; the footprint is off-center.
+
+###### Parameters
+
+###### maxStretch?
+
+`number` = `4`
+
+Maximum length multiplier; defaults to 4 and is clamped to at least 1.
+
+###### factor?
+
+`number` = `1`
+
+Additional stretch per world unit/second of tangential speed; defaults to 1, minimum 0.
+
+###### Returns
+
+[`DecalWarpSampler`](../type-aliases/DecalWarpSampler.md)
+
 ## Methods
 
 <a id="begin"></a>
@@ -1932,7 +1808,7 @@ Expands render-only children and compensation before delegating to the view.
 
 ##### particles
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ##### system
 
@@ -1996,7 +1872,7 @@ Base-class GPU preprocessing; subclasses consume the resulting ordinary render v
 ### visibleSystems()
 
 ```ts
-visibleSystems(system?, scope?): ParticleSystem[];
+visibleSystems(system?, scope?): ParticleSystem<any>[];
 ```
 
 Selects producers without forwarding or traversing beyond immediate relatives.
@@ -2005,7 +1881,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 ##### system?
 
-[`ParticleSystem`](ParticleSystem.md) = `...`
+[`ParticleSystem`](ParticleSystem.md)\<`any`\> = `...`
 
 ##### scope?
 
@@ -2013,7 +1889,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 #### Returns
 
-[`ParticleSystem`](ParticleSystem.md)[]
+[`ParticleSystem`](ParticleSystem.md)\<`any`\>[]
 
 #### Inherited from
 

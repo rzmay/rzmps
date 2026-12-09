@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // Newest minor release first; patch releases remain sections within each article.
-export const changelogPages = ['3.0'];
+export const changelogPages = ['3.1', '3.0'];
 
 // Reading order lives here; displayed titles always come from the article itself.
 export const guideSections = [
@@ -15,7 +15,7 @@ export const guideSections = [
     pages: ['concepts', 'dynamic-values', 'module-priority', 'spatial-effects', 'profiling'] },
   { text: 'Feature Guides', description: 'Apply individual features to an existing particle system.',
     pages: ['renderer-children-lod', 'tags', 'subsystems', 'emission-sources-events', 'collision-and-physics',
-    'decals', 'surface-attachment', 'material-copying', 'particle-octree'] },
+    'decals', 'surface-attachment', 'material-copying', 'particle-octree', 'application-integration'] },
   { text: 'Project Guides',
     description: 'Set up local development, measure performance, validate effects, and use coding assistants.',
     pages: ['development', 'benchmarks', 'compatibility', 'ai-coding-assistants'] },

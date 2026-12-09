@@ -1,4 +1,4 @@
-import { nanoid } from 'nanoid';
+import { random, randomId } from '../values/random.utils';
 import { copyParticleGPUIdentity } from './particleIdentity.utils';
 import * as THREE from 'three';
 import { transformParticleFrame } from '../simulation/simulationFrame.utils';
@@ -47,6 +47,10 @@ export interface ParticleInitializationContext {
   readonly sourceToWorld?: THREE.Matrix4;
   /** Frame interpreting the newborn particle attributes at this initialization boundary. */
   readonly birthToWorld?: THREE.Matrix4;
+  /** Application record this particle was emitted for by {@link ParticleSystem.emitRecords}. */
+  readonly record?: unknown;
+  /** Position of {@link record} in the array passed to {@link ParticleSystem.emitRecords}. */
+  readonly recordIndex?: number;
 }
 
 /** Native GPU creation-time inputs; event snapshots stay in the existing run buffer. */
@@ -57,7 +61,11 @@ export interface GPUParticleInitializationContext extends GPUParticleUpdateConte
   readonly birthToWorld?: Node<'mat4'>;
 }
 
-export type ParticleInitializer = (particle: Particle, context: ParticleInitializationContext) => void;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ParticleInitializer<Data = any> = (
+  particle: Particle<Data>,
+  context: ParticleInitializationContext,
+) => void;
 export type GPUParticleInitializer = (particle: GPUParticleLike, context: GPUParticleInitializationContext) => void;
 
 /**
@@ -89,9 +97,13 @@ type ParticleEventOwner = { emitEvent(id: string, event: string, data?: unknown)
 // Ownership stays outside serializable/cloned particle attributes: JSON, structured clone and
 // Particle.clone() skip symbol keys. A symbol property is much cheaper than a WeakMap entry for
 // the short-lived particles that every GPU readback creates.
-const eventOwner = Symbol('rzmps.particleEventOwner');
-/** Mutable particle state with separate birth and cached permanent values. */
-class Particle {
+const eventOwner = /* @__PURE__ */ Symbol('rzmps.particleEventOwner');
+/**
+ * Mutable particle state with separate birth and cached permanent values. `Data` types {@link data}; it is a
+ * TypeScript-only parameter and defaults to `any`.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+class Particle<Data = any> {
   private _materialCopy?: THREE.Vector4;
   private _materialCopyU?: THREE.Vector4;
   private _materialCopyV?: THREE.Vector4;
@@ -175,7 +187,7 @@ class Particle {
   id: string;
 
   /** Persistent birth priority, independent of identity. */
-  lodPriority = Math.random();
+  lodPriority = random();
   /** Immediate visual parent; null for simulated particles. */
   parent: Particle | null = null;
   get isChild(): boolean {
@@ -206,9 +218,12 @@ class Particle {
   /** Current particle age in seconds. */
   get age(): number { return this.realtime / 1000; }
 
-  // Used to store custom data for special components
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  data: any;
+  /**
+   * Application data, CPU only: GPU simulation never reads it, and readback mirrors do not carry it. A newborn
+   * starts with `{}`; assign fields in an initializer. Particles are not reused, so data never leaks between
+   * births, and clearing or resetting the system discards it with the particles.
+   */
+  data: Data;
 
   constructor(options: Partial<ParticleOptions> = {}) {
     this.position = options.position?.clone() ?? new THREE.Vector3();
@@ -232,12 +247,12 @@ class Particle {
     this.time = 0;
     this.realtime = 0;
 
-    this.id = nanoid();
+    this.id = randomId();
     this.tags = options.tags ? [...options.tags] : undefined;
 
     this._start = this.createValues();
     this.noise = {};
-    this.data = {};
+    this.data = {} as Data;
   }
 
   /** Dispatches a named event through this simulated particle's owner. */
@@ -305,9 +320,9 @@ class Particle {
   }
 
   /** Copies current state with independent vectors, color, tags, and birth snapshot. */
-  clone(): Particle {
+  clone(): Particle<Data> {
     // A snapshot keeps its identity; constructing a newborn would generate and discard a new ID.
-    const particle: Particle = Object.create(Particle.prototype);
+    const particle: Particle<Data> = Object.create(Particle.prototype);
     this.copySnapshotTo(particle);
     return particle;
   }
@@ -336,7 +351,7 @@ class Particle {
     particle.parent = this.parent;
     particle.contribution = this.contribution;
     particle.noise = { ...this.noise };
-    particle.data = { ...this.data };
+    particle.data = { ...(this.data as object) } as Data;
   }
 
   /**

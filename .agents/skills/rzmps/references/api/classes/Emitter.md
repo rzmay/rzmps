@@ -222,20 +222,6 @@ optional tags?: string[];
 tagSelection: TagSelectionMethod = TagSelectionMethod.All;
 ```
 
-***
-
-<a id="capacity"></a>
-
-### CAPACITY
-
-```ts
-readonly static CAPACITY: 1024 = 1024;
-```
-
-#### Inherited from
-
-[`EventReceiver`](EventReceiver.md).[`CAPACITY`](EventReceiver.md#capacity)
-
 ## Accessors
 
 <a id="emitcontinuous"></a>
@@ -992,6 +978,26 @@ Monotonic GPU configuration version used to invalidate compiled work.
 
 `number`
 
+***
+
+<a id="capacity"></a>
+
+### CAPACITY
+
+#### Get Signature
+
+```ts
+get static CAPACITY(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Inherited from
+
+[`EventReceiver`](EventReceiver.md).[`CAPACITY`](EventReceiver.md#capacity)
+
 ## Methods
 
 <a id="begin"></a>
@@ -1115,16 +1121,24 @@ clearContext(key): void;
 ### dispose()
 
 ```ts
-dispose(): void;
+dispose(renderer?): void;
 ```
 
-Clears batches and unsubscribes when a component is removed or its system is destroyed.
+Releases event subscriptions, GPU sampling buffers and the source shape's owned resources. Called when
+the owning system is destroyed or removes the emitter; see [EmissionShape.dispose](EmissionShape.md#dispose) for what a shape
+releases. `renderer` is the WebGPU renderer that allocated the sampling buffers.
+
+#### Parameters
+
+##### renderer?
+
+[`GPUStorageBufferRenderer`](../interfaces/GPUStorageBufferRenderer.md)
 
 #### Returns
 
 `void`
 
-#### Inherited from
+#### Overrides
 
 [`EventReceiver`](EventReceiver.md).[`dispose`](EventReceiver.md#dispose)
 
@@ -1161,6 +1175,26 @@ their maximum is approximate and can miss peaks between samples.
 #### Returns
 
 `number` \| `null`
+
+***
+
+<a id="releaseinstances"></a>
+
+### releaseInstances()
+
+```ts
+releaseInstances(system): void;
+```
+
+#### Parameters
+
+##### system
+
+[`ParticleSystem`](ParticleSystem.md)
+
+#### Returns
+
+`void`
 
 ***
 
@@ -1227,7 +1261,7 @@ update(
    particles,
    context,
    particleSystem
-): Particle[];
+): Particle<any>[];
 ```
 
 Emits births for the supplied simulation context and returns the newly created particles.
@@ -1236,7 +1270,7 @@ Emits births for the supplied simulation context and returns the newly created p
 
 ##### particles
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ##### context
 
@@ -1248,7 +1282,7 @@ Emits births for the supplied simulation context and returns the newly created p
 
 #### Returns
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ***
 
@@ -1277,7 +1311,7 @@ updateGPUQuality(quality): void;
 ### visibleSystems()
 
 ```ts
-visibleSystems(system?, scope?): ParticleSystem[];
+visibleSystems(system?, scope?): ParticleSystem<any>[];
 ```
 
 Selects producers without forwarding or traversing beyond immediate relatives.
@@ -1286,7 +1320,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 ##### system?
 
-[`ParticleSystem`](ParticleSystem.md) = `...`
+[`ParticleSystem`](ParticleSystem.md)\<`any`\> = `...`
 
 ##### scope?
 
@@ -1294,7 +1328,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 #### Returns
 
-[`ParticleSystem`](ParticleSystem.md)[]
+[`ParticleSystem`](ParticleSystem.md)\<`any`\>[]
 
 #### Inherited from
 

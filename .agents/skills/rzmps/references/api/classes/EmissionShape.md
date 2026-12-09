@@ -44,52 +44,24 @@ THREE.Object3D.constructor
 
 ## Properties
 
+<a id="ownsgeometry"></a>
+
+### ownsGeometry?
+
+```ts
+optional ownsGeometry?: boolean;
+```
+
+Explicit geometry ownership; undefined applies the default described in [EmissionShapeOptions](../interfaces/EmissionShapeOptions.md).
+
+***
+
 <a id="source"></a>
 
 ### source
 
 ```ts
 source: EmissionSource;
-```
-
-***
-
-<a id="auto_volume_probes"></a>
-
-### AUTO\_VOLUME\_PROBES
-
-```ts
-static AUTO_VOLUME_PROBES: number = 32;
-```
-
-***
-
-<a id="max_auto_volume_samples"></a>
-
-### MAX\_AUTO\_VOLUME\_SAMPLES
-
-```ts
-static MAX_AUTO_VOLUME_SAMPLES: number = 4096;
-```
-
-***
-
-<a id="max_volume_iterations"></a>
-
-### MAX\_VOLUME\_ITERATIONS
-
-```ts
-static MAX_VOLUME_ITERATIONS: number = 32;
-```
-
-***
-
-<a id="min_auto_volume_samples"></a>
-
-### MIN\_AUTO\_VOLUME\_SAMPLES
-
-```ts
-static MIN_AUTO_VOLUME_SAMPLES: number = 256;
 ```
 
 ## Accessors
@@ -206,6 +178,134 @@ set volumeSamples(value): void;
 
 `void`
 
+***
+
+<a id="auto_volume_probes"></a>
+
+### AUTO\_VOLUME\_PROBES
+
+#### Get Signature
+
+```ts
+get static AUTO_VOLUME_PROBES(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set static AUTO_VOLUME_PROBES(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
+
+***
+
+<a id="max_auto_volume_samples"></a>
+
+### MAX\_AUTO\_VOLUME\_SAMPLES
+
+#### Get Signature
+
+```ts
+get static MAX_AUTO_VOLUME_SAMPLES(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set static MAX_AUTO_VOLUME_SAMPLES(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
+
+***
+
+<a id="max_volume_iterations"></a>
+
+### MAX\_VOLUME\_ITERATIONS
+
+#### Get Signature
+
+```ts
+get static MAX_VOLUME_ITERATIONS(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set static MAX_VOLUME_ITERATIONS(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
+
+***
+
+<a id="min_auto_volume_samples"></a>
+
+### MIN\_AUTO\_VOLUME\_SAMPLES
+
+#### Get Signature
+
+```ts
+get static MIN_AUTO_VOLUME_SAMPLES(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set static MIN_AUTO_VOLUME_SAMPLES(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
+
 ## Methods
 
 <a id="computevertexnormals"></a>
@@ -219,6 +319,29 @@ computeVertexNormals(): void;
 #### Returns
 
 `void`
+
+***
+
+<a id="dispose"></a>
+
+### dispose()
+
+```ts
+dispose(): void;
+```
+
+Releases cached sampling data and, when owned, the geometry. Emitters dispose their source when their
+system is destroyed. The shape stays usable for CPU sampling; GPU users re-upload on next use.
+
+#### Returns
+
+`void`
+
+#### Overrides
+
+```ts
+THREE.Object3D.dispose
+```
 
 ***
 

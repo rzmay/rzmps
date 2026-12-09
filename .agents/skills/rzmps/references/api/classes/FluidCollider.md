@@ -82,6 +82,22 @@ readonly benchmarks: Benchmarks;
 
 ***
 
+<a id="bounds"></a>
+
+### bounds?
+
+```ts
+optional bounds?: Box3;
+```
+
+Explicit local bounds, overriding geometry bounds for culling and helpers.
+
+#### Inherited from
+
+[`SpatialEffect`](SpatialEffect.md).[`bounds`](SpatialEffect.md#bounds)
+
+***
+
 <a id="condition"></a>
 
 ### condition
@@ -200,6 +216,22 @@ modifyGPU: SpatialEffectGPUUpdate;
 
 ***
 
+<a id="ownsgeometry"></a>
+
+### ownsGeometry?
+
+```ts
+optional ownsGeometry?: boolean;
+```
+
+Explicit geometry ownership; undefined applies the default described in [SpatialEffectOptions](../interfaces/SpatialEffectOptions.md).
+
+#### Inherited from
+
+[`SpatialEffect`](SpatialEffect.md).[`ownsGeometry`](SpatialEffect.md#ownsgeometry)
+
+***
+
 <a id="particlecollision"></a>
 
 ### particleCollision
@@ -221,6 +253,38 @@ priority: Priority = Priority.Transient;
 #### Inherited from
 
 [`SpatialEffect`](SpatialEffect.md).[`priority`](SpatialEffect.md#priority)
+
+***
+
+<a id="signeddistance"></a>
+
+### signedDistance?
+
+```ts
+optional signedDistance?: SpatialEffectSignedDistance;
+```
+
+Functional local signed distance; takes precedence over geometry queries.
+
+#### Inherited from
+
+[`SpatialEffect`](SpatialEffect.md).[`signedDistance`](SpatialEffect.md#signeddistance)
+
+***
+
+<a id="signeddistancegpu"></a>
+
+### signedDistanceGPU?
+
+```ts
+optional signedDistanceGPU?: SpatialEffectSignedDistanceGPU;
+```
+
+TSL signed distance; set `needsUpdate` after replacing it while GPU simulation is active.
+
+#### Inherited from
+
+[`SpatialEffect`](SpatialEffect.md).[`signedDistanceGPU`](SpatialEffect.md#signeddistancegpu)
 
 ***
 
@@ -281,57 +345,6 @@ optional writeGPUParameters?: (target, offset, system) => void;
 #### Inherited from
 
 [`SpatialEffect`](SpatialEffect.md).[`writeGPUParameters`](SpatialEffect.md#writegpuparameters)
-
-***
-
-<a id="gpu_influence_aligned_size"></a>
-
-### ~~GPU\_INFLUENCE\_ALIGNED\_SIZE~~
-
-```ts
-readonly static GPU_INFLUENCE_ALIGNED_SIZE: 24 = 24;
-```
-
-#### Deprecated
-
-See [SpatialEffect.GPU\_INFLUENCE\_FIELDS](SpatialEffect.md#gpu_influence_fields).
-
-#### Inherited from
-
-[`SpatialEffect`](SpatialEffect.md).[`GPU_INFLUENCE_ALIGNED_SIZE`](SpatialEffect.md#gpu_influence_aligned_size)
-
-***
-
-<a id="gpu_influence_fields"></a>
-
-### ~~GPU\_INFLUENCE\_FIELDS~~
-
-```ts
-readonly static GPU_INFLUENCE_FIELDS: GPUSpatialParameterField[];
-```
-
-#### Deprecated
-
-Parameter layout for the primitive-shape batch. Built-in effects now evaluate their
-geometry; retained for custom batched types.
-
-#### Inherited from
-
-[`SpatialEffect`](SpatialEffect.md).[`GPU_INFLUENCE_FIELDS`](SpatialEffect.md#gpu_influence_fields)
-
-***
-
-<a id="gpu_unsupported"></a>
-
-### GPU\_UNSUPPORTED
-
-```ts
-static GPU_UNSUPPORTED: SpatialEffectGPUUpdate;
-```
-
-#### Inherited from
-
-[`SpatialEffect`](SpatialEffect.md).[`GPU_UNSUPPORTED`](SpatialEffect.md#gpu_unsupported)
 
 ## Accessors
 
@@ -509,7 +522,7 @@ set surfaceThickness(value): void;
 get usesBuiltInTest(): boolean;
 ```
 
-Whether the effect uses the geometry-backed built-in containment test.
+Whether the effect uses the built-in geometry or signed-distance containment test.
 
 ##### Returns
 
@@ -538,6 +551,91 @@ get version(): number;
 #### Inherited from
 
 [`SpatialEffect`](SpatialEffect.md).[`version`](SpatialEffect.md#version)
+
+***
+
+<a id="gpu_influence_aligned_size"></a>
+
+### GPU\_INFLUENCE\_ALIGNED\_SIZE
+
+#### Get Signature
+
+```ts
+get static GPU_INFLUENCE_ALIGNED_SIZE(): number;
+```
+
+##### Deprecated
+
+See [SpatialEffect.GPU\_INFLUENCE\_FIELDS](SpatialEffect.md#gpu_influence_fields).
+
+##### Returns
+
+`number`
+
+#### Inherited from
+
+[`SpatialEffect`](SpatialEffect.md).[`GPU_INFLUENCE_ALIGNED_SIZE`](SpatialEffect.md#gpu_influence_aligned_size)
+
+***
+
+<a id="gpu_influence_fields"></a>
+
+### GPU\_INFLUENCE\_FIELDS
+
+#### Get Signature
+
+```ts
+get static GPU_INFLUENCE_FIELDS(): GPUSpatialParameterField[];
+```
+
+##### Deprecated
+
+Parameter layout for the primitive-shape batch. Built-in effects now evaluate their
+geometry; retained for custom batched types.
+
+##### Returns
+
+[`GPUSpatialParameterField`](../interfaces/GPUSpatialParameterField.md)[]
+
+#### Inherited from
+
+[`SpatialEffect`](SpatialEffect.md).[`GPU_INFLUENCE_FIELDS`](SpatialEffect.md#gpu_influence_fields)
+
+***
+
+<a id="gpu_unsupported"></a>
+
+### GPU\_UNSUPPORTED
+
+#### Get Signature
+
+```ts
+get static GPU_UNSUPPORTED(): SpatialEffectGPUUpdate;
+```
+
+##### Returns
+
+[`SpatialEffectGPUUpdate`](../type-aliases/SpatialEffectGPUUpdate.md)
+
+#### Set Signature
+
+```ts
+set static GPU_UNSUPPORTED(value): void;
+```
+
+##### Parameters
+
+###### value
+
+[`SpatialEffectGPUUpdate`](../type-aliases/SpatialEffectGPUUpdate.md)
+
+##### Returns
+
+`void`
+
+#### Inherited from
+
+[`SpatialEffect`](SpatialEffect.md).[`GPU_UNSUPPORTED`](SpatialEffect.md#gpu_unsupported)
 
 ## Methods
 
@@ -592,6 +690,27 @@ containsWorldPosition(position, updateMatrix?): boolean;
 #### Inherited from
 
 [`SpatialEffect`](SpatialEffect.md).[`containsWorldPosition`](SpatialEffect.md#containsworldposition)
+
+***
+
+<a id="dispose"></a>
+
+### dispose()
+
+```ts
+dispose(): void;
+```
+
+Releases the GPU distance field and acceleration data and, when owned, the geometry. Effects are scene
+objects owned by the application, so systems never dispose them; call this when removing an effect.
+
+#### Returns
+
+`void`
+
+#### Inherited from
+
+[`SpatialEffect`](SpatialEffect.md).[`dispose`](SpatialEffect.md#dispose)
 
 ***
 
@@ -677,7 +796,7 @@ modify(
 
 ##### particles
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ##### deltaTime
 

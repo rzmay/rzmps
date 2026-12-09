@@ -6,11 +6,19 @@
 
 [API Reference](../index.md) / ModuleOptions
 
-# Interface: ModuleOptions
+# Interface: ModuleOptions\<Data\>
 
 ## Extends
 
 - [`EventReceiverOptions`](EventReceiverOptions.md)
+
+## Type Parameters
+
+<a id="data"></a>
+
+### Data
+
+`Data` = `any`
 
 ## Properties
 
@@ -19,7 +27,7 @@
 ### condition
 
 ```ts
-condition: ModuleCondition;
+condition: ModuleCondition<Data>;
 ```
 
 Additional per-particle predicate, evaluated after tag matching.
@@ -71,7 +79,7 @@ optional eventScope?: EventScope;
 ### initializeParticle?
 
 ```ts
-optional initializeParticle?: ParticleInitializer;
+optional initializeParticle?: ParticleInitializer<Data>;
 ```
 
 ***

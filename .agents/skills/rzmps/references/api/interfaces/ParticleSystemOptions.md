@@ -272,7 +272,7 @@ Maximum retained particles; excess particles are culled during simulation.
 ### modules
 
 ```ts
-modules: Multiple<Module>;
+modules: Multiple<Module<any>>;
 ```
 
 Ordered composition of particle modifiers; numeric priority determines the execution phase.
@@ -324,6 +324,20 @@ renderers: Multiple<Renderer>;
 ```
 
 Views of the simulated population. Omission creates a sprite renderer; pass [] for simulation only.
+
+***
+
+<a id="seed"></a>
+
+### seed
+
+```ts
+seed: string | number;
+```
+
+Seeds this system's CPU random stream and offsets its GPU hashes, so a fresh run replays the same
+stochastic choices for the same inputs. Omit for unseeded behavior. See the Integrating With Applications
+guide for CPU and GPU guarantees.
 
 ***
 

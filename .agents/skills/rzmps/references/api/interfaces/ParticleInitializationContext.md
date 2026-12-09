@@ -34,6 +34,30 @@ readonly optional event?: SimulationEvent<unknown>;
 
 ***
 
+<a id="record"></a>
+
+### record?
+
+```ts
+readonly optional record?: unknown;
+```
+
+Application record this particle was emitted for by [ParticleSystem.emitRecords](../classes/ParticleSystem.md#emitrecords).
+
+***
+
+<a id="recordindex"></a>
+
+### recordIndex?
+
+```ts
+readonly optional recordIndex?: number;
+```
+
+Position of [record](#record) in the array passed to [ParticleSystem.emitRecords](../classes/ParticleSystem.md#emitrecords).
+
+***
+
 <a id="source"></a>
 
 ### source?

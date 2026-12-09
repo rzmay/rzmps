@@ -235,7 +235,7 @@ readback(
 
 ##### identityForEvent
 
-(`slot`, `generation`) => [`Particle`](Particle.md) \| `undefined`
+(`slot`, `generation`) => [`Particle`](Particle.md)\<`any`\> \| `undefined`
 
 ##### origin?
 

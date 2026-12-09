@@ -20,7 +20,7 @@ const endpoints = [
   [3, 7],
   [2, 6],
 ];
-const corners = Array.from({ length: 8 }, (_, i) => [i & 1, (i >> 1) & 1, (i >> 2) & 1]);
+const corners = /* @__PURE__ */ Array.from({ length: 8 }, (_, i) => [i & 1, (i >> 1) & 1, (i >> 2) & 1]);
 
 // Reuse the lookup table across extractors; GPU output buffers belong to LiquidSurface.
 const tableAttribute = new StorageBufferAttribute(triTable, 1);

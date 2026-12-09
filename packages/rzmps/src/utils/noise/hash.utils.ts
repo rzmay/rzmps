@@ -13,7 +13,7 @@ export function latticeHash(x: number, y: number, z: number, w = 0): number {
     ^ Math.imul(z, 83492791) ^ Math.imul(w, -1640531535));
 }
 
-export const latticeHashGPU = Fn(([point]: [Node<'ivec4'>]) => {
+export const latticeHashGPU = /* @__PURE__ */ Fn(([point]: [Node<'ivec4'>]) => {
   const key = uint(point.x).mul(73856093).bitXor(uint(point.y).mul(19349663))
     .bitXor(uint(point.z).mul(83492791)).bitXor(uint(point.w).mul(2654435761));
   const state = key.mul(747796405).add(2891336453).toVar();

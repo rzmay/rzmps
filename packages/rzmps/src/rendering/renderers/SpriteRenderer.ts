@@ -156,6 +156,7 @@ class SpriteRenderer extends Renderer {
   private webgpuGPUMaterialBuffer?: GPUParticleBufferState | GPUParticleRenderBufferState;
   private webgpuGPUMaterialBufferVersion = -1;
   private webgpuGPUMaterialRendererVersion = -1;
+  private readonly ownedTextures: THREE.Texture[] = [];
   private readonly hiddenMaterial = new THREE.MeshBasicMaterial({
     colorWrite: false,
     depthWrite: false,
@@ -220,7 +221,15 @@ class SpriteRenderer extends Renderer {
     super(options);
 
     this.textureSource = texture;
-    const textureLoader = new THREE.TextureLoader();
+    // Textures loaded from URLs belong to this renderer; textures passed in remain the caller's.
+    const loader = new THREE.TextureLoader();
+    const textureLoader = {
+      load: (url: string, onLoad?: (texture: THREE.Texture<HTMLImageElement>) => void) => {
+        const loaded = loader.load(url, onLoad);
+        this.ownedTextures.push(loaded);
+        return loaded;
+      },
+    };
     const choices = prepareTaggedSelection(
       texture,
       (value): value is string | THREE.Texture => typeof value === 'string' || value instanceof THREE.Texture,
@@ -555,6 +564,8 @@ class SpriteRenderer extends Renderer {
     this.geometry.dispose();
     this.material.dispose();
     this.textureAtlas?.dispose();
+    this.ownedTextures.forEach(texture => texture.dispose());
+    this.ownedTextures.length = 0;
     this.disposeMaterialCopy();
     this.webglQuadGeometry.dispose();
     this.quadMaterial.dispose();
@@ -668,6 +679,10 @@ class SpriteRenderer extends Renderer {
     this.webglQuadMesh.renderOrder = renderOrder;
     this.webgpuMesh.renderOrder = renderOrder;
 
+  }
+
+  override selectRenderBackend(renderer: THREE.WebGLRenderer | WebGPURenderer): void {
+    this.setActiveRenderer(renderer);
   }
 
   private setActiveRenderer(renderer: THREE.WebGLRenderer | WebGPURenderer | undefined): void {

@@ -13,3 +13,4 @@
 - [Circle](variables/Circle.md)
 - [Default](variables/Default.md)
 - [Simple](variables/Simple.md)
+- [SoftCircle](variables/SoftCircle.md)

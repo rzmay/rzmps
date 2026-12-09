@@ -11,3 +11,5 @@
 ```ts
 const Circle: string = CircleTexture;
 ```
+
+Hard-edged white 64×64 disc with an antialiased rim and transparent corners.

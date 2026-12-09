@@ -6,9 +6,18 @@
 
 [API Reference](../index.md) / Particle
 
-# Class: Particle
+# Class: Particle\<Data\>
 
-Mutable particle state with separate birth and cached permanent values.
+Mutable particle state with separate birth and cached permanent values. `Data` types [data](#data-1); it is a
+TypeScript-only parameter and defaults to `any`.
+
+## Type Parameters
+
+<a id="data"></a>
+
+### Data
+
+`Data` = `any`
 
 ## Constructors
 
@@ -17,7 +26,7 @@ Mutable particle state with separate birth and cached permanent values.
 ### Constructor
 
 ```ts
-new Particle(options?): Particle;
+new Particle<Data>(options?): Particle<Data>;
 ```
 
 #### Parameters
@@ -28,7 +37,7 @@ new Particle(options?): Particle;
 
 #### Returns
 
-`Particle`
+`Particle`\<`Data`\>
 
 ## Properties
 
@@ -104,13 +113,17 @@ Extensive visual energy; simulation particles contribute one by default.
 
 ***
 
-<a id="data"></a>
+<a id="data-1"></a>
 
 ### data
 
 ```ts
-data: any;
+data: Data;
 ```
+
+Application data, CPU only: GPU simulation never reads it, and readback mirrors do not carry it. A newborn
+starts with `{}`; assign fields in an initializer. Particles are not reused, so data never leaks between
+births, and clearing or resetting the system discards it with the particles.
 
 ***
 
@@ -191,7 +204,7 @@ orbitCenter: Vector3;
 ### parent
 
 ```ts
-parent: Particle | null = null;
+parent: Particle<any> | null = null;
 ```
 
 Immediate visual parent; null for simulated particles.
@@ -553,14 +566,14 @@ cacheValues(values): void;
 ### clone()
 
 ```ts
-clone(): Particle;
+clone(): Particle<Data>;
 ```
 
 Copies current state with independent vectors, color, tags, and birth snapshot.
 
 #### Returns
 
-`Particle`
+`Particle`\<`Data`\>
 
 ***
 
@@ -616,7 +629,7 @@ lerp(target, alpha): this;
 
 ##### target
 
-  \| `Particle`
+  \| `Particle`\<`any`\>
   \| [`ParticleCachedValues`](../Supporting-Types/type-aliases/ParticleCachedValues.md)
 
 ##### alpha

@@ -53,6 +53,9 @@ const VECTOR_FIELDS = new Set<GPUParticleReadbackField>([
   'scalarAcceleration', 'color',
 ]);
 
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+let nextSelectiveReadbackVersion = 1;
+
 /** Gathers arbitrary particle slots into a compact, contiguous readback buffer. */
 export class GPUSelectiveReadbackState {
   readonly capacity: number;
@@ -67,12 +70,11 @@ export class GPUSelectiveReadbackState {
   private fieldSignature = this.fields.join('|');
   private computeNode?: ComputeNode;
   private sourceVersion = -1;
-  private static nextVersion = 1;
 
   constructor(capacity: number) {
     this.capacity = Math.max(1, Math.ceil(capacity));
-    this.version = GPUSelectiveReadbackState.nextVersion;
-    GPUSelectiveReadbackState.nextVersion += 1;
+    this.version = nextSelectiveReadbackVersion;
+    nextSelectiveReadbackVersion += 1;
     this.requestData = new Uint32Array(this.capacity * 4);
     this.requestAttribute = new StorageBufferAttribute(this.requestData, 4);
     this.outputFloatAttribute = new StorageBufferAttribute(

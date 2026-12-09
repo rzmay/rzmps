@@ -45,6 +45,11 @@ export interface CollisionOptions extends Partial<ModuleOptions> {
  * selected backend.
  */
 class Collision extends Module {
+  /** Marks collision modules for an internal type guard without an import of this class. */
+  get isCollision(): true {
+    return true;
+  }
+
   private _backend?: ICollisionBackend;
 
   dampen: DynamicValue<number> = 0;

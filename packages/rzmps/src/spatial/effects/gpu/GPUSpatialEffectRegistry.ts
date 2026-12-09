@@ -107,6 +107,13 @@ export interface GPUSpatialEffectRegistryStats {
   bvhBoundsUploadBytes: number;
 }
 
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+let nextSpatialRegistryVersion = 1;
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+let nextSpatialObjectId = 1;
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+const spatialObjectIds = new WeakMap<object, number>();
+
 /**
  * Packs compatible effects into shared parameter/metadata buffers and a BVH.
  * Structural changes rebuild the registry; transforms and values update reserved
@@ -115,9 +122,6 @@ export interface GPUSpatialEffectRegistryStats {
  * finite travel bounds, and premature filtering would miss moving effects/particles.
  */
 export class GPUSpatialEffectRegistry {
-  private static readonly objectIds = new WeakMap<object, number>();
-  private static nextObjectId = 1;
-  private static nextVersion = 1;
 
   readonly parameterAttribute: StorageBufferAttribute;
   readonly metadataAttribute: StorageBufferAttribute;
@@ -156,8 +160,8 @@ export class GPUSpatialEffectRegistry {
     this.bvhNodes = build.bvhNodes;
     this.leafEffectIds = build.leafEffectIds;
     this.signature = `types:${build.types.map(value => GPUSpatialEffectRegistry.getTypeKey(value)).join(';')}`;
-    this.version = GPUSpatialEffectRegistry.nextVersion;
-    GPUSpatialEffectRegistry.nextVersion += 1;
+    this.version = nextSpatialRegistryVersion;
+    nextSpatialRegistryVersion += 1;
     this.parameterAttribute = new StorageBufferAttribute(
       GPUSpatialEffectRegistry.reserveFloat32(build.parameterData, 256),
       4,
@@ -637,11 +641,11 @@ export class GPUSpatialEffectRegistry {
   }
 
   private static getObjectId(value: object): number {
-    let id = GPUSpatialEffectRegistry.objectIds.get(value);
+    let id = spatialObjectIds.get(value);
     if (id === undefined) {
-      id = GPUSpatialEffectRegistry.nextObjectId;
-      GPUSpatialEffectRegistry.nextObjectId += 1;
-      GPUSpatialEffectRegistry.objectIds.set(value, id);
+      id = nextSpatialObjectId;
+      nextSpatialObjectId += 1;
+      spatialObjectIds.set(value, id);
     }
     return id;
   }
@@ -673,7 +677,7 @@ export class GPUSpatialEffectRegistry {
 
   private static getEffectWorldBounds(effect: SpatialEffect, system: ParticleSystem): THREE.Box3 {
     const world = effect.getWorldBounds();
-    if (system.simulationSpace !== 'world') {
+    if (system.simulationSpace !== 'world' && Number.isFinite(world.max.x - world.min.x)) {
       system.updateWorldMatrix(true, false);
       const inverse = system.getSimulationToWorldMatrix().clone().invert();
       return world.applyMatrix4(inverse);

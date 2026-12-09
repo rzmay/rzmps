@@ -136,14 +136,14 @@ Opt-in mesh collection; omitted world uses the owning scene. Explicit lists supp
 ### condition?
 
 ```ts
-optional condition?: ModuleCondition;
+optional condition?: ModuleCondition<any>;
 ```
 
 Additional per-particle predicate, evaluated after tag matching.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`condition`](ModuleOptions.md#condition)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`condition`](FluidSimulationOptions.md#condition)
 
 ***
 
@@ -159,7 +159,7 @@ Optional TSL condition callback for GPU processing.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`conditionGPU`](ModuleOptions.md#conditiongpu)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`conditionGPU`](FluidSimulationOptions.md#conditiongpu)
 
 ***
 
@@ -210,12 +210,12 @@ externalForce: Vector3;
 ### initializeParticle?
 
 ```ts
-optional initializeParticle?: ParticleInitializer;
+optional initializeParticle?: ParticleInitializer<any>;
 ```
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`initializeParticle`](ModuleOptions.md#initializeparticle)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`initializeParticle`](FluidSimulationOptions.md#initializeparticle)
 
 ***
 
@@ -229,7 +229,7 @@ optional initializeParticleGPU?: GPUParticleInitializer;
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`initializeParticleGPU`](ModuleOptions.md#initializeparticlegpu)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`initializeParticleGPU`](FluidSimulationOptions.md#initializeparticlegpu)
 
 ***
 
@@ -275,7 +275,7 @@ TSL modifier used when GPU processing is active.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`modifyGPU`](ModuleOptions.md#modifygpu)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`modifyGPU`](FluidSimulationOptions.md#modifygpu)
 
 ***
 
@@ -291,7 +291,7 @@ Aggregate factory used while rebuilding the managed CPU ParticleOctree.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`octreeAggregator`](ModuleOptions.md#octreeaggregator)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`octreeAggregator`](FluidSimulationOptions.md#octreeaggregator)
 
 ***
 
@@ -307,7 +307,7 @@ Configures and implicitly enables the managed CPU ParticleOctree.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`octreeOptions`](ModuleOptions.md#octreeoptions)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`octreeOptions`](FluidSimulationOptions.md#octreeoptions)
 
 ***
 
@@ -367,7 +367,7 @@ Shared preparation work, called once before processing particles.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`prepare`](ModuleOptions.md#prepare)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`prepare`](FluidSimulationOptions.md#prepare)
 
 ***
 
@@ -482,7 +482,7 @@ negative is permanent before movement,
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`priority`](ModuleOptions.md#priority)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`priority`](FluidSimulationOptions.md#priority)
 
 ***
 
@@ -500,7 +500,7 @@ Constructors discover scene matches; instances include that exact effect directl
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`requireSpatialEffects`](ModuleOptions.md#requirespatialeffects)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`requireSpatialEffects`](FluidSimulationOptions.md#requirespatialeffects)
 
 ***
 
@@ -556,7 +556,7 @@ Filters effects collected by this module.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`spatialEffectFilter`](ModuleOptions.md#spatialeffectfilter)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`spatialEffectFilter`](FluidSimulationOptions.md#spatialeffectfilter)
 
 ***
 
@@ -572,7 +572,7 @@ Explicit module effect collection; supplying an empty array suppresses automatic
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`spatialEffects`](ModuleOptions.md#spatialeffects)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`spatialEffects`](FluidSimulationOptions.md#spatialeffects)
 
 ***
 
@@ -604,7 +604,7 @@ Restricts processing to particles sharing a selected tag; omission accepts every
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`tags`](ModuleOptions.md#tags)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`tags`](FluidSimulationOptions.md#tags)
 
 ***
 
@@ -620,7 +620,7 @@ Enables a managed CPU ParticleOctree with default options.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`useOctree`](ModuleOptions.md#useoctree)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`useOctree`](FluidSimulationOptions.md#useoctree)
 
 ***
 
@@ -636,4 +636,4 @@ Enables a managed GPU ParticleSpatialGrid with default options.
 
 #### Inherited from
 
-[`ModuleOptions`](ModuleOptions.md).[`useSpatialGrid`](ModuleOptions.md#usespatialgrid)
+[`FluidSimulationOptions`](FluidSimulationOptions.md).[`useSpatialGrid`](FluidSimulationOptions.md#usespatialgrid)

@@ -8,6 +8,18 @@ import { getGPUEmissionShapeSupport, type GPUEmissionSupportReport } from './gpu
 import isPointInMesh, {
   countDistinctRayHits,
 } from '../utils/isPointInMesh';
+import { createRandomSource, random } from '../values/random.utils';
+import { libraryCreated, ownsResource } from '../utils/ownership.utils';
+
+// Shared by every shape's sampling mesh; created on first use so importing the library allocates nothing.
+let sharedDoubleSidedMaterial: THREE.MeshBasicMaterial | undefined;
+const doubleSidedMaterial = () =>
+  (sharedDoubleSidedMaterial ??= new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+
+// The installed declarations predate MeshSurfaceSampler.setRandomGenerator, which three provides at runtime.
+type SeedableSampler = MeshSurfaceSampler & { setRandomGenerator(generator: () => number): MeshSurfaceSampler };
+const createSurfaceSampler = (mesh: THREE.Mesh) =>
+  (new MeshSurfaceSampler(mesh) as SeedableSampler).setRandomGenerator(random).build();
 
 /** Fixed table size or a logarithmic estimate derived from a small ray probe pass. */
 export type VolumeSampleCount = number | 'auto';
@@ -27,6 +39,12 @@ export interface EmissionShapeOptions {
     source: EmissionSource;
     /** Number of shared CPU/GPU volume samples, or an automatically estimated count. Defaults to auto. */
     volumeSamples: VolumeSampleCount;
+    /**
+     * Whether {@link EmissionShape.dispose} releases the geometry. Defaults to true for geometry the library
+     * created (the
+     * default sphere and factory shapes) and false for geometry you pass in; set it to transfer ownership.
+     */
+    ownsGeometry: boolean;
 }
 
 export type EmissionShapeFactoryOptions = Omit<Partial<EmissionShapeOptions>, 'geometry'>;
@@ -36,46 +54,67 @@ type SphereGeometryArgs = ConstructorParameters<typeof THREE.SphereGeometry>;
 type ConeGeometryArgs = ConstructorParameters<typeof THREE.ConeGeometry>;
 type TorusGeometryArgs = ConstructorParameters<typeof THREE.TorusGeometry>;
 
+let maxVolumeIterations = 32;
+let autoVolumeProbes = 32;
+let minAutoVolumeSamples = 256;
+let maxAutoVolumeSamples = 4096;
+
 /** Samples geometry in parent space for emitter positions and normals; Object3D transforms move the source. */
 class EmissionShape extends THREE.Object3D {
-    static MAX_VOLUME_ITERATIONS = 32;
+    static get MAX_VOLUME_ITERATIONS() {
+      return maxVolumeIterations;
+    }
+    static set MAX_VOLUME_ITERATIONS(value: number) {
+      maxVolumeIterations = value;
+    }
 
-    static AUTO_VOLUME_PROBES = 32;
+    static get AUTO_VOLUME_PROBES() {
+      return autoVolumeProbes;
+    }
+    static set AUTO_VOLUME_PROBES(value: number) {
+      autoVolumeProbes = value;
+    }
 
-    static MIN_AUTO_VOLUME_SAMPLES = 256;
+    static get MIN_AUTO_VOLUME_SAMPLES() {
+      return minAutoVolumeSamples;
+    }
+    static set MIN_AUTO_VOLUME_SAMPLES(value: number) {
+      minAutoVolumeSamples = value;
+    }
 
-    static MAX_AUTO_VOLUME_SAMPLES = 4096;
-
-    private static readonly _doubleSidedMaterial = new THREE.MeshBasicMaterial(
-      { side: THREE.DoubleSide },
-    );
+    static get MAX_AUTO_VOLUME_SAMPLES() {
+      return maxAutoVolumeSamples;
+    }
+    static set MAX_AUTO_VOLUME_SAMPLES(value: number) {
+      maxAutoVolumeSamples = value;
+    }
 
     static Box(options: EmissionShapeFactoryOptions, ...args: BoxGeometryArgs): EmissionShape;
     static Box(...args: BoxGeometryArgs): EmissionShape;
     static Box(first?: EmissionShapeFactoryOptions | BoxGeometryArgs[0], ...rest: unknown[]): EmissionShape {
       const { options, geometryArgs } = EmissionShape.resolveFactoryArgs<BoxGeometryArgs>(first, rest);
-      return new EmissionShape({ ...options, geometry: new THREE.BoxGeometry(...geometryArgs) });
+      return new EmissionShape({ ...options, geometry: libraryCreated(new THREE.BoxGeometry(...geometryArgs)) });
     }
 
     static Sphere(options: EmissionShapeFactoryOptions, ...args: SphereGeometryArgs): EmissionShape;
     static Sphere(...args: SphereGeometryArgs): EmissionShape;
     static Sphere(first?: EmissionShapeFactoryOptions | SphereGeometryArgs[0], ...rest: unknown[]): EmissionShape {
       const { options, geometryArgs } = EmissionShape.resolveFactoryArgs<SphereGeometryArgs>(first, rest);
-      return new EmissionShape({ ...options, geometry: new THREE.SphereGeometry(...geometryArgs) });
+      return new EmissionShape({ ...options, geometry: libraryCreated(new THREE.SphereGeometry(...geometryArgs)) });
     }
 
     static Cone(options: EmissionShapeFactoryOptions, ...args: ConeGeometryArgs): EmissionShape;
     static Cone(...args: ConeGeometryArgs): EmissionShape;
     static Cone(first?: EmissionShapeFactoryOptions | ConeGeometryArgs[0], ...rest: unknown[]): EmissionShape {
       const { options, geometryArgs } = EmissionShape.resolveFactoryArgs<ConeGeometryArgs>(first, rest);
-      return new EmissionShape({ ...options, geometry: new THREE.ConeGeometry(...geometryArgs) });
+      return new EmissionShape({ ...options, geometry: libraryCreated(new THREE.ConeGeometry(...geometryArgs)) });
     }
 
     static Torus(options: EmissionShapeFactoryOptions, ...args: TorusGeometryArgs): EmissionShape;
     static Torus(...args: TorusGeometryArgs): EmissionShape;
     static Torus(first?: EmissionShapeFactoryOptions | TorusGeometryArgs[0], ...rest: unknown[]): EmissionShape {
       const { options, geometryArgs } = EmissionShape.resolveFactoryArgs<TorusGeometryArgs>(first, rest);
-      return new EmissionShape({ ...options, geometry: new THREE.TorusGeometry(...geometryArgs) });
+      return new EmissionShape({ ...options, geometry: libraryCreated(new THREE.TorusGeometry(...geometryArgs)) });
     }
 
     private static resolveFactoryArgs<T extends unknown[]>(
@@ -107,6 +146,10 @@ class EmissionShape extends THREE.Object3D {
 
     private _vertexNormals: THREE.Vector3[] = [];
 
+    // Normal matrix for the local transform, recomputed only when the transform changes.
+    private readonly _normalMatrix = new THREE.Matrix3();
+    private readonly _normalMatrixSource = new THREE.Matrix4();
+
     private _mesh: THREE.Mesh;
 
     private _volumeSampleCache?: {
@@ -118,13 +161,14 @@ class EmissionShape extends THREE.Object3D {
     constructor(options: Partial<EmissionShapeOptions> = {}) {
       super();
 
-      this._geometry = options.geometry ?? new THREE.SphereGeometry();
+      this._geometry = options.geometry ?? libraryCreated(new THREE.SphereGeometry());
+      this.ownsGeometry = options.ownsGeometry;
       this.source = (options.source as EmissionSource) ?? EmissionSource.Volume;
       this._volumeSamples = EmissionShape.normalizeVolumeSamples(options.volumeSamples ?? 'auto');
 
-      this._mesh = new THREE.Mesh(this._geometry, EmissionShape._doubleSidedMaterial);
-      this._surfaceSampler = new MeshSurfaceSampler(this._mesh)
-        .build();
+      this._mesh = new THREE.Mesh(this._geometry, doubleSidedMaterial());
+      // Surface samples follow a seeded system's random stream.
+      this._surfaceSampler = createSurfaceSampler(this._mesh);
 
       this.computeVertexNormals();
       this._geometry.computeBoundingBox();
@@ -132,8 +176,8 @@ class EmissionShape extends THREE.Object3D {
 
     set geometry(value: THREE.BufferGeometry) {
       this._geometry = value;
-      this._mesh = new THREE.Mesh(this._geometry, EmissionShape._doubleSidedMaterial);
-      this._surfaceSampler = new MeshSurfaceSampler(this._mesh).build();
+      this._mesh = new THREE.Mesh(this._geometry, doubleSidedMaterial());
+      this._surfaceSampler = createSurfaceSampler(this._mesh);
       this._volumeSampleCache = undefined;
 
       this.computeVertexNormals();
@@ -143,6 +187,18 @@ class EmissionShape extends THREE.Object3D {
     }
 
     get geometry() { return this._geometry; }
+
+    /** Explicit geometry ownership; undefined applies the default described in {@link EmissionShapeOptions}. */
+    ownsGeometry?: boolean;
+
+    /**
+     * Releases cached sampling data and, when owned, the geometry. Emitters dispose their source when their
+     * system is destroyed. The shape stays usable for CPU sampling; GPU users re-upload on next use.
+     */
+    dispose(): void {
+      this._volumeSampleCache = undefined;
+      if (ownsResource(this._geometry, this.ownsGeometry)) this._geometry.dispose();
+    }
 
     get version(): number { return this._version; }
 
@@ -197,38 +253,30 @@ class EmissionShape extends THREE.Object3D {
       this._vertexNormals = res;
     }
 
+    // Parent space is the local transform alone; going through world space would update every ancestor and
+    // invert the parent's world matrix for each sampled point.
     private _toParentPosition(localPosition: THREE.Vector3): THREE.Vector3 {
-      this.updateWorldMatrix(true, false);
-
-      const worldPosition = localPosition.clone().applyMatrix4(
-        this.matrixWorld,
-      );
-
-      return this.parent
-        ? this.parent.worldToLocal(worldPosition)
-        : worldPosition;
+      if (this.matrixAutoUpdate) this.updateMatrix();
+      return localPosition.clone().applyMatrix4(this.matrix);
     }
 
     private _toParentNormal(localNormal: THREE.Vector3): THREE.Vector3 {
-      const normalMatrix = new THREE.Matrix3().getNormalMatrix(
-        this.matrix,
-      );
-
-      return localNormal
-        .clone()
-        .applyNormalMatrix(normalMatrix)
-        .normalize();
+      if (!this._normalMatrixSource.equals(this.matrix)) {
+        this._normalMatrixSource.copy(this.matrix);
+        this._normalMatrix.getNormalMatrix(this.matrix);
+      }
+      return localNormal.clone().applyNormalMatrix(this._normalMatrix).normalize();
     }
 
     /** Samples position and normal in parent space; falls back to surface sampling after too many attempts. */
     getPoint(overrideSource?: EmissionSource): { position: THREE.Vector3, normal: THREE.Vector3 } {
       switch (overrideSource ?? this.source) {
         case EmissionSource.Vertices:
-          // Select random vertex
-          const { vertices } = this;
-          const vertexIndex = Math.floor(Math.random() * vertices.length);
+          // Read one vertex rather than building the whole vertices array for every point.
+          const positions = this._geometry.getAttribute('position');
+          const vertexIndex = Math.floor(random() * positions.count);
           return {
-            position: this._toParentPosition(vertices[vertexIndex]),
+            position: this._toParentPosition(new THREE.Vector3().fromBufferAttribute(positions, vertexIndex)),
             normal: this._toParentNormal(this._vertexNormals[vertexIndex]),
           };
 
@@ -246,16 +294,16 @@ class EmissionShape extends THREE.Object3D {
         default:
           const samples = this.getVolumeSamples();
           if (samples.length === 0) return this.getPoint(EmissionSource.Surface);
-          const sampleIndex = Math.floor(Math.random() * samples.length);
+          const sampleIndex = Math.floor(random() * samples.length);
           const sample = samples[sampleIndex];
-          const z = Math.random() * 2 - 1;
-          const angle = Math.random() * Math.PI * 2;
+          const z = random() * 2 - 1;
+          const angle = random() * Math.PI * 2;
           const radial = Math.sqrt(Math.max(0, 1 - z * z));
           const jitter = new THREE.Vector3(
             Math.cos(angle) * radial,
             Math.sin(angle) * radial,
             z,
-          ).multiplyScalar(Math.random() * sample.radius);
+          ).multiplyScalar(random() * sample.radius);
           const sampledPosition = sample.position.clone().add(jitter);
           const sampledNormal = new THREE.Vector3();
           let totalWeight = 0;
@@ -311,9 +359,11 @@ class EmissionShape extends THREE.Object3D {
       const boundsSize = bounds.getSize(new THREE.Vector3());
       const boundsDiagonal = Math.max(boundsSize.length(), Number.EPSILON);
       const candidate = new THREE.Vector3();
-      // Rotate the Halton set per bake to retain even coverage without fixing
-      // every geometry to the same sequence alignment.
-      const sequenceOffset = new THREE.Vector3(Math.random(), Math.random(), Math.random());
+      // Rotate the Halton set per geometry to retain even coverage without fixing every geometry to the same
+      // sequence alignment. The rotation derives from the geometry, not a random stream: the table is cached
+      // and may be baked outside simulation (for GPU programs), and seeded runs must replay identically.
+      const offsetRandom = createRandomSource(signature);
+      const sequenceOffset = new THREE.Vector3(offsetRandom(), offsetRandom(), offsetRandom());
       let candidateIndex = 1;
 
       const distinctHitCount = (origin: THREE.Vector3, direction: THREE.Vector3): number => {

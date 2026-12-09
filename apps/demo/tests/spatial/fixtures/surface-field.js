@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { WebGPURenderer, StorageBufferAttribute } from 'three/webgpu';
 import { Fn, instanceIndex, storage, vec4 } from 'three/tsl';
-import { ParticleSystem, SpatialEffect, BoidAffector } from '@rzmps/rzmps';
+import { ParticleSystem, SpatialEffect, SpatialShape, BoidAffector, ParticleForceField, Particle } from '@rzmps/rzmps';
 
 const renderer = new WebGPURenderer();
 await renderer.init();
@@ -45,6 +45,14 @@ window.runSurfaceFieldChecks = async () => {
     box: transformed(SpatialEffect.Box(() => {}, { feather: 0.4 }, 2, 1, 0.5), [0.4, 0.7, -0.2], [1.5, 1, 1]),
     torus: transformed(SpatialEffect.Torus(() => {}, { feather: 0.3 }, 1, 0.3, 16, 48), [1.1, 0, 0.3], [1, 1, 1]),
     invertedSphere: transformed(SpatialEffect.Sphere(() => {}, { inverted: true }, 1, 32, 16), [0, 0, 0], [1, 1, 1]),
+    // Analytic shapes are exact on both backends.
+    sphereShape: transformed(new SpatialEffect(() => {}, { feather: 0.5, ...SpatialShape.Sphere(1) }),
+      [0, 0, 0], [1, 1, 1]),
+    boxShape: transformed(
+      new SpatialEffect(() => {}, { feather: 0.4, ...SpatialShape.Box(new THREE.Vector3(2, 1, 0.5)) }),
+      [0.4, 0.7, -0.2], [1.5, 1, 1]),
+    capsuleShape: transformed(new SpatialEffect(() => {}, { feather: 0.3, ...SpatialShape.Capsule(0.4, 1) }),
+      [1.1, 0, 0.3], [1, 1, 1]),
   };
   const strength = {};
   for (const [name, effect] of Object.entries(effects)) {
@@ -75,6 +83,25 @@ window.runSurfaceFieldChecks = async () => {
     pointSum += error; pointMax = Math.max(pointMax, error);
     if (affector.containsWorldPosition(point) !== (gpu[index * 4 + 3] > 0.5)) insideErrors += 1;
   });
-  return { strength, boid: { mean: pointSum / count, max: pointMax, insideErrors: insideErrors / count } };
+  // Radial falloff samples the same surface field on CPU and GPU, so the two must agree closely.
+  const falloff = {};
+  const fields = {
+    geometry: transformed(
+      ParticleForceField.Box({ gravity: 1, radialFalloff: true }, 2, 1, 1), [0.4, 0.7, -0.2], [1, 1, 1]),
+    shape: transformed(new ParticleForceField({ gravity: 1, radialFalloff: true, ...SpatialShape.Capsule(0.4, 1) }),
+      [1.1, 0, 0.3], [1, 1, 1]),
+  };
+  for (const [name, field] of Object.entries(fields)) {
+    field.syncGPUTransform(system);
+    const fieldPoints = samplePoints(field, 0);
+    const values = await runShader(fieldPoints, position => vec4(field.getFalloffGPU({ position }), 0, 0, 0));
+    let sum = 0, max = 0;
+    fieldPoints.forEach((point, index) => {
+      const error = Math.abs(field.getFalloff(new Particle(), point) - values[index * 4]);
+      sum += error; max = Math.max(max, error);
+    });
+    falloff[name] = { mean: sum / count, max };
+  }
+  return { strength, falloff, boid: { mean: pointSum / count, max: pointMax, insideErrors: insideErrors / count } };
 };
 window.ready = true;

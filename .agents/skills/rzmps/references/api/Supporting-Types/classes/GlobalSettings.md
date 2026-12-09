@@ -25,15 +25,37 @@ new GlobalSettings(): GlobalSettings;
 
 `GlobalSettings`
 
-## Properties
+## Accessors
 
 <a id="boid_range_influence_threshold"></a>
 
 ### BOID\_RANGE\_INFLUENCE\_THRESHOLD
 
+#### Get Signature
+
 ```ts
-static BOID_RANGE_INFLUENCE_THRESHOLD: number = 1e-6;
+get static BOID_RANGE_INFLUENCE_THRESHOLD(): number;
 ```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set static BOID_RANGE_INFLUENCE_THRESHOLD(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
 
 ***
 
@@ -41,9 +63,31 @@ static BOID_RANGE_INFLUENCE_THRESHOLD: number = 1e-6;
 
 ### GPU\_DYNAMIC\_VALUE\_RESOLUTION
 
+#### Get Signature
+
 ```ts
-static GPU_DYNAMIC_VALUE_RESOLUTION: number = 16;
+get static GPU_DYNAMIC_VALUE_RESOLUTION(): number;
 ```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set static GPU_DYNAMIC_VALUE_RESOLUTION(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
 
 ***
 
@@ -51,9 +95,31 @@ static GPU_DYNAMIC_VALUE_RESOLUTION: number = 16;
 
 ### GPU\_EVENT\_BUFFER\_CAPACITY
 
+#### Get Signature
+
 ```ts
-static GPU_EVENT_BUFFER_CAPACITY: number = 4096;
+get static GPU_EVENT_BUFFER_CAPACITY(): number;
 ```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set static GPU_EVENT_BUFFER_CAPACITY(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
 
 ***
 
@@ -61,9 +127,31 @@ static GPU_EVENT_BUFFER_CAPACITY: number = 4096;
 
 ### GPU\_INITIAL\_BUFFER\_SIZE
 
+#### Get Signature
+
 ```ts
-static GPU_INITIAL_BUFFER_SIZE: number = 256;
+get static GPU_INITIAL_BUFFER_SIZE(): number;
 ```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set static GPU_INITIAL_BUFFER_SIZE(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
 
 ***
 
@@ -71,9 +159,31 @@ static GPU_INITIAL_BUFFER_SIZE: number = 256;
 
 ### GPU\_READBACK\_RATE
 
+#### Get Signature
+
 ```ts
-static GPU_READBACK_RATE: number = 24;
+get static GPU_READBACK_RATE(): number;
 ```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set static GPU_READBACK_RATE(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`
 
 ***
 
@@ -81,6 +191,28 @@ static GPU_READBACK_RATE: number = 24;
 
 ### GPU\_SELECTIVE\_READBACK\_POOL\_SIZE
 
+#### Get Signature
+
 ```ts
-static GPU_SELECTIVE_READBACK_POOL_SIZE: number = 8;
+get static GPU_SELECTIVE_READBACK_POOL_SIZE(): number;
 ```
+
+##### Returns
+
+`number`
+
+#### Set Signature
+
+```ts
+set static GPU_SELECTIVE_READBACK_POOL_SIZE(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`number`
+
+##### Returns
+
+`void`

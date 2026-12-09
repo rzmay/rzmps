@@ -5,8 +5,9 @@ import type { EventExecutionContext } from '../events/EventReceiver';
 import type ParticleSystem from './ParticleSystem';
 
 /** Shared particle predicate, used before a component performs per-particle work. */
-export type ParticleCondition<Context = EventExecutionContext> = (
-  particle: Particle,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ParticleCondition<Context = EventExecutionContext, Data = any> = (
+  particle: Particle<Data>,
   deltaTime: number,
   context: Context,
 ) => boolean;

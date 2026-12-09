@@ -8,7 +8,7 @@ import type { ParticleSpatialGridRenderer } from '../../structures/ParticleSpati
 // @ts-expect-error upstream deep entry point has no declaration
 import { BVHComputeData } from 'three-mesh-bvh/src/webgpu/BVHComputeData.js';
 
-const CACHE = Symbol('rzmps.fluid-bake.v1');
+const CACHE = /* @__PURE__ */ Symbol('rzmps.fluid-bake.v1');
 const observedGeometry = new WeakSet<THREE.BufferGeometry>();
 const identities = new WeakMap<object, number>();
 let nextIdentity = 0;

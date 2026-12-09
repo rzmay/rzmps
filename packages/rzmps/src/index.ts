@@ -191,9 +191,13 @@ export type {
   SpatialEffectGPUUpdate,
   SpatialEffectModifier,
   SpatialEffectOptions,
+  SpatialEffectSignedDistance,
+  SpatialEffectSignedDistanceGPU,
   SpatialEffectTest,
+  SpatialEffectTestedVolume,
   SpatialEffectUpdate,
 } from './spatial/effects/SpatialEffect';
+export { SpatialShape } from './spatial/effects/SpatialShape';
 export { default as SpatialEffectCollection } from './spatial/effects/SpatialEffectCollection';
 export { default as GasAffector } from './spatial/effects/GasAffector';
 export type { GasAffectorOptions, GasCellGPU, GasModifier } from './spatial/effects/GasAffector';

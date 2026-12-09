@@ -11,3 +11,5 @@
 ```ts
 const Default: string = DefaultTexture;
 ```
+
+Solid white 64×64 square, fully opaque to the edges.

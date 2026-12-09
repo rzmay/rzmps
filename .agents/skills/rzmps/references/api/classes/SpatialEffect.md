@@ -86,6 +86,18 @@ readonly benchmarks: Benchmarks;
 
 ***
 
+<a id="bounds"></a>
+
+### bounds?
+
+```ts
+optional bounds?: Box3;
+```
+
+Explicit local bounds, overriding geometry bounds for culling and helpers.
+
+***
+
 <a id="condition"></a>
 
 ### condition
@@ -166,6 +178,18 @@ modifyGPU: SpatialEffectGPUUpdate;
 
 ***
 
+<a id="ownsgeometry"></a>
+
+### ownsGeometry?
+
+```ts
+optional ownsGeometry?: boolean;
+```
+
+Explicit geometry ownership; undefined applies the default described in [SpatialEffectOptions](../interfaces/SpatialEffectOptions.md).
+
+***
+
 <a id="priority"></a>
 
 ### priority
@@ -173,6 +197,30 @@ modifyGPU: SpatialEffectGPUUpdate;
 ```ts
 priority: Priority = Priority.Transient;
 ```
+
+***
+
+<a id="signeddistance"></a>
+
+### signedDistance?
+
+```ts
+optional signedDistance?: SpatialEffectSignedDistance;
+```
+
+Functional local signed distance; takes precedence over geometry queries.
+
+***
+
+<a id="signeddistancegpu"></a>
+
+### signedDistanceGPU?
+
+```ts
+optional signedDistanceGPU?: SpatialEffectSignedDistanceGPU;
+```
+
+TSL signed distance; set `needsUpdate` after replacing it while GPU simulation is active.
 
 ***
 
@@ -221,45 +269,6 @@ optional writeGPUParameters?: (target, offset, system) => void;
 #### Returns
 
 `void`
-
-***
-
-<a id="gpu_influence_aligned_size"></a>
-
-### ~~GPU\_INFLUENCE\_ALIGNED\_SIZE~~
-
-```ts
-readonly static GPU_INFLUENCE_ALIGNED_SIZE: 24 = 24;
-```
-
-#### Deprecated
-
-See [SpatialEffect.GPU\_INFLUENCE\_FIELDS](#gpu_influence_fields).
-
-***
-
-<a id="gpu_influence_fields"></a>
-
-### ~~GPU\_INFLUENCE\_FIELDS~~
-
-```ts
-readonly static GPU_INFLUENCE_FIELDS: GPUSpatialParameterField[];
-```
-
-#### Deprecated
-
-Parameter layout for the primitive-shape batch. Built-in effects now evaluate their
-geometry; retained for custom batched types.
-
-***
-
-<a id="gpu_unsupported"></a>
-
-### GPU\_UNSUPPORTED
-
-```ts
-static GPU_UNSUPPORTED: SpatialEffectGPUUpdate;
-```
 
 ## Accessors
 
@@ -381,7 +390,7 @@ get supportsParameterizedGPUInfluence(): boolean;
 get usesBuiltInTest(): boolean;
 ```
 
-Whether the effect uses the geometry-backed built-in containment test.
+Whether the effect uses the built-in geometry or signed-distance containment test.
 
 ##### Returns
 
@@ -402,6 +411,79 @@ get version(): number;
 ##### Returns
 
 `number`
+
+***
+
+<a id="gpu_influence_aligned_size"></a>
+
+### GPU\_INFLUENCE\_ALIGNED\_SIZE
+
+#### Get Signature
+
+```ts
+get static GPU_INFLUENCE_ALIGNED_SIZE(): number;
+```
+
+##### Deprecated
+
+See [SpatialEffect.GPU\_INFLUENCE\_FIELDS](#gpu_influence_fields).
+
+##### Returns
+
+`number`
+
+***
+
+<a id="gpu_influence_fields"></a>
+
+### GPU\_INFLUENCE\_FIELDS
+
+#### Get Signature
+
+```ts
+get static GPU_INFLUENCE_FIELDS(): GPUSpatialParameterField[];
+```
+
+##### Deprecated
+
+Parameter layout for the primitive-shape batch. Built-in effects now evaluate their
+geometry; retained for custom batched types.
+
+##### Returns
+
+[`GPUSpatialParameterField`](../interfaces/GPUSpatialParameterField.md)[]
+
+***
+
+<a id="gpu_unsupported"></a>
+
+### GPU\_UNSUPPORTED
+
+#### Get Signature
+
+```ts
+get static GPU_UNSUPPORTED(): SpatialEffectGPUUpdate;
+```
+
+##### Returns
+
+[`SpatialEffectGPUUpdate`](../type-aliases/SpatialEffectGPUUpdate.md)
+
+#### Set Signature
+
+```ts
+set static GPU_UNSUPPORTED(value): void;
+```
+
+##### Parameters
+
+###### value
+
+[`SpatialEffectGPUUpdate`](../type-aliases/SpatialEffectGPUUpdate.md)
+
+##### Returns
+
+`void`
 
 ## Methods
 
@@ -448,6 +530,29 @@ containsWorldPosition(position, updateMatrix?): boolean;
 #### Returns
 
 `boolean`
+
+***
+
+<a id="dispose"></a>
+
+### dispose()
+
+```ts
+dispose(): void;
+```
+
+Releases the GPU distance field and acceleration data and, when owned, the geometry. Effects are scene
+objects owned by the application, so systems never dispose them; call this when removing an effect.
+
+#### Returns
+
+`void`
+
+#### Overrides
+
+```ts
+THREE.Object3D.dispose
+```
 
 ***
 
@@ -509,7 +614,7 @@ modify(
 
 ##### particles
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ##### deltaTime
 

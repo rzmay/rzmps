@@ -4,6 +4,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 import { atomicAdd, atomicLoad, atomicStore, Loop, storage, uint, float } from 'three/tsl';
 import {
+  destroyStorageAttribute,
   enumValueCount,
   initializeStorageAttribute,
   readPackedVec4,
@@ -32,9 +33,9 @@ enum EmitterRuntimeCounter {
   PendingRequests,
 }
 
-const FLOAT_SLOT_COUNT = enumValueCount(EmitterFloatSlot);
-const BASE_UINT_SLOT_COUNT = enumValueCount(EmitterUintSlot);
-const RUNTIME_COUNTER_COUNT = enumValueCount(EmitterRuntimeCounter);
+const FLOAT_SLOT_COUNT = /* @__PURE__ */ enumValueCount(EmitterFloatSlot);
+const BASE_UINT_SLOT_COUNT = /* @__PURE__ */ enumValueCount(EmitterUintSlot);
+const RUNTIME_COUNTER_COUNT = /* @__PURE__ */ enumValueCount(EmitterRuntimeCounter);
 
 export interface GPUEmitterInstanceRecord {
   active: boolean;
@@ -254,6 +255,12 @@ export class GPUEmitterInstanceBufferState {
     initializeStorageAttribute(renderer, this.floatAttribute);
     initializeStorageAttribute(renderer, this.uintAttribute);
     initializeStorageAttribute(renderer, this.runtimeCounterAttribute);
+  }
+
+  dispose(renderer: GPUStorageBufferRenderer | undefined): void {
+    destroyStorageAttribute(renderer, this.floatAttribute);
+    destroyStorageAttribute(renderer, this.uintAttribute);
+    destroyStorageAttribute(renderer, this.runtimeCounterAttribute);
   }
 
   reset(): void {

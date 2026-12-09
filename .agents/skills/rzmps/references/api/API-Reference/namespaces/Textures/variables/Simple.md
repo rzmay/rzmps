@@ -11,3 +11,5 @@
 ```ts
 const Simple: string = SimpleTexture;
 ```
+
+Soft white 256×256 round sprite: alpha falls off smoothly from the center to nearly zero at the edge.

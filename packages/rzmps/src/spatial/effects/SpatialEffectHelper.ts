@@ -10,6 +10,8 @@ class SpatialEffectHelper extends THREE.Object3D {
   protected featherHelper?: THREE.LineSegments;
   protected sourceGeometry?: THREE.BufferGeometry;
   protected sourceFeather?: number;
+  private boundsBox?: THREE.Box3;
+  private boundsBoxGeometry?: THREE.BufferGeometry;
 
   constructor(
     spatialEffect: SpatialEffect,
@@ -44,6 +46,8 @@ class SpatialEffectHelper extends THREE.Object3D {
 
   dispose(): void {
     this.disposeShape();
+    this.boundsBoxGeometry?.dispose();
+    this.boundsBoxGeometry = this.boundsBox = undefined;
     this.sourceGeometry = undefined;
   }
 
@@ -55,7 +59,10 @@ class SpatialEffectHelper extends THREE.Object3D {
   }
 
   protected updateShape(): void {
-    if (!this.spatialEffect.geometry) {
+    // Explicit bounds are drawn as a box; a signed distance alone has nothing to draw.
+    const { bounds } = this.spatialEffect;
+    const geometry = bounds ? this.boundsGeometry(bounds) : this.spatialEffect.geometry;
+    if (!geometry) {
       this.disposeShape();
       this.sourceGeometry = undefined;
       return;
@@ -63,7 +70,7 @@ class SpatialEffectHelper extends THREE.Object3D {
 
     if (
       this.shapeHelper
-      && this.sourceGeometry === this.spatialEffect.geometry
+      && this.sourceGeometry === geometry
       && this.sourceFeather === this.spatialEffect.feather
     ) return;
 
@@ -78,13 +85,14 @@ class SpatialEffectHelper extends THREE.Object3D {
     });
 
     this.shapeHelper = new THREE.LineSegments(
-      new THREE.WireframeGeometry(this.spatialEffect.geometry),
+      new THREE.WireframeGeometry(geometry),
       material,
     );
     this.shapeHelper.renderOrder = 999;
     this.add(this.shapeHelper);
 
-    if (this.spatialEffect.feather > 0 && this.spatialEffect.geometry.boundingBox) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (this.spatialEffect.feather > 0 && geometry.boundingBox) {
       const featherMaterial = new THREE.LineBasicMaterial({
         color: this.color,
         transparent: true,
@@ -92,7 +100,7 @@ class SpatialEffectHelper extends THREE.Object3D {
         depthTest: false,
         toneMapped: false,
       });
-      const expandedGeometry = this.createFeatherGeometry(this.spatialEffect.geometry, this.spatialEffect.feather);
+      const expandedGeometry = this.createFeatherGeometry(geometry, this.spatialEffect.feather);
       const featherGeometry = new THREE.WireframeGeometry(expandedGeometry);
       expandedGeometry.dispose();
 
@@ -101,8 +109,17 @@ class SpatialEffectHelper extends THREE.Object3D {
       this.add(this.featherHelper);
     }
 
-    this.sourceGeometry = this.spatialEffect.geometry;
+    this.sourceGeometry = geometry;
     this.sourceFeather = this.spatialEffect.feather;
+  }
+
+  private boundsGeometry(bounds: THREE.Box3): THREE.BufferGeometry {
+    if (this.boundsBox?.equals(bounds) && this.boundsBoxGeometry) return this.boundsBoxGeometry;
+    this.boundsBoxGeometry?.dispose();
+    const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
+    this.boundsBox = bounds.clone();
+    this.boundsBoxGeometry = new THREE.BoxGeometry(size.x, size.y, size.z).translate(center.x, center.y, center.z);
+    return this.boundsBoxGeometry;
   }
 
   protected disposeShape(): void {

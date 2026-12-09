@@ -49,7 +49,7 @@ new GasSimulation(options?): GasSimulation;
 ### \_modify
 
 ```ts
-_modify: ModuleUpdate;
+_modify: ModuleUpdate<any>;
 ```
 
 Wraps a per-particle callback; options select filtering, spatial collection, and priority.
@@ -253,7 +253,7 @@ colorField: VolumeField;
 ### condition
 
 ```ts
-condition: ModuleCondition;
+condition: ModuleCondition<any>;
 ```
 
 #### Inherited from
@@ -341,7 +341,7 @@ densityRange: [number, number];
 ### dependents
 
 ```ts
-dependents: Module[] = [];
+dependents: Module<any>[] = [];
 ```
 
 #### Inherited from
@@ -1126,62 +1126,6 @@ optional vorticityStrengthByTemperature?: ValueByParameter<number>;
 weight: number;
 ```
 
-***
-
-<a id="capacity"></a>
-
-### CAPACITY
-
-```ts
-readonly static CAPACITY: 1024 = 1024;
-```
-
-#### Inherited from
-
-[`FluidSimulation`](FluidSimulation.md).[`CAPACITY`](FluidSimulation.md#capacity)
-
-***
-
-<a id="cpu_unsupported"></a>
-
-### CPU\_UNSUPPORTED
-
-```ts
-static CPU_UNSUPPORTED: ModuleUpdate;
-```
-
-#### Inherited from
-
-[`FluidSimulation`](FluidSimulation.md).[`CPU_UNSUPPORTED`](FluidSimulation.md#cpu_unsupported)
-
-***
-
-<a id="gpu_unsupported"></a>
-
-### GPU\_UNSUPPORTED
-
-```ts
-static GPU_UNSUPPORTED: ModuleGPUUpdate;
-```
-
-#### Inherited from
-
-[`FluidSimulation`](FluidSimulation.md).[`GPU_UNSUPPORTED`](FluidSimulation.md#gpu_unsupported)
-
-***
-
-<a id="priority-1"></a>
-
-### Priority
-
-```ts
-readonly static Priority: typeof Priority;
-```
-
-#### Inherited from
-
-[`FluidSimulation`](FluidSimulation.md).[`Priority`](FluidSimulation.md#priority-1)
-
 ## Accessors
 
 <a id="gpunative"></a>
@@ -1386,9 +1330,7 @@ set spatialEffects(effects): void;
 
 #### Inherited from
 
-```ts
-FluidSimulation.spatialEffects
-```
+[`FluidSimulation`](FluidSimulation.md).[`spatialEffects`](FluidSimulation.md#spatialeffects)
 
 ***
 
@@ -1499,6 +1441,118 @@ get version(): number;
 #### Inherited from
 
 [`FluidSimulation`](FluidSimulation.md).[`version`](FluidSimulation.md#version)
+
+***
+
+<a id="capacity"></a>
+
+### CAPACITY
+
+#### Get Signature
+
+```ts
+get static CAPACITY(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Inherited from
+
+[`FluidSimulation`](FluidSimulation.md).[`CAPACITY`](FluidSimulation.md#capacity)
+
+***
+
+<a id="cpu_unsupported"></a>
+
+### CPU\_UNSUPPORTED
+
+#### Get Signature
+
+```ts
+get static CPU_UNSUPPORTED(): ModuleUpdate;
+```
+
+##### Returns
+
+[`ModuleUpdate`](../type-aliases/ModuleUpdate.md)
+
+#### Set Signature
+
+```ts
+set static CPU_UNSUPPORTED(value): void;
+```
+
+##### Parameters
+
+###### value
+
+[`ModuleUpdate`](../type-aliases/ModuleUpdate.md)
+
+##### Returns
+
+`void`
+
+#### Inherited from
+
+[`FluidSimulation`](FluidSimulation.md).[`CPU_UNSUPPORTED`](FluidSimulation.md#cpu_unsupported)
+
+***
+
+<a id="gpu_unsupported"></a>
+
+### GPU\_UNSUPPORTED
+
+#### Get Signature
+
+```ts
+get static GPU_UNSUPPORTED(): ModuleGPUUpdate;
+```
+
+##### Returns
+
+[`ModuleGPUUpdate`](../type-aliases/ModuleGPUUpdate.md)
+
+#### Set Signature
+
+```ts
+set static GPU_UNSUPPORTED(value): void;
+```
+
+##### Parameters
+
+###### value
+
+[`ModuleGPUUpdate`](../type-aliases/ModuleGPUUpdate.md)
+
+##### Returns
+
+`void`
+
+#### Inherited from
+
+[`FluidSimulation`](FluidSimulation.md).[`GPU_UNSUPPORTED`](FluidSimulation.md#gpu_unsupported)
+
+***
+
+<a id="priority-1"></a>
+
+### Priority
+
+#### Get Signature
+
+```ts
+get static Priority(): typeof Priority;
+```
+
+##### Returns
+
+*typeof* [`Priority`](../Supporting-Types/enumerations/Priority.md)
+
+#### Inherited from
+
+[`FluidSimulation`](FluidSimulation.md).[`Priority`](FluidSimulation.md#priority-1)
 
 ## Methods
 
@@ -1890,7 +1944,7 @@ Optional birth hooks; ordinary modifier modules do not run initialization work.
 
 ##### particle
 
-[`Particle`](Particle.md)
+[`Particle`](Particle.md)\<`any`\>
 
 ##### context
 
@@ -1952,7 +2006,7 @@ Applies tag and condition selection before invoking the particle callback.
 
 ##### particles
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ##### deltaTime
 
@@ -2012,7 +2066,7 @@ Optional non-advancing resource preparation. Does not run ordinary prepare/updat
 
 ##### system
 
-[`ParticleSystem`](ParticleSystem.md)
+[`ParticleSystem`](ParticleSystem.md)\<`any`\>
 
 ##### renderer
 
@@ -2196,7 +2250,7 @@ syncGPUConfiguration(): void;
 ### visibleSystems()
 
 ```ts
-visibleSystems(system?, scope?): ParticleSystem[];
+visibleSystems(system?, scope?): ParticleSystem<any>[];
 ```
 
 Selects producers without forwarding or traversing beyond immediate relatives.
@@ -2205,7 +2259,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 ##### system?
 
-[`ParticleSystem`](ParticleSystem.md) = `...`
+[`ParticleSystem`](ParticleSystem.md)\<`any`\> = `...`
 
 ##### scope?
 
@@ -2213,7 +2267,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 #### Returns
 
-[`ParticleSystem`](ParticleSystem.md)[]
+[`ParticleSystem`](ParticleSystem.md)\<`any`\>[]
 
 #### Inherited from
 
@@ -2226,14 +2280,14 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 ### withDependents()
 
 ```ts
-withDependents(): Module[];
+withDependents(): Module<any>[];
 ```
 
 Flattens dependents before this module; priority sorting still determines execution phases.
 
 #### Returns
 
-[`Module`](Module.md)[]
+[`Module`](Module.md)\<`any`\>[]
 
 #### Inherited from
 

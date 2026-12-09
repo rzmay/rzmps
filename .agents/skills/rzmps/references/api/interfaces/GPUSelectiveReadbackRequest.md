@@ -39,7 +39,7 @@ generation: number;
 ### identity?
 
 ```ts
-optional identity?: Particle;
+optional identity?: Particle<any>;
 ```
 
 ***

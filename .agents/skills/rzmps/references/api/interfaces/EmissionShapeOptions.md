@@ -22,6 +22,20 @@ Source mesh geometry; should be nondegenerate and suitable for the chosen sampli
 
 ***
 
+<a id="ownsgeometry"></a>
+
+### ownsGeometry
+
+```ts
+ownsGeometry: boolean;
+```
+
+Whether [EmissionShape.dispose](../classes/EmissionShape.md#dispose) releases the geometry. Defaults to true for geometry the library
+created (the
+default sphere and factory shapes) and false for geometry you pass in; set it to transfer ownership.
+
+***
+
 <a id="source"></a>
 
 ### source

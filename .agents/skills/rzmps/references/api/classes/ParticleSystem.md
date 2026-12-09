@@ -6,13 +6,23 @@
 
 [API Reference](../index.md) / ParticleSystem
 
-# Class: ParticleSystem
+# Class: ParticleSystem\<Data\>
 
 Owns particle simulation and renderer objects; attach to a Three.js scene and update once per frame.
+`Data` types `particle.data` for this system's particles, listeners and record emission; it is
+TypeScript-only and defaults to `any`.
 
 ## Extends
 
 - `Object3D`
+
+## Type Parameters
+
+<a id="data"></a>
+
+### Data
+
+`Data` = `any`
 
 ## Constructors
 
@@ -21,7 +31,7 @@ Owns particle simulation and renderer objects; attach to a Three.js scene and up
 ### Constructor
 
 ```ts
-new ParticleSystem(options?): ParticleSystem;
+new ParticleSystem<Data>(options?): ParticleSystem<Data>;
 ```
 
 Creates a playing, looping system; omitted emitters and renderers receive sprite defaults.
@@ -34,7 +44,7 @@ Creates a playing, looping system; omitted emitters and renderers receive sprite
 
 #### Returns
 
-`ParticleSystem`
+`ParticleSystem`\<`Data`\>
 
 #### Overrides
 
@@ -91,6 +101,18 @@ emitters: Emitter[] = [];
 ```ts
 endBehavior: EndBehavior;
 ```
+
+***
+
+<a id="gpuseed"></a>
+
+### gpuSeed
+
+```ts
+readonly gpuSeed: UniformNode<"uint", number>;
+```
+
+Uniform for GPU hash offsets; zero when unseeded.
 
 ***
 
@@ -209,7 +231,7 @@ maxParticles: number = 10000;
 ### modules
 
 ```ts
-modules: Module[] = [];
+modules: Module<any>[] = [];
 ```
 
 ***
@@ -219,7 +241,7 @@ modules: Module[] = [];
 ### particles
 
 ```ts
-particles: Particle[] = [];
+particles: Particle<Data>[] = [];
 ```
 
 ***
@@ -391,7 +413,7 @@ Maximum simulation step in seconds. Defaults to 1 / prewarmFPS.
 ### subSystems
 
 ```ts
-subSystems: Map<ParticleSystem, SubSystemOptions>;
+subSystems: Map<ParticleSystem<any>, SubSystemOptions>;
 ```
 
 ***
@@ -412,16 +434,6 @@ useLiveCubemap: boolean;
 
 ```ts
 useSpatialEffects: boolean;
-```
-
-***
-
-<a id="settings"></a>
-
-### Settings
-
-```ts
-readonly static Settings: typeof GlobalSettings = GlobalSettings;
 ```
 
 ## Accessors
@@ -1050,6 +1062,41 @@ Active renderer captured by the context object during rendering.
 
 ***
 
+<a id="seed"></a>
+
+### seed
+
+#### Get Signature
+
+```ts
+get seed(): string | number | undefined;
+```
+
+Seed of this system's random stream, or undefined for unseeded behavior. Assigning reseeds the stream;
+[reset](#reset) also restarts it. Unseeded subsystems draw from their parent's stream.
+
+##### Returns
+
+`string` \| `number` \| `undefined`
+
+#### Set Signature
+
+```ts
+set seed(value): void;
+```
+
+##### Parameters
+
+###### value
+
+`string` \| `number` \| `undefined`
+
+##### Returns
+
+`void`
+
+***
+
 <a id="simulationspace"></a>
 
 ### simulationSpace
@@ -1121,14 +1168,30 @@ set simulationSpaceTransform(value): void;
 #### Get Signature
 
 ```ts
-get subSystemParent(): ParticleSystem | undefined;
+get subSystemParent(): ParticleSystem<any> | undefined;
 ```
 
 Immediate attachment parent; event scopes never traverse beyond this relationship.
 
 ##### Returns
 
-`ParticleSystem` \| `undefined`
+`ParticleSystem`\<`any`\> \| `undefined`
+
+***
+
+<a id="settings"></a>
+
+### Settings
+
+#### Get Signature
+
+```ts
+get static Settings(): typeof GlobalSettings;
+```
+
+##### Returns
+
+*typeof* [`GlobalSettings`](../Supporting-Types/classes/GlobalSettings.md)
 
 ## Methods
 
@@ -1217,7 +1280,7 @@ Adds a particle while preserving stable GPU slots and the configured capacity po
 
 ##### particles?
 
-[`Particle`](Particle.md)[] = `...`
+[`Particle`](Particle.md)\<`any`\>[] = `...`
 
 #### Returns
 
@@ -1483,6 +1546,71 @@ Targets either a registered source or a live simulated particle by its stable ID
 
 ***
 
+<a id="emitrecords"></a>
+
+### emitRecords()
+
+```ts
+emitRecords<Record>(
+   records,
+   initialize?,
+   options?
+): (Particle<Data> | undefined)[];
+```
+
+Emits one particle per record, in order, through an emitter's ordinary birth path; a one-shot burst whose
+births carry application data. Nothing persists afterwards: no sources, emitter clocks or per-frame work.
+
+Each birth samples the emitter's source and initial values, then `initialize(particle, record, index)` runs,
+then module initializers, which receive `record` and `recordIndex` in their context. Store anything you
+need later on `particle.data`; storage indices and particle order are not identities.
+
+#### Type Parameters
+
+<a id="record"></a>
+
+##### Record
+
+`Record`
+
+#### Parameters
+
+##### records
+
+`ArrayLike`\<`Record`\>
+
+Records to emit, one particle each.
+
+##### initialize?
+
+(`particle`, `record`, `index`) => `void`
+
+Assigns record-specific attributes, for example position or color.
+
+##### options?
+
+###### emitter?
+
+[`Emitter`](Emitter.md)
+
+Emitter whose source and initial values apply; defaults to the first emitter,
+or a zero-rate default emitter when the system has none. It need not be one of the system's emitters.
+
+#### Returns
+
+([`Particle`](Particle.md)\<`Data`\> \| `undefined`)[]
+
+Particles aligned with `records`. An entry is undefined when the capacity policy rejected that
+birth: with MaxCulling.New, records beyond maxParticles are dropped. With MaxCulling.Old the oldest
+particles are removed instead, at the next step on CPU, including earlier records when there are more
+records than maxParticles. On CPU the particles are live, initialized and spawn listeners have run when this
+returns.
+When the GPU owns emission, births are initialized on the CPU and claimed by the GPU allocator during the
+next simulation step; births beyond free GPU capacity are dropped there, and only GPU particle
+attributes (not `particle.data`) reach the GPU.
+
+***
+
 <a id="estimateparticlecount"></a>
 
 ### estimateParticleCount()
@@ -1619,7 +1747,7 @@ supply the interface type and its identifying members explicitly because interfa
 
 ###### T
 
-`T` *extends* [`Module`](Module.md)
+`T` *extends* [`Module`](Module.md)\<`any`\>
 
 ##### Parameters
 
@@ -1638,7 +1766,7 @@ supply the interface type and its identifying members explicitly because interfa
 #### Call Signature
 
 ```ts
-getModules<T>(type, tags?): (Module & T)[];
+getModules<T>(type, tags?): (Module<any> & T)[];
 ```
 
 Finds modules by constructor (including subclasses) or the presence of all requested members.
@@ -1667,7 +1795,7 @@ supply the interface type and its identifying members explicitly because interfa
 
 ##### Returns
 
-([`Module`](Module.md) & `T`)[]
+([`Module`](Module.md)\<`any`\> & `T`)[]
 
 ***
 
@@ -1719,7 +1847,7 @@ getParticleSpacing(particle, population?): number;
 
 ##### population?
 
-[`Particle`](Particle.md)[] = `...`
+[`Particle`](Particle.md)\<`any`\>[] = `...`
 
 #### Returns
 
@@ -1883,7 +2011,7 @@ Registers a synchronous listener for particle expiry; returns the system for com
 
 ##### listener
 
-[`ParticleListener`](../type-aliases/ParticleListener.md)
+[`ParticleListener`](../type-aliases/ParticleListener.md)\<`Data`\>
 
 #### Returns
 
@@ -1931,7 +2059,7 @@ Registers a synchronous listener for emitter births.
 
 ##### listener
 
-[`ParticleListener`](../type-aliases/ParticleListener.md)
+[`ParticleListener`](../type-aliases/ParticleListener.md)\<`Data`\>
 
 #### Returns
 
@@ -1966,21 +2094,51 @@ Freezes emission and simulation while playing; propagates to subsystems and opti
 ### prepare()
 
 ```ts
-prepare(renderer?): Promise<void>;
+prepare(renderer?, camera?): Promise<void>;
 ```
 
-Allocate/compile component resources without emitting, advancing time, or dispatching simulation work.
-The renderer must already be initialized. Ordinary update remains valid without this optional call.
+Allocates and compiles component resources without emitting, advancing time, or dispatching simulation
+work, so the first visible frame does not pay for them. Ordinary update remains valid without this call.
+
+With a WebGPURenderer (initialized), prepares GPU simulation programs, module resources and renderer
+pipelines. With a WebGLRenderer, compiles the materials of this system's and its subsystems' renderer
+objects and uploads textures whose images have already loaded.
+
+Preparation does not load assets: a texture given as a URL is still loading when its renderer is
+constructed. Load textures first (for example with `TextureLoader.loadAsync`) and pass the textures.
 
 #### Parameters
 
 ##### renderer?
 
-`WebGPURenderer` = `...`
+`WebGLRenderer` \| `WebGPURenderer` = `...`
+
+##### camera?
+
+`Camera`
+
+Camera used for WebGL program selection; defaults to the scene camera of the last update.
 
 #### Returns
 
 `Promise`\<`void`\>
+
+***
+
+<a id="random"></a>
+
+### random()
+
+```ts
+random(): number;
+```
+
+Next value in [0, 1) from this system's stream: seeded when [seed](#seed) is set, otherwise the active
+parent stream or Math.random. Use it in custom modules and initializers for reproducible runs.
+
+#### Returns
+
+`number`
 
 ***
 
@@ -2042,7 +2200,7 @@ Unregisters a previously attached death listener.
 
 ##### listener
 
-[`ParticleListener`](../type-aliases/ParticleListener.md)
+[`ParticleListener`](../type-aliases/ParticleListener.md)\<`Data`\>
 
 #### Returns
 
@@ -2174,7 +2332,7 @@ Unregisters a previously attached spawn listener.
 
 ##### listener
 
-[`ParticleListener`](../type-aliases/ParticleListener.md)
+[`ParticleListener`](../type-aliases/ParticleListener.md)\<`Data`\>
 
 #### Returns
 
@@ -2212,7 +2370,7 @@ Detaches a subsystem without destroying it; its simulation can then be advanced 
 reset(children?): void;
 ```
 
-Stop, clear all CPU/GPU state and timing, then begin a fresh run.
+Stop, clear all CPU/GPU state and timing, then begin a fresh run; a seeded stream restarts from its seed.
 
 #### Parameters
 
@@ -2238,7 +2396,7 @@ resolveSimulationFrame(particle?, target?): Matrix4;
 
 ##### particle?
 
-[`Particle`](Particle.md)
+[`Particle`](Particle.md)\<`any`\>
 
 ##### target?
 

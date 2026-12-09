@@ -34,10 +34,14 @@ export interface GPUEventExecutionContext {
   readonly events: GPUEventBatch;
 }
 
+const EVENT_RECEIVER_CAPACITY = 1024;
+
 /** Subscription and execution-batch state, shared by modules, renderers and emitters. */
 export default class EventReceiver {
   readonly benchmarks = new Benchmarks();
-  static readonly CAPACITY = 1024;
+  static get CAPACITY() {
+    return EVENT_RECEIVER_CAPACITY;
+  }
 
   // Subscription configuration supplied by modules, renderers, and emitters.
   events: readonly string[];

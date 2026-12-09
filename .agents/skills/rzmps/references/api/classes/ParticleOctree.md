@@ -264,7 +264,7 @@ particlesInRadius(
    position,
    radius,
    options?
-): Particle[];
+): Particle<any>[];
 ```
 
 Returns particles inside an exact radius after pruning nonintersecting octree nodes.
@@ -285,7 +285,7 @@ Returns particles inside an exact radius after pruning nonintersecting octree no
 
 #### Returns
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ***
 
@@ -303,7 +303,7 @@ Replaces tree nodes and aggregates from the supplied population; returns false w
 
 ##### particles
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ##### tags?
 

@@ -43,7 +43,9 @@ Updating attributes preserves identity, registration age, distance credit and bu
 A source remains alive until disposed or its owner is destroyed. Registration dispatches `spawn`; removal dispatches
 `death` exactly once and immediately stops continuous emission. Repeated disposal is safe. Removal releases continuous
 emitter context state; already created child particles and captured event runs finish normally. Ordinary particle
-clearing does not remove externally registered sources; explicit removal or system destruction does.
+clearing does not remove externally registered sources; explicit removal or system destruction does. Bursts from a
+source do not end it. For one particle per application record, without a source to manage, use
+[`emitRecords`](application-integration.md#particles-from-application-records).
 
 `age` is source age in seconds; `realtime` expresses the same age in milliseconds. By default it advances
 with parent simulation time, respecting pause and simulation speed. `lifetime` defaults to Infinity; `time`

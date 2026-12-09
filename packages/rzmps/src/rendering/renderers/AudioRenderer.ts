@@ -17,6 +17,7 @@ import { CollisionHit } from '../../collision/collision.types';
 import type { SimulationEvent } from '../../events/EventReceiver';
 import type { GPUParticleBufferState, GPUParticleRenderBufferState } from '../../simulation/gpu/Particle';
 import type { GPUParticleReadbackField } from '../../simulation/gpu/GPUSelectiveReadbackState';
+import { random } from '../../values/random.utils';
 
 const AUDIO_LISTENER_KEY = '__rzmps_audioListener';
 
@@ -407,7 +408,7 @@ export default class AudioRenderer extends Renderer {
     const created = !state;
     if (!state) {
       const audio = new THREE.PositionalAudio(this.listener);
-      const sound = this.sound[Math.floor(Math.random() * this.sound.length)];
+      const sound = this.sound[Math.floor(random() * this.sound.length)];
 
       audio.setBuffer(sound);
       audio.setLoop(this.loop);
@@ -471,7 +472,7 @@ export default class AudioRenderer extends Renderer {
       || parameterEventHandler(this._parameterEventHandlers, name) !== undefined;
     const cues = buffers?.length ? buffers : explicit ? this.sound : undefined;
     const parameters = transformEventParameters(handler, data, source, {
-      sound: cues?.length ? cues[Math.floor(Math.random() * cues.length)] : undefined,
+      sound: cues?.length ? cues[Math.floor(random() * cues.length)] : undefined,
       position: particle.position.clone(), pitch: this._getPitch(particle, collisionHit),
       volume: this._getVolume(particle, collisionHit),
       highPass: this._getHighPassFrequency(particle, collisionHit),

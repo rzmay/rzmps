@@ -76,10 +76,14 @@ export interface SurfaceRendererOptions extends RendererOptions {
   receiveShadow: boolean;
 }
 
+const SurfaceLiquidMaterial = LiquidMaterial;
+
 /** GPU-only Surface Nets geometry reconstructed from render-time particles, independently of their simulation. */
 export default class SurfaceRenderer extends Renderer {
   /** Configurable built-in physical water material used when no material is supplied. */
-  static readonly LiquidMaterial = LiquidMaterial;
+  static get LiquidMaterial() {
+    return SurfaceLiquidMaterial;
+  }
 
   readonly mesh: THREE.Mesh;
   bounds: THREE.Box3;

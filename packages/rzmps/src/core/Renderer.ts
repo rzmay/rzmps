@@ -22,7 +22,7 @@ import acceptMultiple from '../utils/acceptMultiple';
 import tagsIntersect from './tags/tagsIntersect';
 import type { DynamicValue, DynamicUntimedValue } from '../values/dynamicValue.types';
 import type { ValueByParameter } from '../values/valueByParameter.types';
-import { Euler, Quaternion, MathUtils, Texture, Vector3, type Material } from 'three';
+import { Euler, Quaternion, MathUtils, Texture, Vector3, type Material, type WebGLRenderer } from 'three';
 import seedrandom from 'seedrandom';
 import evaluateDynamicNumber from '../values/evaluateDynamicNumber';
 import evaluateByParameterNumber from '../values/evaluateByParameterNumber';
@@ -369,6 +369,14 @@ export default abstract class Renderer extends EventReceiver {
     void particles;
     void system;
     void deltaTime;
+  }
+
+  /**
+   * @internal Shows the objects and materials this component draws with `renderer`, as the first draw would,
+   * so WebGL preparation compiles the right programs. Components with a single object set need nothing.
+   */
+  selectRenderBackend(renderer: WebGLRenderer | WebGPURenderer): void {
+    void renderer;
   }
 
   /** Prepare optional rendering pipelines without advancing particle or simulation state. */

@@ -166,6 +166,27 @@ Creates a view for one concurrent emitter run; capacity is the run count.
 
 ***
 
+<a id="dispose"></a>
+
+### dispose()
+
+```ts
+dispose(renderer): void;
+```
+
+#### Parameters
+
+##### renderer
+
+  \| [`GPUStorageBufferRenderer`](../interfaces/GPUStorageBufferRenderer.md)
+  \| `undefined`
+
+#### Returns
+
+`void`
+
+***
+
 <a id="initialize"></a>
 
 ### initialize()

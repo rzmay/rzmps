@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import Priority from '../../enums/Priority';
 import { float, If } from 'three/tsl';
 import type { GPUSpatialEffectType } from './gpu/GPUSpatialEffectRegistry';
+import { libraryCreated } from '../../utils/ownership.utils';
 
 export type KillZoneOptions = SpatialEffectOptions;
 type BoxGeometryArgs = ConstructorParameters<typeof THREE.BoxGeometry>;
@@ -14,24 +15,28 @@ type SphereGeometryArgs = ConstructorParameters<typeof THREE.SphereGeometry>;
 type ConeGeometryArgs = ConstructorParameters<typeof THREE.ConeGeometry>;
 type TorusGeometryArgs = ConstructorParameters<typeof THREE.TorusGeometry>;
 
+const KILL_ZONE_GPU_SPATIAL_TYPE: GPUSpatialEffectType = {
+  key: 'rzmps.kill-zone.v1',
+  parameterLayout: {
+    id: 'rzmps.kill-zone.params.v1',
+    fields: SpatialEffect.GPU_INFLUENCE_FIELDS,
+  },
+  testGPU: (particle, _context, params) => SpatialEffect.testGPUInfluence(particle, params),
+  modifyGPU(particle, _deltaTime, _context, _params, strength) {
+    If(strength.greaterThan(float(0)), () => {
+      particle.realtime.assign(particle.lifetime.mul(1000).add(1));
+    });
+  },
+};
+
 // Super simple implementation -- just a spatial effect whose modifier calls particle.kill()
 // Exists mainly as a shortcut rather than any sophisticated implementation
 /** Volume that expires matching particles through the normal lifecycle rather than directly splicing the population. */
 class KillZone extends SpatialEffect {
   /** @deprecated Primitive-shape batch; kill zones now evaluate their geometry. Retained for custom use. */
-  static readonly GPU_SPATIAL_TYPE: GPUSpatialEffectType = {
-    key: 'rzmps.kill-zone.v1',
-    parameterLayout: {
-      id: 'rzmps.kill-zone.params.v1',
-      fields: SpatialEffect.GPU_INFLUENCE_FIELDS,
-    },
-    testGPU: (particle, _context, params) => SpatialEffect.testGPUInfluence(particle, params),
-    modifyGPU(particle, _deltaTime, _context, _params, strength) {
-      If(strength.greaterThan(float(0)), () => {
-        particle.realtime.assign(particle.lifetime.mul(1000).add(1));
-      });
-    },
-  };
+  static get GPU_SPATIAL_TYPE(): GPUSpatialEffectType {
+    return KILL_ZONE_GPU_SPATIAL_TYPE;
+  }
 
   static Box(
     modify: SpatialEffectModifier | null,
@@ -55,7 +60,7 @@ class KillZone extends SpatialEffect {
       second,
       args,
     );
-    return new KillZone({ ...options, geometry: new THREE.BoxGeometry(...geometryArgs) });
+    return new KillZone({ ...options, geometry: libraryCreated(new THREE.BoxGeometry(...geometryArgs)) });
   }
 
   static Sphere(
@@ -80,7 +85,7 @@ class KillZone extends SpatialEffect {
       second,
       args,
     );
-    return new KillZone({ ...options, geometry: new THREE.SphereGeometry(...geometryArgs) });
+    return new KillZone({ ...options, geometry: libraryCreated(new THREE.SphereGeometry(...geometryArgs)) });
   }
 
   static Cone(
@@ -105,7 +110,7 @@ class KillZone extends SpatialEffect {
       second,
       args,
     );
-    return new KillZone({ ...options, geometry: new THREE.ConeGeometry(...geometryArgs) });
+    return new KillZone({ ...options, geometry: libraryCreated(new THREE.ConeGeometry(...geometryArgs)) });
   }
 
   static Torus(
@@ -130,7 +135,7 @@ class KillZone extends SpatialEffect {
       second,
       args,
     );
-    return new KillZone({ ...options, geometry: new THREE.TorusGeometry(...geometryArgs) });
+    return new KillZone({ ...options, geometry: libraryCreated(new THREE.TorusGeometry(...geometryArgs)) });
   }
 
   private static resolveFactoryArgs<T extends unknown[]>(

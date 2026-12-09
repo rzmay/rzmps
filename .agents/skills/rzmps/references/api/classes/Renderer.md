@@ -241,20 +241,6 @@ optional tags?: string[];
 readonly textureCopyQuality: number;
 ```
 
-***
-
-<a id="capacity"></a>
-
-### CAPACITY
-
-```ts
-readonly static CAPACITY: 1024 = 1024;
-```
-
-#### Inherited from
-
-[`EventReceiver`](EventReceiver.md).[`CAPACITY`](EventReceiver.md#capacity)
-
 ## Accessors
 
 <a id="count"></a>
@@ -555,6 +541,26 @@ Current renderer population, including generated children; GPU counts use availa
 
 `number`
 
+***
+
+<a id="capacity"></a>
+
+### CAPACITY
+
+#### Get Signature
+
+```ts
+get static CAPACITY(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Inherited from
+
+[`EventReceiver`](EventReceiver.md).[`CAPACITY`](EventReceiver.md#capacity)
+
 ## Methods
 
 <a id="begin"></a>
@@ -847,7 +853,7 @@ Expands render-only children and compensation before delegating to the view.
 
 ##### particles
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ##### system
 
@@ -903,7 +909,7 @@ Base-class GPU preprocessing; subclasses consume the resulting ordinary render v
 ### visibleSystems()
 
 ```ts
-visibleSystems(system?, scope?): ParticleSystem[];
+visibleSystems(system?, scope?): ParticleSystem<any>[];
 ```
 
 Selects producers without forwarding or traversing beyond immediate relatives.
@@ -912,7 +918,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 ##### system?
 
-[`ParticleSystem`](ParticleSystem.md) = `...`
+[`ParticleSystem`](ParticleSystem.md)\<`any`\> = `...`
 
 ##### scope?
 
@@ -920,7 +926,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 #### Returns
 
-[`ParticleSystem`](ParticleSystem.md)[]
+[`ParticleSystem`](ParticleSystem.md)\<`any`\>[]
 
 #### Inherited from
 

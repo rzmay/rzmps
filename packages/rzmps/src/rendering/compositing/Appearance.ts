@@ -38,10 +38,12 @@ import type Particle from '../../core/Particle';
 const maps = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'alphaMap'] as const;
 const columns = 2 + maps.length * 3;
 
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+let nextAppearanceId = 0;
+
 /** Per-renderer atlas/palette owner. Uses texture bindings, never storage-buffer bindings. */
 export default class Appearance {
-  private static nextID = 0;
-  private readonly id = Appearance.nextID++;
+  private readonly id = nextAppearanceId++;
   readonly atlases: TextureAtlas[];
   readonly palette = new THREE.DataTexture(
     new Float32Array(columns * 4),

@@ -128,7 +128,7 @@ enum BehaviorCoefficient {
   TurbulenceNoiseFrequency = 'turbulenceNoiseFrequency',
 }
 
-const behaviorCoefficients = Object.values(BehaviorCoefficient);
+const behaviorCoefficients = /* @__PURE__ */ Object.values(BehaviorCoefficient);
 const GAS_FIELD_ATTRIBUTE_COUNT = 13;
 type BehaviorState = { temperature?: Node<'float'>; density?: Node<'float'> };
 

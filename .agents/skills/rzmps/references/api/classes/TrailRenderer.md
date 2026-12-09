@@ -512,70 +512,6 @@ widthOverTrail: DynamicValue<number> = 1;
 
 Width multiplier over normalized trail length. Defaults to one.
 
-***
-
-<a id="capacity"></a>
-
-### CAPACITY
-
-```ts
-readonly static CAPACITY: 1024 = 1024;
-```
-
-#### Inherited from
-
-[`Renderer`](Renderer.md).[`CAPACITY`](Renderer.md#capacity)
-
-***
-
-<a id="texturestretch-1"></a>
-
-### TextureStretch
-
-```ts
-readonly static TextureStretch: object;
-```
-
-Reusable longitudinal UV mappings, independent of the material and rendering backend.
-
-#### Linear
-
-```ts
-Linear: (x) => number;
-```
-
-Preserve the coordinates produced by textureMode.
-
-##### Parameters
-
-###### x
-
-`number`
-
-##### Returns
-
-`number`
-
-#### CapLength()
-
-```ts
-CapLength(capLength): TrailTextureStretch;
-```
-
-Hold the texture's center slice over the body, mapping its two halves onto world-space end caps.
-Caps are limited to half the trail length, so short trails map the full texture continuously.
-Zero samples the center slice everywhere. Uses worldX rather than the texture mode's U.
-
-##### Parameters
-
-###### capLength
-
-`number`
-
-##### Returns
-
-[`TrailTextureStretch`](../type-aliases/TrailTextureStretch.md)
-
 ## Accessors
 
 <a id="count"></a>
@@ -922,6 +858,80 @@ Current renderer population, including generated children; GPU counts use availa
 
 [`Renderer`](Renderer.md).[`visibleInstanceCount`](Renderer.md#visibleinstancecount)
 
+***
+
+<a id="capacity"></a>
+
+### CAPACITY
+
+#### Get Signature
+
+```ts
+get static CAPACITY(): number;
+```
+
+##### Returns
+
+`number`
+
+#### Inherited from
+
+[`Renderer`](Renderer.md).[`CAPACITY`](Renderer.md#capacity)
+
+***
+
+<a id="texturestretch-1"></a>
+
+### TextureStretch
+
+#### Get Signature
+
+```ts
+get static TextureStretch(): object;
+```
+
+Reusable longitudinal UV mappings, independent of the material and rendering backend.
+
+##### Returns
+
+###### Linear
+
+```ts
+Linear: (x) => number;
+```
+
+Preserve the coordinates produced by textureMode.
+
+###### Parameters
+
+###### x
+
+`number`
+
+###### Returns
+
+`number`
+
+###### CapLength()
+
+```ts
+CapLength(capLength): TrailTextureStretch;
+```
+
+Hold the texture's center slice over the body, mapping its two halves onto world-space end caps.
+Caps are limited to half the trail length, so short trails map the full texture continuously.
+Zero samples the center slice everywhere. Uses worldX rather than the texture mode's U.
+
+###### Parameters
+
+###### capLength
+
+`number`
+
+###### Returns
+
+[`TrailTextureStretch`](../type-aliases/TrailTextureStretch.md)
+
 ## Methods
 
 <a id="_update"></a>
@@ -940,7 +950,7 @@ _update(
 
 ##### particles
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ##### system
 
@@ -1328,7 +1338,7 @@ Expands render-only children and compensation before delegating to the view.
 
 ##### particles
 
-[`Particle`](Particle.md)[]
+[`Particle`](Particle.md)\<`any`\>[]
 
 ##### system
 
@@ -1392,7 +1402,7 @@ Base-class GPU preprocessing; subclasses consume the resulting ordinary render v
 ### visibleSystems()
 
 ```ts
-visibleSystems(system?, scope?): ParticleSystem[];
+visibleSystems(system?, scope?): ParticleSystem<any>[];
 ```
 
 Selects producers without forwarding or traversing beyond immediate relatives.
@@ -1401,7 +1411,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 ##### system?
 
-[`ParticleSystem`](ParticleSystem.md) = `...`
+[`ParticleSystem`](ParticleSystem.md)\<`any`\> = `...`
 
 ##### scope?
 
@@ -1409,7 +1419,7 @@ Selects producers without forwarding or traversing beyond immediate relatives.
 
 #### Returns
 
-[`ParticleSystem`](ParticleSystem.md)[]
+[`ParticleSystem`](ParticleSystem.md)\<`any`\>[]
 
 #### Inherited from
 

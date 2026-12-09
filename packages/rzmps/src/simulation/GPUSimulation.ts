@@ -48,7 +48,8 @@ import { GPUCollisionEventBufferState, GPUEventBufferState, GPUEventType } from 
 import type { GPUComputeCache, GPUComputeListCache, GPUUniformNode } from '../utils/gpu/computeCache.types';
 import { isWebGPURenderer } from '../utils/gpu/isWebGPURenderer';
 import { copyStorageAttributes, destroyStorageAttribute, nextPowerOfTwo } from '../utils/gpu/storage.utils';
-import Collision from '../modules/Collision';
+import type Collision from '../modules/Collision';
+import isCollisionModule from '../modules/isCollisionModule';
 import { GPUAllocationBufferState, type GPUAllocationDiagnostics } from '../simulation/gpu/AllocationBuffer';
 import {
   createEmptyGPUParticleBufferState,
@@ -1668,7 +1669,7 @@ export default class GPUSimulation {
     const builtGrids = new Set<ParticleSpatialGrid>();
     for (const modifier of modifiers) {
       const grid = modifier instanceof Module ? modifier.getParticleSpatialGrid(this.system) : undefined;
-      if (!(modifier instanceof Collision) && !grid) {
+      if (!isCollisionModule(modifier) && !grid) {
         pending.push(modifier);
         continue;
       }
@@ -1689,7 +1690,7 @@ export default class GPUSimulation {
         modifier.benchmarks.span('compute', () => modifier.computeGPU(moduleContext, renderer, grid));
       }
 
-      if (modifier instanceof Collision) {
+      if (isCollisionModule(modifier)) {
         if (modifier.hasGPUCollisionBackend()) {
           if (context.eventWriter && context.collisionEventWriter) {
             renderer.compute(this._getGPUCollisionDetectionNode(context, modifier));
@@ -3213,10 +3214,14 @@ export default class GPUSimulation {
     this._gpuSelectiveReadbackOverflowCount = 0;
     this._gpuSelectiveReadbackBytes = 0;
     this._gpuSelectiveReadbackLatencyMs = 0;
+    // Compute-only storage is not released by attribute.dispose(); destroy it through the renderer.
+    this._gpuAllocationBuffer?.dispose(gpuRenderer);
     this._gpuAllocationBuffer = undefined;
     this._gpuAllocationDiagnostics = undefined;
     this._gpuAllocationReadbackPending = false;
     this._lastGPUAllocationReadbackTime = Number.NEGATIVE_INFINITY;
+    for (const state of [this._gpuStandaloneEmitterInstances, this._gpuContinuousEmitterInstances,
+      this._gpuEventEmitterInstances, this._gpuEmissionRuns]) state?.dispose(gpuRenderer);
     this._gpuStandaloneEmitterInstances = undefined;
     this._gpuContinuousEmitterInstances = undefined;
     this._gpuEventEmitterInstances = undefined;

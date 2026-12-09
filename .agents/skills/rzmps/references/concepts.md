@@ -106,8 +106,162 @@ Check the selected renderer and custom material compatibility using [compatibili
 
 Update root systems once; parents own subsystem timing. Follow Module, Renderer, Emitter, and SpatialEffect CPU/GPU extension hooks and priority semantics. Do not treat WebGPU rendering as proof of GPU simulation; check component support and `isGPUProcessingActive`. Use features present in the installed version and current branch. Reference files are generated from human documentation; edit their canonical source instead.
 
+For application integration, read the "Integrating With Applications" guide in [concepts](https://rzmps.rzmay.com/docs/guides/concepts.html) before writing glue code: use `emitRecords` for one particle per data record and `particle.data` (typed through `ParticleSystem<Data>`) rather than particle order or storage indices; `seed` and `system.random()` for reproducible runs; `prepare(renderer)` for WebGL or WebGPU warmup after loading textures; polling `ended` and `liveParticleCount` for completion; and `destroy()` plus `ownsGeometry` for cleanup. Prefer `SpatialShape` over meshes for spheres, boxes and capsules.
+
 Repository preview scripts and `examples/` are checkout tools. In a consumer project, adapt an example to its existing rendering loop or use a repository checkout for previews; do not assume consumers have repository npm scripts. Read the [installation guidance](https://rzmps.rzmay.com/docs/guides/ai-coding-assistants.html#installation) before installing the skill or changing agent configuration.
 <!-- skill:instructions:end -->
+
+
+---
+
+<!-- Source: apps/docs/guides/application-integration.md -->
+
+# Integrating With Applications
+
+This guide collects the decisions an application makes around a particle system rather than inside one:
+attaching application data to particles, reproducing a run, preparing before the first visible frame,
+knowing when an effect has finished, and releasing what it allocated. Each section links to the API
+reference for the full contract.
+
+## Particles from application records
+
+A visualization often has one particle per record: a point per sample, a spark per hit, a marker per
+event. `emitRecords` emits one particle per record through an emitter's ordinary birth path, so the
+emitter's shape, initial values and module initializers still apply, and then lets you assign the
+record-specific attributes:
+
+```ts
+type Hit = { position: THREE.Vector3; energy: number; id: string };
+
+const hits = new ParticleSystem<Hit>({
+  emitters: [new Emitter({ rate: 0, initialValues: { lifetime: 1.5, scale: 0.1 } })],
+  renderers: [new SpriteRenderer()],
+});
+
+const particles = hits.emitRecords(newHits, (particle, hit) => {
+  particle.position.copy(hit.position);
+  particle.color.setHSL(0.1 - hit.energy * 0.1, 1, 0.5);
+  particle.data = hit;
+});
+```
+
+The returned array is aligned with the input. An entry is `undefined` when the capacity policy rejected
+that birth; with `MaxCulling.New`, records beyond `maxParticles` are dropped. Nothing persists after the
+call: there is no source to remove and no per-frame work. Pass `{ emitter }` to use an emitter other than
+the system's first; it need not be attached to the system.
+
+Store anything you need later on `particle.data`. Particle order and storage indices are not identities:
+they change as particles die and slots are reused. The system's `Data` type parameter types `data` in
+`particles`, `onSpawn`, `onDeath`, module callbacks and initializers; it is a compile-time annotation and
+does not validate values.
+
+When the GPU owns emission, `emitRecords` initializes births on the CPU and the GPU claims them during the
+next simulation step. Births beyond free GPU capacity are dropped then, and only GPU particle attributes
+reach the GPU; `particle.data` stays on the CPU.
+
+For births that follow a live object over time, such as smoke from a moving vehicle, register an
+[emission source](https://rzmps.rzmay.com/docs/guides/emission-sources-events.html#registering-and-updating-sources) instead. A source persists
+until you dispose it, including after its bursts, and costs work every frame while it lives.
+
+## Reproducible runs
+
+Give a system a `seed` to make its stochastic choices repeatable:
+
+```ts
+const system = new ParticleSystem({ seed: 'level-3-explosion', emitters, modules, renderers });
+```
+
+With the same seed, the same configuration and the same sequence of `update` or `advanceFrames` time
+steps, a fresh system replays the same births, sampled initial values, emission-shape positions, tag
+choices and noise. `reset()` restarts the stream, so the run replays from the beginning; `clear()` removes
+particles but continues the stream. Assigning `system.seed` reseeds immediately. Unseeded subsystems draw
+from their parent's stream, so seeding the root covers the whole tree.
+
+Custom modules and initializers should call `system.random()` rather than `Math.random()` to take part:
+
+```ts
+new Module({
+  initializeParticle: (particle, { system }) => { particle.data.phase = system.random() * Math.PI * 2; },
+});
+```
+
+The guarantees differ by backend:
+
+- **CPU simulation** replays bitwise on the same JavaScript engine.
+- **GPU simulation** with a seed replays the same set of particles: the same births at the same times with
+  the same sampled values. GPU slot order depends on concurrent allocation, so the order of particles in
+  buffers, and any GPU module range that hashes by slot, can vary between runs.
+- **CPU and GPU runs** of one effect are not bitwise equal to each other; they use different random
+  generators and floating-point paths.
+
+Without a seed, behavior is unchanged: CPU sampling uses `Math.random`, and the GPU hashes particle slots.
+External inputs such as frame time, camera position for LOD, or physics engines remain the application's
+responsibility; feed fixed time steps when comparing runs.
+
+## Preparing before the first frame
+
+`prepare` allocates and compiles resources without emitting, advancing time or dispatching simulation, so
+the first visible frame does not pay for them. It works with either renderer:
+
+```ts
+await renderer.init(); // WebGPURenderer only
+scene.add(system);
+await system.prepare(renderer, camera);
+```
+
+With a `WebGPURenderer` it prepares GPU simulation programs, module resources and renderer pipelines; see
+[non-advancing resource preparation](https://rzmps.rzmay.com/docs/guides/gpu-processing.html#non-advancing-resource-preparation). With a
+`WebGLRenderer` it compiles the materials of the system's renderer objects, including subsystems, and
+uploads textures whose images have loaded. The camera selects WebGL program variants and defaults to the
+scene camera of the last update.
+
+Preparation does not load assets. A renderer given a texture URL starts loading it when constructed, and
+that image may still be in flight during `prepare`. To have textures ready, load them first and pass the
+loaded textures:
+
+```ts
+const texture = await new THREE.TextureLoader().loadAsync(Textures.SoftCircle);
+const sprites = new SpriteRenderer({ texture });
+```
+
+`Textures.Default` is a solid square, `Textures.SoftCircle` (also exported as `Textures.Simple`) is a
+round sprite whose alpha falls off smoothly, and `Textures.Circle` is a hard-edged disc.
+
+## Knowing when an effect has finished
+
+There is no completion event; poll the state that matters to you after each update:
+
+- `system.ended` becomes true when a nonlooping duration ends or `stop()` is called. Particles already alive
+  continue.
+- `system.liveParticleCount` counts living particles. Under GPU simulation it comes from an asynchronous
+  readback and can lag the GPU by a frame or more, so wait for zero on consecutive updates if timing matters.
+- `endBehavior: EndBehavior.Destroy` destroys the system once it has ended and its particles are gone;
+  `EndBehavior.DestroyImmediate` destroys it as soon as it ends. Either dispatches the `destroyed` event.
+
+To keep the final frame on screen, use `EndBehavior.None` and call `pause()` when your condition holds;
+destroying removes the renderers from the scene.
+
+## Releasing resources
+
+`system.destroy()` releases what the system created: GPU buffers, renderer geometry and materials,
+textures a renderer loaded from a URL, and emitter sampling data. The rule throughout is that a component
+disposes what it created and leaves what you passed in:
+
+- **Emission shapes** dispose geometry the library created (the default sphere and factory shapes such as
+  `EmissionShape.Box`). Geometry you pass is yours; set `ownsGeometry: true` to transfer it.
+- **Spatial effects** follow the same rule with `ownsGeometry`. Effects are application objects: they live
+  in the scene, outlive any one system, and are released by calling `effect.dispose()`.
+- **Renderers** dispose textures and materials they created. A texture or material you pass is yours.
+
+## Intended extension points
+
+Custom modules, initializers and spatial effects are the intended way to add behavior; the built-ins use
+the same APIs. Moving an emitter or a system by setting its transform from application code is also
+intended, as is attaching application data through `particle.data`.
+
+`ParticleSystem.Settings` and the static options on components are process-wide runtime configuration.
+Reading or assigning them is supported, but referencing a component in configuration includes its code in
+your bundle; bundlers remove only components your application never imports.
 
 
 ---
@@ -130,7 +284,7 @@ _Generated by `npm run benchmark:update-report`._
 **RZMPS browser benchmark**
 
 Run length: 4.0s measured per case after 1.0s warmup
-Measured: 2026-12-07T22:42:05.868Z
+Measured: 2026-12-09T14:44:30.579Z
 
 FPS and frame time are measured in an uncapped browser render loop by default. `1% Low FPS` is the reciprocal of the average of the slowest 1% of measured frames. P99 frame time is reported separately. `Update` is the measured `ParticleSystem.update()` slice inside that frame.
 
@@ -148,39 +302,39 @@ FPS and frame time are measured in an uncapped browser render loop by default. `
 
 | Case | Particles | Rendered Frames | Avg FPS | 1% Low FPS | Avg Frame | P99 Frame | Max Frame | Avg Update | P95 Update | Max JS Heap |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Baseline 10k simulation only [CPU] | 10,000 | 2,616 | 653.8 | 500.9 | 1.53ms | 1.80ms | 3.40ms | 1.40ms | 1.50ms | 78.7MB |
-| Baseline 10k simulation only [GPU] | 10,000 | 16,872 | 4218.0 | 541.0 | 0.24ms | 1.10ms | 3.20ms | 0.14ms | 0.20ms | 386.5MB |
-| Baseline 50k simulation only [CPU] | 50,000 | 329 | 82.1 | 65.9 | 12.17ms | 14.60ms | 15.80ms | 11.77ms | 13.10ms | 191.3MB |
-| Baseline 50k simulation only [GPU] | 50,000 | 3,086 | 771.5 | 66.8 | 1.30ms | 14.90ms | 15.30ms | 0.79ms | 0.90ms | 330.1MB |
-| Fused modules 10k simulation only [CPU] | 10,000 | 1,186 | 296.3 | 242.9 | 3.38ms | 3.90ms | 4.90ms | 3.21ms | 3.50ms | 229.0MB |
-| Fused modules 10k simulation only [GPU] | 10,000 | 15,020 | 3755.0 | 331.3 | 0.27ms | 1.20ms | 4.30ms | 0.16ms | 0.30ms | 161.6MB |
-| Heavy modules 10k [CPU] | 10,000 | 338 | 84.2 | 49.4 | 11.88ms | 18.70ms | 22.30ms | 11.63ms | 14.00ms | 255.1MB |
-| Heavy modules 10k [GPU] | 10,000 | 11,651 | 2912.8 | 179.0 | 0.34ms | 3.60ms | 12.30ms | 0.19ms | 0.30ms | 270.3MB |
-| Spatial kill zones 10k [CPU] | 9,634–9,871 | 892 | 222.9 | 155.7 | 4.49ms | 6.30ms | 6.70ms | 4.30ms | 5.20ms | 129.2MB |
-| Spatial kill zones 10k [GPU] | 9,669–9,902 | 13,609 | 3402.2 | 225.7 | 0.29ms | 1.70ms | 10.60ms | 0.17ms | 0.30ms | 282.2MB |
-| Typical VFX 5k sprite [CPU] | 5,000 | 588 | 146.8 | 77.2 | 6.81ms | 12.10ms | 13.50ms | 6.62ms | 7.40ms | 209.5MB |
-| Typical VFX 5k sprite [GPU] | 5,000 | 9,233 | 2303.3 | 431.6 | 0.43ms | 1.90ms | 11.20ms | 0.14ms | 0.20ms | 274.3MB |
-| Heavy modules 10k noise+forces [CPU] | 10,000 | 924 | 230.9 | 155.0 | 4.33ms | 5.80ms | 7.20ms | 4.17ms | 4.50ms | 225.9MB |
-| Spawn churn 2k/sec simulation only [CPU] | 2,002–10,000 | 2,962 | 740.3 | 268.1 | 1.35ms | 2.30ms | 23.00ms | 1.01ms | 1.90ms | 144.6MB |
-| Spawn churn 2k/sec simulation only [GPU] | 1,559–9,564 | 16,954 | 4238.4 | 458.5 | 0.24ms | 0.50ms | 13.30ms | 0.13ms | 0.20ms | 138.3MB |
-| Custom volume spawn churn 2k/sec [CPU] | 4,068–10,000 | 2,958 | 739.3 | 205.3 | 1.35ms | 2.70ms | 63.50ms | 1.22ms | 2.00ms | 188.4MB |
-| Custom volume spawn churn 2k/sec [GPU] | 1,573–9,590 | 17,541 | 4385.1 | 598.0 | 0.23ms | 0.50ms | 9.90ms | 0.13ms | 0.20ms | 119.5MB |
-| Surface spawn churn 2k/sec [CPU] | 2,004–10,000 | 2,612 | 652.8 | 187.8 | 1.53ms | 3.70ms | 28.90ms | 1.20ms | 2.70ms | 82.1MB |
-| Surface spawn churn 2k/sec [GPU] | 1,524–9,540 | 16,716 | 4179.0 | 351.8 | 0.24ms | 0.50ms | 13.30ms | 0.13ms | 0.20ms | 134.1MB |
-| Renderer tag filtering 10k x4 noop [CPU] | 10,000 | 1,498 | 374.4 | 134.0 | 2.67ms | 3.70ms | 51.50ms | 2.48ms | 2.90ms | 111.0MB |
-| Renderer tag filtering 10k x4 noop [GPU] | 10,000 | 16,137 | 4034.0 | 398.8 | 0.25ms | 1.10ms | 3.80ms | 0.15ms | 0.20ms | 176.0MB |
-| Population LOD size compensation 10k noop [CPU] | 5,048 | 951 | 237.6 | 172.7 | 4.21ms | 5.50ms | 6.70ms | 4.06ms | 4.70ms | 88.4MB |
-| Population LOD size compensation 10k noop [GPU] | 5,033 | 20,083 | 5019.4 | 798.3 | 0.20ms | 0.60ms | 2.00ms | 0.11ms | 0.20ms | 260.6MB |
-| SpriteRenderer 5k rendered [CPU] | 5,000 | 1,640 | 409.9 | 204.6 | 2.44ms | 3.40ms | 9.00ms | 2.31ms | 2.60ms | 257.9MB |
-| SpriteRenderer 5k rendered [GPU] | 5,000 | 9,792 | 2448.0 | 161.6 | 0.41ms | 2.10ms | 15.70ms | 0.09ms | 0.20ms | 114.6MB |
-| SpriteRenderer 10k rendered [CPU] | 10,000 | 737 | 184.1 | 113.5 | 5.43ms | 6.70ms | 17.20ms | 5.22ms | 5.80ms | 301.4MB |
-| SpriteRenderer 10k rendered [GPU] | 10,000 | 4,963 | 1240.7 | 224.2 | 0.81ms | 3.90ms | 9.80ms | 0.30ms | 0.70ms | 191.4MB |
-| SpriteRenderer 50k rendered [CPU] | 50,000 | 48 | 11.9 | 9.2 | 84.07ms | 109.20ms | 109.20ms | 83.16ms | 96.90ms | 422.7MB |
-| SpriteRenderer 50k rendered [GPU] | 50,000 | 2,308 | 576.9 | 52.7 | 1.73ms | 18.70ms | 21.10ms | 1.06ms | 1.90ms | 342.5MB |
-| MeshRenderer 10k rendered [CPU] | 10,000 | 1,111 | 277.8 | 217.8 | 3.60ms | 4.20ms | 5.60ms | 3.40ms | 3.70ms | 258.4MB |
-| MeshRenderer 10k rendered [GPU] | 10,000 | 1,393 | 348.1 | 149.6 | 2.87ms | 5.80ms | 9.00ms | 1.11ms | 2.70ms | 408.1MB |
-| TrailRenderer 2k rendered [CPU] | 2,000 | 3,827 | 956.5 | 638.3 | 1.05ms | 1.40ms | 3.30ms | 0.94ms | 1.10ms | 277.6MB |
-| TrailRenderer 2k rendered [GPU] | 2,000 | 7,112 | 1777.9 | 137.9 | 0.56ms | 3.80ms | 29.10ms | 0.13ms | 0.40ms | 243.2MB |
+| Baseline 10k simulation only [CPU] | 10,000 | 2,727 | 681.5 | 553.4 | 1.47ms | 1.70ms | 2.80ms | 1.33ms | 1.50ms | 77.9MB |
+| Baseline 10k simulation only [GPU] | 10,000 | 16,177 | 4044.1 | 361.2 | 0.25ms | 1.30ms | 12.50ms | 0.14ms | 0.20ms | 683.5MB |
+| Baseline 50k simulation only [CPU] | 50,000 | 348 | 86.9 | 65.0 | 11.50ms | 13.50ms | 17.00ms | 11.06ms | 11.90ms | 184.2MB |
+| Baseline 50k simulation only [GPU] | 50,000 | 3,042 | 760.4 | 62.5 | 1.32ms | 15.80ms | 17.30ms | 0.76ms | 0.90ms | 350.7MB |
+| Fused modules 10k simulation only [CPU] | 10,000 | 1,223 | 305.6 | 255.4 | 3.27ms | 3.80ms | 4.40ms | 3.10ms | 3.30ms | 215.5MB |
+| Fused modules 10k simulation only [GPU] | 10,000 | 14,812 | 3702.8 | 369.6 | 0.27ms | 1.20ms | 4.30ms | 0.16ms | 0.30ms | 457.5MB |
+| Heavy modules 10k [CPU] | 10,000 | 377 | 94.0 | 56.3 | 10.63ms | 16.80ms | 18.80ms | 10.42ms | 11.60ms | 247.1MB |
+| Heavy modules 10k [GPU] | 10,000 | 13,527 | 3381.7 | 355.3 | 0.30ms | 1.40ms | 4.80ms | 0.19ms | 0.30ms | 689.6MB |
+| Spatial kill zones 10k [CPU] | 9,634–9,871 | 915 | 228.6 | 188.7 | 4.37ms | 4.80ms | 6.40ms | 4.20ms | 4.50ms | 196.9MB |
+| Spatial kill zones 10k [GPU] | 9,666–9,902 | 10,079 | 2519.8 | 88.4 | 0.40ms | 5.90ms | 38.40ms | 0.17ms | 0.30ms | 747.4MB |
+| Typical VFX 5k sprite [CPU] | 5,000 | 613 | 153.0 | 87.9 | 6.53ms | 10.50ms | 12.80ms | 6.36ms | 7.30ms | 215.3MB |
+| Typical VFX 5k sprite [GPU] | 5,000 | 9,141 | 2282.6 | 260.2 | 0.44ms | 1.80ms | 10.60ms | 0.14ms | 0.20ms | 280.7MB |
+| Heavy modules 10k noise+forces [CPU] | 10,000 | 935 | 233.6 | 168.1 | 4.28ms | 5.40ms | 6.90ms | 4.13ms | 4.70ms | 213.9MB |
+| Spawn churn 2k/sec simulation only [CPU] | 2,002–10,000 | 3,032 | 757.9 | 296.1 | 1.32ms | 2.10ms | 23.00ms | 0.98ms | 1.80ms | 116.4MB |
+| Spawn churn 2k/sec simulation only [GPU] | 1,553–9,564 | 16,445 | 4111.0 | 397.1 | 0.24ms | 0.50ms | 10.60ms | 0.13ms | 0.20ms | 152.7MB |
+| Custom volume spawn churn 2k/sec [CPU] | 3,524–10,000 | 3,547 | 886.5 | 308.2 | 1.13ms | 1.90ms | 46.10ms | 1.01ms | 1.70ms | 152.9MB |
+| Custom volume spawn churn 2k/sec [GPU] | 1,569–9,572 | 18,115 | 4528.8 | 1586.7 | 0.22ms | 0.50ms | 1.70ms | 0.13ms | 0.20ms | 152.7MB |
+| Surface spawn churn 2k/sec [CPU] | 2,002–10,000 | 3,041 | 759.9 | 283.4 | 1.32ms | 2.60ms | 24.10ms | 0.95ms | 1.90ms | 189.5MB |
+| Surface spawn churn 2k/sec [GPU] | 1,542–9,550 | 16,831 | 4207.8 | 467.1 | 0.24ms | 0.50ms | 11.30ms | 0.13ms | 0.20ms | 116.1MB |
+| Renderer tag filtering 10k x4 noop [CPU] | 10,000 | 1,942 | 485.4 | 150.4 | 2.06ms | 2.50ms | 75.90ms | 1.88ms | 2.10ms | 217.9MB |
+| Renderer tag filtering 10k x4 noop [GPU] | 10,000 | 15,515 | 3878.8 | 341.9 | 0.26ms | 1.10ms | 10.40ms | 0.15ms | 0.20ms | 156.6MB |
+| Population LOD size compensation 10k noop [CPU] | 4,949 | 1,076 | 268.9 | 218.7 | 3.72ms | 4.30ms | 6.00ms | 3.61ms | 3.90ms | 100.5MB |
+| Population LOD size compensation 10k noop [GPU] | 4,962 | 19,055 | 4752.3 | 568.5 | 0.21ms | 0.60ms | 18.20ms | 0.11ms | 0.20ms | 237.1MB |
+| SpriteRenderer 5k rendered [CPU] | 5,000 | 1,886 | 471.3 | 258.9 | 2.12ms | 2.90ms | 8.30ms | 2.01ms | 2.20ms | 237.2MB |
+| SpriteRenderer 5k rendered [GPU] | 5,000 | 11,319 | 2829.6 | 604.1 | 0.35ms | 1.00ms | 3.20ms | 0.10ms | 0.20ms | 149.3MB |
+| SpriteRenderer 10k rendered [CPU] | 10,000 | 806 | 201.3 | 121.0 | 4.97ms | 5.90ms | 11.40ms | 4.76ms | 5.10ms | 336.3MB |
+| SpriteRenderer 10k rendered [GPU] | 10,000 | 4,961 | 1240.1 | 300.7 | 0.81ms | 3.20ms | 3.90ms | 0.31ms | 0.70ms | 129.5MB |
+| SpriteRenderer 50k rendered [CPU] | 50,000 | 77 | 19.2 | 17.0 | 51.97ms | 58.80ms | 58.80ms | 51.48ms | 55.00ms | 552.1MB |
+| SpriteRenderer 50k rendered [GPU] | 50,000 | 2,289 | 571.2 | 65.2 | 1.75ms | 14.80ms | 17.00ms | 1.22ms | 2.00ms | 347.8MB |
+| MeshRenderer 10k rendered [CPU] | 10,000 | 1,281 | 320.0 | 220.3 | 3.12ms | 4.30ms | 5.10ms | 2.92ms | 3.50ms | 581.4MB |
+| MeshRenderer 10k rendered [GPU] | 10,000 | 1,396 | 348.9 | 163.0 | 2.87ms | 5.70ms | 8.50ms | 1.12ms | 2.70ms | 413.5MB |
+| TrailRenderer 2k rendered [CPU] | 2,000 | 3,790 | 947.4 | 669.0 | 1.06ms | 1.40ms | 1.70ms | 0.92ms | 1.10ms | 600.3MB |
+| TrailRenderer 2k rendered [GPU] | 2,000 | 7,797 | 1949.3 | 141.4 | 0.51ms | 3.90ms | 29.10ms | 0.13ms | 0.30ms | 251.3MB |
 
 ## Running Benchmarks
 
@@ -1307,6 +1461,11 @@ Lifetime-module callbacks receive normalized particle age, from `0` to `1`. Emit
 instead receive normalized emission-cycle time. A callback is evaluated in its component’s context; it does not receive
 wall-clock seconds.
 
+To follow an authored curve, wrap its evaluation in a function, for example `(t) => curve.evaluate(t)`. To
+work in seconds, multiply `t` by the particle lifetime or system duration yourself. Seconds-based behavior
+that does not depend on age, such as a value that oscillates with simulation time, belongs in a custom
+module, which receives each step's `deltaTime`.
+
 | Form           | Example                       | Behavior                               |
 | -------------- | ----------------------------- | -------------------------------------- |
 | Static value   | `2`                           | Always returns the same value.         |
@@ -1431,7 +1590,9 @@ Updating attributes preserves identity, registration age, distance credit and bu
 A source remains alive until disposed or its owner is destroyed. Registration dispatches `spawn`; removal dispatches
 `death` exactly once and immediately stops continuous emission. Repeated disposal is safe. Removal releases continuous
 emitter context state; already created child particles and captured event runs finish normally. Ordinary particle
-clearing does not remove externally registered sources; explicit removal or system destruction does.
+clearing does not remove externally registered sources; explicit removal or system destruction does. Bursts from a
+source do not end it. For one particle per application record, without a source to manage, use
+[`emitRecords`](https://rzmps.rzmay.com/docs/guides/application-integration.html#particles-from-application-records).
 
 `age` is source age in seconds; `realtime` expresses the same age in milliseconds. By default it advances
 with parent simulation time, respecting pause and simulation speed. `lifetime` defaults to Infinity; `time`
@@ -2416,8 +2577,9 @@ variants as well as transfer/pressure programs. Preparation on a populated syste
 state, the simulation clock and the event-frame sequence; reset/reprepare uses the replacement bindings.
 
 Preparation is optional: normal updates can still build resources lazily. It does not promise
-that every renderer, material, or population-dependent kernel is compiled. CPU/WebGL systems
-should use their normal lifecycle instead of calling this WebGPU preparation method.
+that every renderer, material, or population-dependent kernel is compiled. With a `WebGLRenderer`,
+`prepare` compiles renderer materials and uploads loaded textures instead; see
+[preparing before the first frame](https://rzmps.rzmay.com/docs/guides/application-integration.html#preparing-before-the-first-frame).
 
 ### Particle capacity growth
 
@@ -3235,6 +3397,7 @@ Apply individual features to an existing particle system.
 - [Surface Attachment and Liquid Foam](https://rzmps.rzmay.com/docs/guides/surface-attachment.html)
 - [Material Copying and Compositing](https://rzmps.rzmay.com/docs/guides/material-copying.html)
 - [Particle Spatial Acceleration](https://rzmps.rzmay.com/docs/guides/particle-octree.html)
+- [Integrating With Applications](https://rzmps.rzmay.com/docs/guides/application-integration.html)
 
 ## Project Guides
 
@@ -4394,6 +4557,27 @@ const module = new Module(() => {}, {
   },
 });
 ```
+
+## Analytic volumes
+
+Mesh volumes answer containment and feather distance with ray casts and closest-point queries. For a
+sphere, box or capsule, an analytic signed distance is exact and cheaper on both backends. Spread a
+`SpatialShape` into any effect's options:
+
+```ts
+const field = new ParticleForceField({ ...SpatialShape.Capsule(0.5, 2), feather: 0.25 });
+```
+
+A signed distance is evaluated in the effect's local space, after its position, rotation and scale: it is
+negative inside, zero on the surface and positive outside. `feather` is measured with the same local
+distance, so a scaled effect scales its feather too. For a custom volume, supply `signedDistance` and its
+TSL equivalent `signedDistanceGPU`; GPU simulation needs both.
+
+The inclusion rule is chosen in this order: a custom `test` decides inclusion outright, then
+`signedDistance`, then `geometry`. Geometry supplied alongside a signed distance only provides bounds and
+helper visualization; `SpatialShape` includes a low-resolution mesh for that purpose and never builds a
+BVH. `bounds` overrides the geometry bounds used for culling. A signed distance with neither geometry nor
+bounds is unbounded and never culled.
 
 ## Sampling ordinary effects
 

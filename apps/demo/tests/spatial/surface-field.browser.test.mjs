@@ -25,6 +25,9 @@ try {
     if (!name.startsWith('inverted')) assert(stats.max < 0.25, `${name} max strength error ${stats.max}`);
     assert(stats.disagreements < 0.01, `${name} inside disagreement ${stats.disagreements}`);
   }
+  for (const [name, stats] of Object.entries(result.falloff)) {
+    assert(stats.max < 1e-3, `${name} falloff CPU/GPU difference ${stats.max}`);
+  }
   // Samples reach a full unit beyond the geometry; the previous nearest-cell field averaged about twice this.
   assert(result.boid.mean < 0.12, `boid surface point mean error ${result.boid.mean}`);
   assert(result.boid.insideErrors < 0.01, `boid inside disagreement ${result.boid.insideErrors}`);

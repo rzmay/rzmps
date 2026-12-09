@@ -109,7 +109,7 @@ interface LiquidSurfaceOptions extends SurfaceKernelOptions {
 }
 
 // Binary corner numbering: x + 2*y + 4*z. Each primal edge belongs to its lower corner.
-const corners = Array.from({ length: 8 }, (_, i) => [i & 1, (i >> 1) & 1, (i >> 2) & 1]);
+const corners = /* @__PURE__ */ Array.from({ length: 8 }, (_, i) => [i & 1, (i >> 1) & 1, (i >> 2) & 1]);
 
 /** GPU-only particle field reconstruction with replaceable surface extraction. @internal */
 export default class LiquidSurface {

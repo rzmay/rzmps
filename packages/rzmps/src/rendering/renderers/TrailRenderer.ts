@@ -108,32 +108,36 @@ type RenderPoint = {
   particleId: string;
 }
 
+const TrailTextureStretch = {
+  /** Preserve the coordinates produced by textureMode. */
+  Linear: (x: number): number => x,
+
+  /** Hold the texture's center slice over the body, mapping its two halves onto world-space end caps.
+   * Caps are limited to half the trail length, so short trails map the full texture continuously.
+   * Zero samples the center slice everywhere. Uses worldX rather than the texture mode's U.
+   */
+  CapLength(capLength: number): TrailTextureStretch {
+    const length = Number.isNaN(capLength) ? 0 : Math.max(0, capLength);
+    const stretch: TrailTextureStretch = (_x, worldX, trailLength) => {
+      const cap = Math.min(length, trailLength * 0.5);
+      if (cap <= 0) return 0.5;
+      if (worldX < cap) return 0.5 * worldX / cap;
+      if (worldX > trailLength - cap) return 1 - 0.5 * (trailLength - worldX) / cap;
+      return 0.5;
+    };
+
+    // Preserve the factory argument when exporting demo code instead of serializing a closed-over variable.
+    stretch.toString = () => `TrailRenderer.TextureStretch.CapLength(${length})`;
+    return stretch;
+  },
+};
+
 /** Builds particle trails or ribbons; trail lifetime and vertex spacing control persistence and geometry costs. */
 class TrailRenderer extends Renderer {
   /** Reusable longitudinal UV mappings, independent of the material and rendering backend. */
-  static readonly TextureStretch = {
-    /** Preserve the coordinates produced by textureMode. */
-    Linear: (x: number): number => x,
-
-    /** Hold the texture's center slice over the body, mapping its two halves onto world-space end caps.
-     * Caps are limited to half the trail length, so short trails map the full texture continuously.
-     * Zero samples the center slice everywhere. Uses worldX rather than the texture mode's U.
-     */
-    CapLength(capLength: number): TrailTextureStretch {
-      const length = Number.isNaN(capLength) ? 0 : Math.max(0, capLength);
-      const stretch: TrailTextureStretch = (_x, worldX, trailLength) => {
-        const cap = Math.min(length, trailLength * 0.5);
-        if (cap <= 0) return 0.5;
-        if (worldX < cap) return 0.5 * worldX / cap;
-        if (worldX > trailLength - cap) return 1 - 0.5 * (trailLength - worldX) / cap;
-        return 0.5;
-      };
-
-      // Preserve the factory argument when exporting demo code instead of serializing a closed-over variable.
-      stretch.toString = () => `TrailRenderer.TextureStretch.CapLength(${length})`;
-      return stretch;
-    },
-  };
+  static get TextureStretch() {
+    return TrailTextureStretch;
+  }
 
   /**
    * Selects a zero-based ribbon using stable particle identity, independent of population ordering/deaths.
@@ -283,7 +287,9 @@ class TrailRenderer extends Renderer {
   ) {
     super(options);
 
-    const textureLoader = new THREE.TextureLoader();
+    // Textures loaded from URLs and the default material belong to this renderer; supplied ones do not.
+    const loader = new THREE.TextureLoader();
+    const textureLoader = { load: (url: string) => this.own(loader.load(url)) };
     if (options.texture) {
       this.texture = typeof options.texture === 'string' ? textureLoader.load(options.texture) : options.texture;
     } else {
@@ -316,7 +322,7 @@ class TrailRenderer extends Renderer {
     this.geometry = new THREE.BufferGeometry();
     this.setEmptyGeometry();
 
-    this.material = options.material ?? new THREE.MeshStandardMaterial({
+    this.material = options.material ?? this.own(new THREE.MeshStandardMaterial({
       map: this.texture,
       vertexColors: true,
       side: THREE.DoubleSide,
@@ -324,7 +330,7 @@ class TrailRenderer extends Renderer {
       depthWrite: false,
 
       ...options.materialOptions,
-    });
+    }));
     // Explicit renderer textures also apply to supplied map-capable materials.
     if (options.texture && options.material) {
       const materials = Array.isArray(this.material) ? this.material : [this.material];
@@ -427,11 +433,19 @@ class TrailRenderer extends Renderer {
     }
   }
 
+  private readonly ownedResources: { dispose(): void }[] = [];
+  private own<T extends { dispose(): void }>(resource: T): T {
+    this.ownedResources.push(resource);
+    return resource;
+  }
+
   destroy(): void {
     super.reset();
     this.cancelGPUSelectiveReadback();
     this.restoreMaterialEnvironment();
     this.geometry.dispose();
+    this.ownedResources.forEach(resource => resource.dispose());
+    this.ownedResources.length = 0;
 
     this.trails.clear();
 

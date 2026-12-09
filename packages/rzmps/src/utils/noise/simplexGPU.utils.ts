@@ -51,6 +51,6 @@ export function createSimplexGPU(hash: LatticeHash, suffix: string) {
   return { noise3, noise4 };
 }
 
-const simplex = createSimplexGPU(latticeHashGPU, 'pcg');
+const simplex = /* @__PURE__ */ createSimplexGPU(latticeHashGPU, 'pcg');
 export const simplex3GPU = simplex.noise3;
 export const simplex4GPU = simplex.noise4;

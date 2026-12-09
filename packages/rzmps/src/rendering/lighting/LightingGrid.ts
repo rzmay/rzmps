@@ -83,10 +83,12 @@ interface SourceRecord {
   minimum: ReturnType<typeof uniform<'vec3'>>; maximum: ReturnType<typeof uniform<'vec3'>>;
 }
 
+// Module state rather than a static field, so unused classes can be removed by bundlers.
+let nextLightingGridId = 0;
+
 /** Renderer-side directional radiance/transmittance cascades. No gas simulation resources are owned here. */
 export default class LightingGrid {
-  private static nextId = 0;
-  readonly id = LightingGrid.nextId++;
+  readonly id = nextLightingGridId++;
   readonly bounds = new THREE.Box3();
   readonly benchmarks = new Benchmarks();
   levels!: number;
