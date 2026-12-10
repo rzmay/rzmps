@@ -202,6 +202,7 @@ export { default as SpatialEffectCollection } from './spatial/effects/SpatialEff
 export { default as GasAffector } from './spatial/effects/GasAffector';
 export type { GasAffectorOptions, GasCellGPU, GasModifier } from './spatial/effects/GasAffector';
 export { default as SpatialEffectHelper } from './spatial/effects/SpatialEffectHelper';
+export type { SpatialEffectHelperOptions } from './spatial/effects/SpatialEffectHelper';
 export { default as KillZone } from './spatial/effects/KillZone';
 export type { KillZoneOptions } from './spatial/effects/KillZone';
 export { default as Collision } from './modules/Collision';

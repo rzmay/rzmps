@@ -372,6 +372,16 @@ export default abstract class Renderer extends EventReceiver {
   }
 
   /**
+   * The GPU counterpart of {@link recordSkippedStep}, called after a GPU step whose render is skipped.
+   * Particles stay on the GPU; renderers that record history gather what they need now and read it later.
+   * @internal
+   */
+  recordSkippedStepGPU(system: ParticleSystem, deltaTime: number): void {
+    void system;
+    void deltaTime;
+  }
+
+  /**
    * @internal Shows the objects and materials this component draws with `renderer`, as the first draw would,
    * so WebGL preparation compiles the right programs. Components with a single object set need nothing.
    */
@@ -757,7 +767,7 @@ export default abstract class Renderer extends EventReceiver {
     const selected = Boolean(this.conditionGPU ?? this.condition?.gpu);
     const readback = selected
       ? this._gpuSelection.readback().then(particles => particles.map(particle => ({ valid: true, particle })))
-      : system.selectiveReadback(Math.min(buffers.count, limit), fields);
+      : system.selectiveReadback(Math.min(buffers.count, limit), fields, buffers);
     void readback
       .then(async results => {
         if (sequence !== this._gpuReadbackSequence || system.paused) return;

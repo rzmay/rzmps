@@ -234,7 +234,6 @@ abstract class FluidSimulation extends Module {
   private boundsReadPending = false;
   protected boundsGeneration = 0;
   protected pendingBounds?: { grid: ParticleSpatialGrid; bounds: THREE.Box3 };
-  private compactBoundsReadCount = 0;
   private readonly colliderAtlas = new FluidColliderAtlas();
   private solidNode?: ComputeNode;
   private solidFreshNode?: ComputeNode;

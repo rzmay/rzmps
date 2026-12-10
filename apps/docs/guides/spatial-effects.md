@@ -68,6 +68,13 @@ helper visualization; `SpatialShape` includes a low-resolution mesh for that pur
 BVH. `bounds` overrides the geometry bounds used for culling. A signed distance with neither geometry nor
 bounds is unbounded and never culled.
 
+`SpatialEffectHelper` draws a signed-distance volume without geometry by sampling it on a grid and meshing
+the surface, with the feather drawn at the feather distance. It samples within the effect's `bounds`, the
+helper's `bounds` option, or a box it finds by tracing outward from the effect's origin, which must then lie
+inside the volume. Raise the `resolution` option for finer detail. The sample is reused when the effect
+moves; assign a new `signedDistance` function to redraw after changing values the function captures. A
+custom `test` depends on the particle and system, so the helper cannot draw it.
+
 ## Sampling ordinary effects
 
 `effect.sampleDeltas(position, partialState, dt, system)` reuses a scratch particle and delta objects.

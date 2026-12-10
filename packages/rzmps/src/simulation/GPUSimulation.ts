@@ -57,7 +57,7 @@ import {
   createGPUParticleRenderBufferState,
   type GPUParticleBufferState,
   type GPUParticleLike,
-  type GPUParticleRenderBufferState,
+  GPUParticleRenderBufferState,
   type GPUParticleUpdateContext,
 } from '../simulation/gpu/Particle';
 import {
@@ -625,7 +625,13 @@ export default class GPUSimulation {
       cpuMirrorUpdate = this._gpuBuffers.readback(sceneRenderer, readbackParticles);
     }
 
-    if (this.execution.skipRender()) return;
+    if (this.execution.skipRender()) {
+      // Like CPU skipped steps, renderers that keep per-step history record this step without drawing.
+      this.system.renderers.forEach(renderer => {
+        if (renderer.supportsGPUInput) renderer.recordSkippedStepGPU(this.system, this.execution.deltaTime());
+      });
+      return;
+    }
 
     const cpuInputRenderers = this.system.renderers.filter(renderer => !renderer.supportsGPUInput);
     const gpuInputRenderers = this.system.renderers.filter(renderer => renderer.supportsGPUInput);
@@ -2943,11 +2949,19 @@ export default class GPUSimulation {
   public async selectiveReadback(
     limit = Number.POSITIVE_INFINITY,
     fields?: readonly GPUParticleReadbackField[],
+    renderBuffers?: GPUParticleBufferState | GPUParticleRenderBufferState,
   ): Promise<GPUSelectiveReadbackResult[]> {
-    return this._readbackGPUParticles(this._createReadbackRequests(limit, fields));
+    return this._readbackGPUParticles(this._createReadbackRequests(limit, fields), renderBuffers);
   }
 
-  async _readbackGPUParticles(requests: GPUSelectiveReadbackRequest[]): Promise<GPUSelectiveReadbackResult[]> {
+  /**
+   * Identity and liveness always come from persistent storage. Render output holds the
+   * transient and render-modified values per slot, so drawn fields are read from it when given.
+   */
+  async _readbackGPUParticles(
+    requests: GPUSelectiveReadbackRequest[],
+    renderBuffers?: GPUParticleBufferState | GPUParticleRenderBufferState,
+  ): Promise<GPUSelectiveReadbackResult[]> {
     if (!this._gpuBuffers || requests.length === 0) return [];
 
     const renderer = this.system.sceneRenderer;
@@ -2980,7 +2994,9 @@ export default class GPUSimulation {
     slot.pending = true;
     try {
       slot.state.setRequests(requests);
-      slot.state.gather(renderer, this._gpuBuffers);
+      const values = renderBuffers instanceof GPUParticleRenderBufferState
+        && renderBuffers.count >= this._gpuBuffers.count ? renderBuffers : undefined;
+      slot.state.gather(renderer, this._gpuBuffers, values);
       const results = await slot.state.readback(renderer);
       if (lifecycleGeneration !== this._gpuLifecycleGeneration) return [];
       results.forEach(result => {
@@ -3003,6 +3019,56 @@ export default class GPUSimulation {
       throw error;
     } finally {
       slot.pending = false;
+    }
+  }
+
+  /**
+   * @internal Gathers every live particle into a caller-owned state now, so a later
+   * {@link _readGatheredGPUParticles} reports this step even after the simulation advances. Returns the
+   * state to use, which replaces `state` when it is too small, or undefined when there is nothing to gather.
+   */
+  _gatherGPUParticles(
+    state: GPUSelectiveReadbackState | undefined,
+    fields: readonly GPUParticleReadbackField[],
+  ): GPUSelectiveReadbackState | undefined {
+    const renderer = this.system.sceneRenderer;
+    const requests = this._createReadbackRequests(Number.POSITIVE_INFINITY, fields);
+    if (!this._gpuBuffers || !isWebGPURenderer(renderer) || requests.length === 0) return undefined;
+    let target = state;
+    if (!target || target.capacity < requests.length) {
+      target?.dispose(renderer);
+      target = new GPUSelectiveReadbackState(requests.length);
+    }
+    target.setRequests(requests);
+    target.gather(renderer, this._gpuBuffers);
+    return target;
+  }
+
+  /** @internal Reads a state filled by {@link _gatherGPUParticles}; empty if the simulation was reset since. */
+  async _readGatheredGPUParticles(
+    state: GPUSelectiveReadbackState,
+    lifecycleGeneration: number,
+  ): Promise<GPUSelectiveReadbackResult[]> {
+    const renderer = this.system.sceneRenderer;
+    if (lifecycleGeneration !== this._gpuLifecycleGeneration || state.readbackByteLength === 0) return [];
+    if (!isWebGPURenderer(renderer) || typeof renderer.getArrayBufferAsync !== 'function') return [];
+    try {
+      const results = await state.readback(renderer);
+      if (lifecycleGeneration !== this._gpuLifecycleGeneration) return [];
+      results.forEach(result => {
+        result.particle.setEventOwner(this.system);
+        result.particle.tags = this._getGPUTagsFromMask(result.tagMask);
+      });
+      this._gpuSelectiveReadbackBytes += state.readbackByteLength;
+      return results;
+    } catch (error) {
+      if (
+        lifecycleGeneration !== this._gpuLifecycleGeneration ||
+        this.system.destroyed ||
+        (error as { name?: unknown })?.name === 'AbortError'
+      )
+        return [];
+      throw error;
     }
   }
 

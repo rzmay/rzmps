@@ -258,7 +258,12 @@ class ParticleForceField extends SpatialEffect {
   private readonly _scratch = new THREE.Vector3();
   private readonly _localPosition = new THREE.Vector3();
   private readonly _worldQuaternion = new THREE.Quaternion();
+  /**
+   * Volume geometry; a unit sphere when none was supplied. A field defined only by `signedDistance` has no
+   * geometry, and this returns undefined so bounds and GPU batching do not treat it as a sphere.
+   */
   override get geometry(): THREE.BufferGeometry {
+    if (!super.geometry && this.signedDistance) return undefined as unknown as THREE.BufferGeometry;
     return super.geometry ?? new THREE.SphereGeometry();
   }
 

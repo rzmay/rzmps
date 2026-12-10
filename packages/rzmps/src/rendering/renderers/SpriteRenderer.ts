@@ -4,7 +4,7 @@ import prepareTaggedSelection, { type TaggedSelection } from '../../core/tags/pr
 import selectByTags from '../../core/tags/selectByTags';
 import selectByTagsGPU from '../../core/tags/selectByTagsGPU';
 import type { TaggedValue } from '../../types/taggedValue.types';
-import { rotateXYZ, transformDirectionGPU, transformDirectionMatrixGPU } from '../../simulation/gpu/transforms.utils';
+import { rotateXYZ, transformDirectionGPU } from '../../simulation/gpu/transforms.utils';
 import * as THREE from 'three';
 import type { Node } from 'three/webgpu';
 import Renderer, { type RendererOptions } from '../../core/Renderer';
@@ -200,6 +200,9 @@ class SpriteRenderer extends Renderer {
   private readonly webgpuGeometry: THREE.PlaneGeometry;
   private readonly webgpuMesh: THREE.InstancedMesh;
   private readonly gpuCameraZoom = uniform(1, 'float');
+  // Inverse world rotation of the sprite mesh, refreshed each render: billboards face the camera in world space
+  // while their quads are drawn in the mesh's frame, which follows any rotation of its parents.
+  private readonly gpuWorldToMeshRotation = uniform(new THREE.Matrix4());
   private readonly webgpuDepthPlaceholder = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   private webgpuSpriteDataAttribute: THREE.InstancedBufferAttribute;
   private webgpuCapacity = 10000;
@@ -209,6 +212,8 @@ class SpriteRenderer extends Renderer {
   private readonly matrix = new THREE.Matrix4();
   private readonly quaternion = new THREE.Quaternion();
   private readonly cameraQuaternion = new THREE.Quaternion();
+  private readonly meshRotationInverse = new THREE.Quaternion();
+  private readonly rotationMatrix = new THREE.Matrix4();
   private readonly rollQuaternion = new THREE.Quaternion();
   private readonly rollAxis = new THREE.Vector3(0, 0, 1);
   private readonly euler = new THREE.Euler();
@@ -356,6 +361,7 @@ class SpriteRenderer extends Renderer {
 
     this.webgpuMesh.onBeforeRender = renderer => {
       this.setActiveRenderer(renderer);
+      this.gpuWorldToMeshRotation.value.extractRotation(this.webgpuMesh.matrixWorld).invert();
     };
   }
 
@@ -757,6 +763,13 @@ class SpriteRenderer extends Renderer {
     } else {
       this.cameraQuaternion.identity();
     }
+    // Instance matrices are in the mesh's frame; express the camera's world orientation there, so billboards
+    // still face the camera under a rotated parent.
+    this.webgpuMesh.updateWorldMatrix(true, false);
+    this.meshRotationInverse
+      .setFromRotationMatrix(this.rotationMatrix.extractRotation(this.webgpuMesh.matrixWorld))
+      .invert();
+    this.cameraQuaternion.premultiply(this.meshRotationInverse);
 
     for (let index = 0; index < count; index += 1) {
       const particle = particles[index];
@@ -893,13 +906,8 @@ class SpriteRenderer extends Renderer {
       localQuad.x.mul(sinAngle).add(localQuad.y.mul(cosAngle)),
       localQuad.z,
     );
-    const worldToSystemRotation = new THREE.Matrix4();
-    if (system.simulationSpace !== 'world') {
-      system.updateWorldMatrix(true, false);
-      worldToSystemRotation.extractRotation(system.getSimulationToWorldMatrix()).invert();
-    }
     const orientedQuad = this.billboard
-      ? transformDirectionMatrixGPU(transformDirectionGPU(rolledQuad, cameraWorldMatrix), worldToSystemRotation)
+      ? this.gpuWorldToMeshRotation.mul(vec4(transformDirectionGPU(rolledQuad, cameraWorldMatrix), 0)).xyz
       : rotateXYZ(localQuad, particle.rotation);
 
     return orientedQuad.add(particle.position) as Node<'vec3'>;

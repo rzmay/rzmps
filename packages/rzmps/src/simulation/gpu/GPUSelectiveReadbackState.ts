@@ -7,6 +7,8 @@ import {
   destroyGPUStorageAttribute,
   type GPUParticleBufferState,
   type GPUParticleLike,
+  type GPUParticleRenderBufferState,
+  type GPUParticleRenderContext,
   type GPUParticleScalarField,
   type GPUParticleVectorField,
 } from './Particle';
@@ -47,6 +49,12 @@ const READBACK_FIELDS: readonly GPUParticleReadbackField[] = [
   'distortionStrength', 'lifetime', 'time', 'realtime', 'materialCopy', 'materialCopyU', 'materialCopyV',
 ];
 
+/** Fields the render-output layout stores unchanged. Velocity is stored premultiplied by speed. */
+const RENDER_FIELDS = new Set<GPUParticleReadbackField>([
+  'position', 'rotation', 'scale', 'color', 'alpha', 'distortionStrength', 'realtime', 'time',
+  'materialCopy', 'materialCopyU', 'materialCopyV',
+]);
+
 const VECTOR_FIELDS = new Set<GPUParticleReadbackField>([
   'position', 'orbitCenter', 'rotation', 'scale', 'velocity',
   'angularVelocity', 'scalarVelocity', 'acceleration', 'angularAcceleration',
@@ -70,6 +78,8 @@ export class GPUSelectiveReadbackState {
   private fieldSignature = this.fields.join('|');
   private computeNode?: ComputeNode;
   private sourceVersion = -1;
+  private values?: GPUParticleRenderBufferState;
+  private valuesVersion = -1;
 
   constructor(capacity: number) {
     this.capacity = Math.max(1, Math.ceil(capacity));
@@ -129,11 +139,12 @@ export class GPUSelectiveReadbackState {
   gather(
     renderer: GPUStorageBufferRenderer & { compute?: (node: ComputeNode) => void },
     source: GPUParticleBufferState,
+    values?: GPUParticleRenderBufferState,
   ): void {
     if (!renderer.compute) throw new Error('GPU selective readback requires a renderer with compute support.');
     if (this.requests.length <= 0) return;
     this.initialize(renderer);
-    renderer.compute(this.getComputeNode(source));
+    renderer.compute(this.getComputeNode(source, values));
   }
 
   async readback(renderer: GPUReadbackRenderer): Promise<GPUSelectiveReadbackResult[]> {
@@ -185,8 +196,11 @@ export class GPUSelectiveReadbackState {
     destroyGPUStorageAttribute(renderer, this.outputStateAttribute);
   }
 
-  private getComputeNode(source: GPUParticleBufferState): ComputeNode {
-    if (this.computeNode && this.sourceVersion === source.version) return this.computeNode;
+  private getComputeNode(source: GPUParticleBufferState, values?: GPUParticleRenderBufferState): ComputeNode {
+    if (
+      this.computeNode && this.sourceVersion === source.version &&
+      this.values === values && this.valuesVersion === (values?.version ?? -1)
+    ) return this.computeNode;
 
     const requests = storage(this.requestAttribute, 'uvec4', this.capacity) as PackedUintStorage;
     const output = storage(
@@ -206,6 +220,7 @@ export class GPUSelectiveReadbackState {
 
       If(enabled.and(slot.lessThan(uint(source.count))), () => {
         const particle = source.storage.createParticle(slot, true);
+        const rendered = values?.storage.createParticle(slot);
         If(generation.equal(uint(0)).or(particle.generation.equal(generation)), () => {
           states.element(instanceIndex).assign(uvec4(
             particle.alive,
@@ -215,12 +230,14 @@ export class GPUSelectiveReadbackState {
           ));
           this.fields.forEach((field, fieldIndex) => {
             output.element(instanceIndex.mul(fieldCount).add(fieldIndex))
-              .assign(this.getFieldNode(particle, field));
+              .assign(this.getFieldNode(rendered && RENDER_FIELDS.has(field) ? rendered : particle, field));
           });
         }).Else(() => this.writeInvalid(output, states, generation, fieldCount));
       }).Else(() => this.writeInvalid(output, states, generation, fieldCount));
     })().compute(this.capacity);
     this.sourceVersion = source.version;
+    this.values = values;
+    this.valuesVersion = values?.version ?? -1;
     return this.computeNode;
   }
 
@@ -237,10 +254,10 @@ export class GPUSelectiveReadbackState {
   }
 
   private getFieldNode(
-    particle: GPUParticleLike,
+    particle: GPUParticleLike | GPUParticleRenderContext,
     field: GPUParticleReadbackField,
   ): Node<'vec4'> {
-    const value = particle[field];
+    const value = (particle as GPUParticleLike)[field];
     if (field.startsWith('materialCopy')) return (value as Node<'vec4'> | undefined) ?? vec4(0);
     return VECTOR_FIELDS.has(field)
       ? vec4(value as Node<'vec3'>, 0)

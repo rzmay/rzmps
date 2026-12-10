@@ -97,6 +97,11 @@ With a `WebGPURenderer` it prepares GPU simulation programs, module resources an
 uploads textures whose images have loaded. The camera selects WebGL program variants and defaults to the
 scene camera of the last update.
 
+A system that updates before it is first rendered, or before `prepare`, does not yet know which renderer
+will draw it, so that first render shows no particles; the next render does, without another update. When
+particles must appear in the very first frame, call `prepare(renderer, camera)` before the first update, or
+render once before advancing.
+
 Preparation does not load assets. A renderer given a texture URL starts loading it when constructed, and
 that image may still be in flight during `prepare`. To have textures ready, load them first and pass the
 loaded textures:

@@ -198,6 +198,7 @@ Look up constructor options, dynamic values, enums, callbacks, and data contract
 - [ScaleByDepthOptions](Supporting-Types/interfaces/ScaleByDepthOptions.md)
 - [ScaleBySpeedOptions](Supporting-Types/interfaces/ScaleBySpeedOptions.md)
 - [ScaleOverLifetimeOptions](Supporting-Types/interfaces/ScaleOverLifetimeOptions.md)
+- [SpatialEffectHelperOptions](interfaces/SpatialEffectHelperOptions.md)
 - [SpatialEffectOptions](interfaces/SpatialEffectOptions.md)
 - [SpatialGridOptions](interfaces/SpatialGridOptions.md)
 - [SpeedByDepthOptions](Supporting-Types/interfaces/SpeedByDepthOptions.md)

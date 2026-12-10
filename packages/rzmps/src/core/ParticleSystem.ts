@@ -48,6 +48,7 @@ import {
   resetInitializationAttributesGPU,
   type GPUParticleBufferState,
   type GPUParticleLike,
+  type GPUParticleRenderBufferState,
 } from '../simulation/gpu/Particle';
 import {
   type GPUParticleReadbackField,
@@ -172,10 +173,21 @@ class ParticleSystem<Data = any> extends THREE.Object3D {
     this._contextCaptureDummy.onBeforeRender = (renderer, scene, camera) => {
       if (LiveCubemap.isLiveCubemapCamera(camera)) return;
 
+      // Output built before the renderer or camera was known (an update before the first render, or a new
+      // renderer) shows no backend's objects. This render's draw list is already fixed, so select them for
+      // the next render. WebGPU instances also need the camera and are resolved at draw time, so rebuild them
+      // now; WebGL output is already built, and replacing its attributes mid-render would leave its vertex
+      // bindings without buffers.
+      const stale = renderer !== this._renderer || !this._camera;
       this._renderer = renderer;
       this._scene = scene;
       this._camera = camera;
       camera.getWorldQuaternion(this._sceneCameraQuaternion);
+      if (stale && this.particles.length > 0 && !this._destroyed) {
+        const backend = renderer as unknown as THREE.WebGLRenderer | WebGPURenderer;
+        this.renderers.forEach(component => component.selectRenderBackend(backend));
+        if (ParticleSystem.isWebGPURenderer(backend) && !this.isGPUProcessingActive) this.updateRenderers(false);
+      }
     };
 
     // Cleanup on remove from scene. Anything done here should not be permanent.
@@ -1053,8 +1065,6 @@ class ParticleSystem<Data = any> extends THREE.Object3D {
   private readonly _particleBoundsSize = new THREE.Vector3(1, 1, 1);
   private readonly _spatialEffectTravelBounds = new THREE.Box3();
   private readonly _spatialEffectBoundsInverse = new THREE.Matrix4();
-  private readonly _directionNormalMatrix = new THREE.Matrix3();
-  private readonly _inverseWorldMatrix = new THREE.Matrix4();
   private _cpuSubSystemFrameActive = false;
 
   // ---------------------------------------------------------------------------
@@ -1126,7 +1136,9 @@ class ParticleSystem<Data = any> extends THREE.Object3D {
   /**
    * Refresh renderer configuration against the last particle/field state, without advancing time.
    * Rebuilds affected renderer pipelines as needed. Paused display updates call this automatically.
-   * Does not rerun simulation or transient modules, emit particles, or perform a scene render.
+   * Does not rerun simulation or transient modules, emit particles, or perform a scene render. Before the
+   * system's first render or {@link prepare}, the drawing backend is unknown, and output appears from the
+   * render after the first.
    */
   public updateRenderers(children = true): void {
     if (this._destroyed) return;
@@ -1529,12 +1541,16 @@ class ParticleSystem<Data = any> extends THREE.Object3D {
    * Results are shared within a simulation step. Optional tags conservatively select emitters.
    * Movement-driven emission, event subsystems and opaque TSL values may require later growth.
    */
-  /** Reads selected fields from GPU particles. */
+  /**
+   * Reads selected fields from GPU particles. Pass the render buffers a renderer received as
+   * `renderBuffers` to read the values it draws, including transient and render modifiers.
+   */
   public selectiveReadback(
     limit = Number.POSITIVE_INFINITY,
     fields?: readonly GPUParticleReadbackField[],
+    renderBuffers?: GPUParticleBufferState | GPUParticleRenderBufferState,
   ): Promise<GPUSelectiveReadbackResult[]> {
-    return this.gpuSimulation.selectiveReadback(limit, fields);
+    return this.gpuSimulation.selectiveReadback(limit, fields, renderBuffers);
   }
 
   public estimateParticleCount(tags?: readonly Tag[]): number {
@@ -1608,27 +1624,6 @@ class ParticleSystem<Data = any> extends THREE.Object3D {
       if (fromGPUEvent && subSystem.gpuSimulation._canUpdateAsGPUSubSystem(this, options)) return;
       subSystem.emitters.forEach(emitter => emitter.clearContext(particle.id, subSystem));
     });
-  }
-
-  private _compactExpiredParticles(): void {
-    const particles = this.particles;
-    const originalLength = particles.length;
-    let writeIndex = 0;
-
-    for (let readIndex = 0; readIndex < originalLength; readIndex += 1) {
-      const particle = particles[readIndex];
-
-      if (!particle.alive || particle.realtime > particle.lifetime * 1000) {
-        particle.alive = false;
-        this._notifyParticleDeath(particle);
-        continue;
-      }
-
-      particles[writeIndex] = particle;
-      writeIndex += 1;
-    }
-
-    particles.length = writeIndex;
   }
 
   private _getSpatialEffects(): SpatialEffect[] {
@@ -2796,10 +2791,6 @@ class ParticleSystem<Data = any> extends THREE.Object3D {
     }
 
     return parent ?? undefined;
-  }
-
-  private localDirectionToWorld(vector: THREE.Vector3): void {
-    vector.applyMatrix3(this._directionNormalMatrix.getNormalMatrix(this.getSimulationToWorldMatrix()));
   }
 
   // Require a compute-capable WebGPU backend before using storage buffers.

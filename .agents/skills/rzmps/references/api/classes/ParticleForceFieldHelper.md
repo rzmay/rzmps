@@ -21,7 +21,11 @@ Visualization of a force field volume and force direction; dispose it separately
 ### Constructor
 
 ```ts
-new ParticleForceFieldHelper(forceField, color?): ParticleForceFieldHelper;
+new ParticleForceFieldHelper(
+   forceField,
+   color?,
+   options?
+): ParticleForceFieldHelper;
 ```
 
 #### Parameters
@@ -33,6 +37,10 @@ new ParticleForceFieldHelper(forceField, color?): ParticleForceFieldHelper;
 ##### color?
 
 `ColorRepresentation` = `0xffff00`
+
+##### options?
+
+`Partial`\<[`SpatialEffectHelperOptions`](../interfaces/SpatialEffectHelperOptions.md)\> = `{}`
 
 #### Returns
 
@@ -65,6 +73,20 @@ color: Color;
 ```ts
 forceField: ParticleForceField;
 ```
+
+***
+
+<a id="options"></a>
+
+### options
+
+```ts
+readonly options: Partial<SpatialEffectHelperOptions>;
+```
+
+#### Inherited from
+
+[`SpatialEffectHelper`](SpatialEffectHelper.md).[`options`](SpatialEffectHelper.md#options)
 
 ***
 

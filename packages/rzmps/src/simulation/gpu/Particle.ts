@@ -260,10 +260,7 @@ export class GPUParticleStorage {
   readonly floatStorage: PackedFloatStorage;
   private readonly uintStorage: PackedUintStorage;
 
-  constructor(
-    private readonly attributes: GPUParticleAttributes,
-    private readonly capacity: number,
-  ) {
+  constructor(attributes: GPUParticleAttributes, capacity: number) {
     this.floatStorage = storage(attributes.floatData, 'vec4', capacity * FLOAT_SLOT_COUNT) as PackedFloatStorage;
     this.uintStorage = storage(attributes.uintData, 'uvec4', capacity * UINT_SLOT_COUNT) as PackedUintStorage;
   }
