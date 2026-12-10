@@ -372,11 +372,17 @@ export default abstract class Renderer extends EventReceiver {
   }
 
   /**
-   * The GPU counterpart of {@link recordSkippedStep}, called after a GPU step whose render is skipped.
-   * Particles stay on the GPU; renderers that record history gather what they need now and read it later.
+   * The GPU counterpart of {@link recordSkippedStep}, called after a GPU step whose render is skipped with
+   * the buffers a drawn step would receive. Only renderers that override it make skipped steps prepare
+   * those buffers. Particles stay on the GPU; renderers gather what they need now and read it later.
    * @internal
    */
-  recordSkippedStepGPU(system: ParticleSystem, deltaTime: number): void {
+  recordSkippedStepGPU(
+    buffers: GPUParticleBufferState | GPUParticleRenderBufferState,
+    system: ParticleSystem,
+    deltaTime: number,
+  ): void {
+    void buffers;
     void system;
     void deltaTime;
   }
