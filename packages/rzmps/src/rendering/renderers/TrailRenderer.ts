@@ -427,43 +427,41 @@ class TrailRenderer extends Renderer {
   private recordedGPUGeneration = 0;
   // The longest trail-point lifetime seen; older skipped steps would expire before they are drawn.
   private maxVertexLifetime = 0;
-  private carriedGPUTime = 0;
 
   /**
-   * Records particle-mode history for a skipped GPU step. Particles are gathered on the GPU now, while
-   * they hold this step's positions, and read back in order at the next drawn step.
+   * Records particle-mode history for a skipped GPU step, as {@link recordSkippedStep} does on the CPU.
+   * Particles are gathered on the GPU now, while they hold this step's modified values, and read back in
+   * order at the next drawn step.
    * @internal
    */
-  override recordSkippedStepGPU(system: ParticleSystem, deltaTime: number): void {
+  override recordSkippedStepGPU(
+    buffers: GPUParticleBufferState | GPUParticleRenderBufferState,
+    system: ParticleSystem,
+    deltaTime: number,
+  ): void {
     // Unrecorded steps leave their time to the next recorded or drawn step.
     if (this.mode !== TrailMode.Particle || this.condition || this.conditionGPU) return;
-    const limit = Math.min(MAX_RECORDED_GPU_STEPS,
-      Math.ceil(this.maxVertexLifetime / Math.max(deltaTime, 1e-3)) + 1);
-    let state = this.freeGPUStepStates.pop();
-    let carried = 0;
-    while (this.recordedGPUSteps.length >= limit) {
-      const dropped = this.recordedGPUSteps.shift()!;
-      carried += dropped.elapsed;
-      if (state) this.freeGPUStepStates.push(dropped.state);
-      else state = dropped.state;
-    }
-    if (this.recordedGPUSteps[0]) {
-      this.recordedGPUSteps[0].elapsed += carried;
-      carried = 0;
-    }
-    const gathered = system.gpuSimulation._gatherGPUParticles(state, this.getReadbackFields());
-    if (!gathered) {
-      if (state) this.freeGPUStepStates.push(state);
-      // No particle to record: the dropped steps' time moves to the next record.
-      if (carried > 0) this.carriedGPUTime += carried;
+    const free = this.freeGPUStepStates.pop();
+    const state = system.gpuSimulation._gatherGPUParticles(free, this.getReadbackFields(), buffers);
+    if (!state) {
+      if (free) this.freeGPUStepStates.push(free);
       return;
     }
+    // A drawn readback requested before this step holds older particles; recorded steps supersede it.
+    super.cancelGPUSelectiveReadback();
     this.recordedGPUSteps.push({
-      state: gathered,
-      elapsed: this.takeSteppedTime(deltaTime) + carried + this.carriedGPUTime,
+      state,
+      elapsed: this.takeSteppedTime(deltaTime),
       lifecycleGeneration: system.gpuSimulation._gpuLifecycleGeneration,
     });
-    this.carriedGPUTime = 0;
+    // Steps older than the longest point lifetime would expire before they are drawn; keep their time.
+    const limit = Math.min(MAX_RECORDED_GPU_STEPS,
+      Math.ceil(this.maxVertexLifetime / Math.max(deltaTime, 1e-3)) + 1);
+    while (this.recordedGPUSteps.length > limit) {
+      const dropped = this.recordedGPUSteps.shift()!;
+      this.recordedGPUSteps[0].elapsed += dropped.elapsed;
+      this.freeGPUStepStates.push(dropped.state);
+    }
   }
 
   /** Reads gathered skipped steps and records them in order, before any later drawn step. */
@@ -502,7 +500,6 @@ class TrailRenderer extends Renderer {
     this.recordedGPUGeneration += 1;
     this.recordedGPUSteps.forEach(step => this.freeGPUStepStates.push(step.state));
     this.recordedGPUSteps = [];
-    this.carriedGPUTime = 0;
   }
 
   _update(particles: Particle[], system: ParticleSystem, deltaTime: number): void {

@@ -30,6 +30,7 @@ import {
 import { WebGPURenderer, type ComputeNode, type Node } from 'three/webgpu';
 import type { CollisionHit } from '../collision/collision.types';
 import Module from '../core/Module';
+import Renderer from '../core/Renderer';
 import Particle from '../core/Particle';
 import type ParticleSystem from '../core/ParticleSystem';
 import type { SubSystemOptions } from '../core/ParticleSystem';
@@ -625,16 +626,13 @@ export default class GPUSimulation {
       cpuMirrorUpdate = this._gpuBuffers.readback(sceneRenderer, readbackParticles);
     }
 
-    if (this.execution.skipRender()) {
-      // Like CPU skipped steps, renderers that keep per-step history record this step without drawing.
-      this.system.renderers.forEach(renderer => {
-        if (renderer.supportsGPUInput) renderer.recordSkippedStepGPU(this.system, this.execution.deltaTime());
-      });
-      return;
-    }
-
+    const skipRender = this.execution.skipRender();
     const cpuInputRenderers = this.system.renderers.filter(renderer => !renderer.supportsGPUInput);
     const gpuInputRenderers = this.system.renderers.filter(renderer => renderer.supportsGPUInput);
+    // Like a skipped CPU step, a skipped step is only recorded by renderers that keep per-step history.
+    const recorders = skipRender ? gpuInputRenderers.filter(renderer =>
+      renderer.recordSkippedStepGPU !== Renderer.prototype.recordSkippedStepGPU) : [];
+    if (skipRender && recorders.length === 0) return;
     const renderModifiers = [...transientPreMovementModifiers, ...transientRenderModifiers];
     const needsRenderModifiers = renderModifiers.length > 0;
     const needsCompactRenderBuffer = needsRenderModifiers && gpuInputRenderers.length > 0;
@@ -651,6 +649,12 @@ export default class GPUSimulation {
     }
 
     const gpuRenderBuffers = needsCompactRenderBuffer ? this._gpuRenderOutputBuffers : this._gpuBuffers;
+    if (skipRender) {
+      // Recorders see the same modified particles as a drawn step, without anything being drawn.
+      recorders.forEach(renderer =>
+        renderer.recordSkippedStepGPU(gpuRenderBuffers!, this.system, this.execution.deltaTime()));
+      return;
+    }
 
     if (needsCompactRenderBuffer && this._gpuRenderOutputBuffers) {
       const rebuiltGrids = new Set<ParticleSpatialGrid>();
@@ -2994,9 +2998,7 @@ export default class GPUSimulation {
     slot.pending = true;
     try {
       slot.state.setRequests(requests);
-      const values = renderBuffers instanceof GPUParticleRenderBufferState
-        && renderBuffers.count >= this._gpuBuffers.count ? renderBuffers : undefined;
-      slot.state.gather(renderer, this._gpuBuffers, values);
+      slot.state.gather(renderer, this._gpuBuffers, this._getReadbackValues(renderBuffers));
       const results = await slot.state.readback(renderer);
       if (lifecycleGeneration !== this._gpuLifecycleGeneration) return [];
       results.forEach(result => {
@@ -3022,6 +3024,14 @@ export default class GPUSimulation {
     }
   }
 
+  /** Render output holding this step's modified values, when it covers every persistent slot. */
+  private _getReadbackValues(
+    renderBuffers?: GPUParticleBufferState | GPUParticleRenderBufferState,
+  ): GPUParticleRenderBufferState | undefined {
+    return renderBuffers instanceof GPUParticleRenderBufferState && this._gpuBuffers
+      && renderBuffers.count >= this._gpuBuffers.count ? renderBuffers : undefined;
+  }
+
   /**
    * @internal Gathers every live particle into a caller-owned state now, so a later
    * {@link _readGatheredGPUParticles} reports this step even after the simulation advances. Returns the
@@ -3030,6 +3040,7 @@ export default class GPUSimulation {
   _gatherGPUParticles(
     state: GPUSelectiveReadbackState | undefined,
     fields: readonly GPUParticleReadbackField[],
+    renderBuffers?: GPUParticleBufferState | GPUParticleRenderBufferState,
   ): GPUSelectiveReadbackState | undefined {
     const renderer = this.system.sceneRenderer;
     const requests = this._createReadbackRequests(Number.POSITIVE_INFINITY, fields);
@@ -3040,7 +3051,7 @@ export default class GPUSimulation {
       target = new GPUSelectiveReadbackState(requests.length);
     }
     target.setRequests(requests);
-    target.gather(renderer, this._gpuBuffers);
+    target.gather(renderer, this._gpuBuffers, this._getReadbackValues(renderBuffers));
     return target;
   }
 
