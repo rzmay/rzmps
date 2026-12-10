@@ -1,6 +1,6 @@
 {
   "name": "@rzmps/rzmps",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "\ud83e\uddc5 Modular and extendable particle system for Three.js",
   "homepage": "https://github.com/rzmay/rzmps#readme",
   "bugs": {

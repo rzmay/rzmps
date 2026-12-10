@@ -9,6 +9,9 @@
 # Class: SpatialEffectHelper
 
 Wireframe visualization of a spatial effect and feather boundary; call update after geometry changes.
+A signed-distance volume without geometry is drawn as a surface sampled on a grid. The sample is reused
+until the field function, bounds, feather or resolution changes; assign a new `signedDistance` function
+to redraw after changing values it captures.
 
 ## Extends
 
@@ -25,7 +28,11 @@ Wireframe visualization of a spatial effect and feather boundary; call update af
 ### Constructor
 
 ```ts
-new SpatialEffectHelper(spatialEffect, color?): SpatialEffectHelper;
+new SpatialEffectHelper(
+   spatialEffect,
+   color?,
+   options?
+): SpatialEffectHelper;
 ```
 
 #### Parameters
@@ -37,6 +44,10 @@ new SpatialEffectHelper(spatialEffect, color?): SpatialEffectHelper;
 ##### color?
 
 `ColorRepresentation` = `0x66d9ff`
+
+##### options?
+
+`Partial`\<[`SpatialEffectHelperOptions`](../interfaces/SpatialEffectHelperOptions.md)\> = `{}`
 
 #### Returns
 
@@ -56,6 +67,16 @@ THREE.Object3D.constructor
 
 ```ts
 color: Color;
+```
+
+***
+
+<a id="options"></a>
+
+### options
+
+```ts
+readonly options: Partial<SpatialEffectHelperOptions>;
 ```
 
 ***

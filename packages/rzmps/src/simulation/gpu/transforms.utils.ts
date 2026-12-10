@@ -1,4 +1,3 @@
-import type { Matrix4 } from 'three';
 import type { Node } from 'three/webgpu';
 import { abs, asin, atan, cos, sin, float, rotate, vec3, vec4 } from 'three/tsl';
 
@@ -30,28 +29,6 @@ export function composeEulerXYZGPU(parent: Node<'vec3'>, offset: Node<'vec3'>): 
     asin(z.x.clamp(-1, 1)),
     regular.select(atan(y.x.negate(), x.x), float(0)),
   );
-}
-
-/** Transforms a point using a CPU matrix embedded in the shader graph. */
-export function transformPointMatrixGPU(point: Node<'vec3'>, matrix: Matrix4): Node<'vec3'> {
-  const e = matrix.elements;
-
-  return vec3(
-    point.x.mul(e[0]).add(point.y.mul(e[4])).add(point.z.mul(e[8])).add(e[12]),
-    point.x.mul(e[1]).add(point.y.mul(e[5])).add(point.z.mul(e[9])).add(e[13]),
-    point.x.mul(e[2]).add(point.y.mul(e[6])).add(point.z.mul(e[10])).add(e[14]),
-  ) as Node<'vec3'>;
-}
-
-/** Transforms a direction using a CPU matrix embedded in the shader graph. */
-export function transformDirectionMatrixGPU(vector: Node<'vec3'>, matrix: Matrix4): Node<'vec3'> {
-  const e = matrix.elements;
-
-  return vec3(
-    vector.x.mul(e[0]).add(vector.y.mul(e[4])).add(vector.z.mul(e[8])),
-    vector.x.mul(e[1]).add(vector.y.mul(e[5])).add(vector.z.mul(e[9])),
-    vector.x.mul(e[2]).add(vector.y.mul(e[6])).add(vector.z.mul(e[10])),
-  ) as Node<'vec3'>;
 }
 
 export function rotateEulerYXZGPU(vector: Node<'vec3'>, rotation: Node<'vec3'>): Node<'vec3'> {

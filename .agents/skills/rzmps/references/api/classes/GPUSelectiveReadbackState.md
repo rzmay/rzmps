@@ -123,7 +123,11 @@ dispose(renderer?): void;
 ### gather()
 
 ```ts
-gather(renderer, source): void;
+gather(
+   renderer,
+   source,
+   values?
+): void;
 ```
 
 #### Parameters
@@ -135,6 +139,10 @@ gather(renderer, source): void;
 ##### source
 
 [`GPUParticleBufferState`](../interfaces/GPUParticleBufferState.md)
+
+##### values?
+
+[`GPUParticleRenderBufferState`](../interfaces/GPUParticleRenderBufferState.md)
 
 #### Returns
 

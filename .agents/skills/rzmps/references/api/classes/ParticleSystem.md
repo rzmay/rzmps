@@ -2413,10 +2413,15 @@ resolveSimulationFrame(particle?, target?): Matrix4;
 ### selectiveReadback()
 
 ```ts
-selectiveReadback(limit?, fields?): Promise<GPUSelectiveReadbackResult[]>;
+selectiveReadback(
+   limit?,
+   fields?,
+   renderBuffers?
+): Promise<GPUSelectiveReadbackResult[]>;
 ```
 
-Reads selected fields from GPU particles.
+Reads selected fields from GPU particles. Pass the render buffers a renderer received as
+`renderBuffers` to read the values it draws, including transient and render modifiers.
 
 #### Parameters
 
@@ -2427,6 +2432,11 @@ Reads selected fields from GPU particles.
 ##### fields?
 
 readonly [`GPUParticleReadbackField`](../type-aliases/GPUParticleReadbackField.md)[]
+
+##### renderBuffers?
+
+  \| [`GPUParticleBufferState`](../interfaces/GPUParticleBufferState.md)
+  \| [`GPUParticleRenderBufferState`](../interfaces/GPUParticleRenderBufferState.md)
 
 #### Returns
 
@@ -2566,7 +2576,9 @@ updateRenderers(children?): void;
 
 Refresh renderer configuration against the last particle/field state, without advancing time.
 Rebuilds affected renderer pipelines as needed. Paused display updates call this automatically.
-Does not rerun simulation or transient modules, emit particles, or perform a scene render.
+Does not rerun simulation or transient modules, emit particles, or perform a scene render. Before the
+system's first render or [prepare](#prepare), the drawing backend is unknown, and output appears from the
+render after the first.
 
 #### Parameters
 

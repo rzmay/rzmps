@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import Particle from '../../core/Particle';
 import ParticleForceField from './ParticleForceField';
-import SpatialEffectHelper from './SpatialEffectHelper';
+import SpatialEffectHelper, { type SpatialEffectHelperOptions } from './SpatialEffectHelper';
 
 /** Visualization of a force field volume and force direction; dispose it separately from the field. */
 class ParticleForceFieldHelper extends SpatialEffectHelper {
@@ -20,8 +20,9 @@ class ParticleForceFieldHelper extends SpatialEffectHelper {
   constructor(
     forceField: ParticleForceField,
     color: THREE.ColorRepresentation = 0xffff00,
+    options: Partial<SpatialEffectHelperOptions> = {},
   ) {
-    super(forceField, color);
+    super(forceField, color, options);
 
     this.forceField = forceField;
     this.name = `${forceField.name || 'ParticleForceField'}Helper`;
@@ -49,11 +50,8 @@ class ParticleForceFieldHelper extends SpatialEffectHelper {
     this.forceField.updateWorldMatrix(true, false);
     this.forceField.getWorldQuaternion(this.inverseWorldQuaternion).invert();
 
-    if (!this.forceField.geometry.boundingBox) {
-      this.forceField.geometry.computeBoundingBox();
-    }
-
-    const bounds = this.forceField.geometry.boundingBox;
+    // A field without geometry samples within its bounds or the box its signed distance was drawn in.
+    const bounds = this.getVisualBounds();
     if (!bounds) return;
 
     this.sampleBounds.copy(bounds);

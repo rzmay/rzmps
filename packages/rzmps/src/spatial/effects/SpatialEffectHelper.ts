@@ -1,10 +1,32 @@
 import * as THREE from 'three';
-import SpatialEffect from './SpatialEffect';
+import SpatialEffect, { type SpatialEffectSignedDistance } from './SpatialEffect';
+import {
+  buildSignedDistanceSurface, estimateSignedDistanceBounds, sampleSignedDistanceGrid,
+} from './signedDistanceSurface.utils';
 
-/** Wireframe visualization of a spatial effect and feather boundary; call update after geometry changes. */
+export interface SpatialEffectHelperOptions {
+  /**
+   * Grid cells along the longest axis when drawing a signed-distance volume without geometry.
+   * @defaultValue 32
+   */
+  resolution: number;
+  /**
+   * Local box to sample a signed-distance volume over when the effect has no `bounds`. Without either, the
+   * helper traces from the effect's origin to find the volume, which requires the origin to be inside it.
+   */
+  bounds: THREE.Box3;
+}
+
+/**
+ * Wireframe visualization of a spatial effect and feather boundary; call update after geometry changes.
+ * A signed-distance volume without geometry is drawn as a surface sampled on a grid. The sample is reused
+ * until the field function, bounds, feather or resolution changes; assign a new `signedDistance` function
+ * to redraw after changing values it captures.
+ */
 class SpatialEffectHelper extends THREE.Object3D {
   spatialEffect: SpatialEffect;
   color: THREE.Color;
+  readonly options: Partial<SpatialEffectHelperOptions>;
 
   protected shapeHelper?: THREE.LineSegments;
   protected featherHelper?: THREE.LineSegments;
@@ -12,15 +34,21 @@ class SpatialEffectHelper extends THREE.Object3D {
   protected sourceFeather?: number;
   private boundsBox?: THREE.Box3;
   private boundsBoxGeometry?: THREE.BufferGeometry;
+  private sourceSignedDistance?: SpatialEffectSignedDistance;
+  private sourceResolution?: number;
+  private estimatedBounds?: { signedDistance: SpatialEffectSignedDistance; bounds?: THREE.Box3 };
+  private sampledBounds?: THREE.Box3;
 
   constructor(
     spatialEffect: SpatialEffect,
     color: THREE.ColorRepresentation = 0x66d9ff,
+    options: Partial<SpatialEffectHelperOptions> = {},
   ) {
     super();
 
     this.spatialEffect = spatialEffect;
     this.color = new THREE.Color(color);
+    this.options = options;
     this.name = `${spatialEffect.name || 'SpatialEffect'}Helper`;
 
     this.updateShape();
@@ -51,6 +79,17 @@ class SpatialEffectHelper extends THREE.Object3D {
     this.sourceGeometry = undefined;
   }
 
+  /** Local box the helper draws within: explicit bounds, geometry bounds, or the sampled signed-distance box. */
+  protected getVisualBounds(): THREE.Box3 | undefined {
+    const { bounds, geometry } = this.spatialEffect;
+    if (bounds) return bounds;
+    if (geometry) {
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      return geometry.boundingBox ?? undefined;
+    }
+    return this.sampledBounds;
+  }
+
   protected updateTransform(): void {
     this.spatialEffect.updateWorldMatrix(true, false);
     this.spatialEffect.getWorldPosition(this.position);
@@ -59,8 +98,13 @@ class SpatialEffectHelper extends THREE.Object3D {
   }
 
   protected updateShape(): void {
-    // Explicit bounds are drawn as a box; a signed distance alone has nothing to draw.
-    const { bounds } = this.spatialEffect;
+    const { bounds, signedDistance } = this.spatialEffect;
+    if (signedDistance && !this.spatialEffect.geometry) {
+      this.updateSignedDistanceShape(signedDistance);
+      return;
+    }
+    this.sourceSignedDistance = this.sampledBounds = undefined;
+    // Explicit bounds are drawn as a box; a custom test alone has nothing to draw.
     const geometry = bounds ? this.boundsGeometry(bounds) : this.spatialEffect.geometry;
     if (!geometry) {
       this.disposeShape();
@@ -111,6 +155,54 @@ class SpatialEffectHelper extends THREE.Object3D {
 
     this.sourceGeometry = geometry;
     this.sourceFeather = this.spatialEffect.feather;
+  }
+
+  /** Draws the zero and feather isosurfaces of a signed distance sampled over the effect's local bounds. */
+  private updateSignedDistanceShape(signedDistance: SpatialEffectSignedDistance): void {
+    this.sourceGeometry = undefined;
+    const resolution = THREE.MathUtils.clamp(Math.round(this.options.resolution ?? 32) || 32, 4, 128);
+    const { feather } = this.spatialEffect;
+    if (this.estimatedBounds?.signedDistance !== signedDistance) {
+      this.estimatedBounds = { signedDistance, bounds: estimateSignedDistanceBounds(signedDistance) };
+    }
+    const bounds = this.spatialEffect.bounds ?? this.options.bounds ?? this.estimatedBounds.bounds;
+    if (!bounds || bounds.isEmpty()) {
+      this.disposeShape();
+      this.sourceSignedDistance = this.sampledBounds = undefined;
+      return;
+    }
+    if (
+      this.shapeHelper
+      && this.sourceSignedDistance === signedDistance
+      && this.sampledBounds?.equals(bounds)
+      && this.sourceFeather === feather
+      && this.sourceResolution === resolution
+    ) return;
+
+    this.disposeShape();
+    const grid = sampleSignedDistanceGrid(signedDistance, bounds.clone().expandByScalar(feather), resolution);
+    const surface = buildSignedDistanceSurface(grid);
+    this.shapeHelper = this.createLines(surface, 0.5, 999);
+    surface.dispose();
+    if (feather > 0) {
+      const featherSurface = buildSignedDistanceSurface(grid, feather);
+      this.featherHelper = this.createLines(featherSurface, 0.14, 998);
+      featherSurface.dispose();
+    }
+    this.sourceSignedDistance = signedDistance;
+    this.sampledBounds = bounds.clone();
+    this.sourceFeather = feather;
+    this.sourceResolution = resolution;
+  }
+
+  private createLines(geometry: THREE.BufferGeometry, opacity: number, renderOrder: number): THREE.LineSegments {
+    const material = new THREE.LineBasicMaterial({
+      color: this.color, transparent: true, opacity, depthTest: false, toneMapped: false,
+    });
+    const lines = new THREE.LineSegments(new THREE.WireframeGeometry(geometry), material);
+    lines.renderOrder = renderOrder;
+    this.add(lines);
+    return lines;
   }
 
   private boundsGeometry(bounds: THREE.Box3): THREE.BufferGeometry {

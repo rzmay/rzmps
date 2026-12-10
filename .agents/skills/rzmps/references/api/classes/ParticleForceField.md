@@ -428,6 +428,9 @@ optional writeGPUParameters?: (target, offset, system) => void;
 get geometry(): BufferGeometry;
 ```
 
+Volume geometry; a unit sphere when none was supplied. A field defined only by `signedDistance` has no
+geometry, and this returns undefined so bounds and GPU batching do not treat it as a sphere.
+
 ##### Returns
 
 `BufferGeometry`
