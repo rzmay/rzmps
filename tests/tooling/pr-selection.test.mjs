@@ -21,6 +21,15 @@ test('site-only PRs skip benchmarks and package tests', () => {
   assert.equal(selection(...files), 'TEST_SET=non-package');
 });
 
+test('Markdown under benchmark and package directories stays on the reduced suite', () => {
+  const patterns = workflow.on.pull_request.paths;
+  for (const file of ['benchmarks/README.md', 'packages/rzmps/README.md', 'apps/demo/benchmarks/README.md']) {
+    const lastMatch = patterns.findLast(pattern => path.matchesGlob(file, pattern.replace(/^!/, '')));
+    assert.ok(lastMatch?.startsWith('!'), file);
+    assert.equal(selection(file), 'TEST_SET=non-package', file);
+  }
+});
+
 test('package and benchmark paths retain benchmarks and default tests on mixed PRs', () => {
   for (const file of [
     'packages/rzmps/src/core/ParticleSystem.ts',
@@ -30,7 +39,7 @@ test('package and benchmark paths retain benchmarks and default tests on mixed P
     'apps/demo/src/pages/BenchmarkPage.jsx',
   ]) {
     assert.ok(workflow.on.pull_request.paths.some(pattern => path.matchesGlob(file, pattern)), file);
-    assert.equal(selection('README.md', file), 'TEST_SET=default', file);
+    assert.equal(selection('benchmarks/README.md', file), 'TEST_SET=default', file);
   }
   assert.equal(selection('package-lock.json'), 'TEST_SET=default');
   assert.equal(selection(), 'TEST_SET=default');

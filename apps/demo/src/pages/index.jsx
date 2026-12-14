@@ -237,7 +237,19 @@ function DemoPage() {
   }, []);
 
   return (
-    <LandingLayout onExampleSelect={handleExampleSelect} selectedExample={particlePreset}>
+    <LandingLayout
+      onExampleSelect={handleExampleSelect}
+      selectedExample={particlePreset}
+      monitor={
+        <div className="particle-count-monitor">
+          <div ref={particleCountRef}>0 particles</div>
+          <div ref={systemCountsRef} />
+          <div ref={gpuStatsRef} className="particle-count-monitor__gpu" />
+          <div ref={simulationStatsRef} className="particle-count-monitor__simulation" />
+          <div ref={rendererStatsRef} className="particle-count-monitor__renderers" />
+        </div>
+      }
+    >
       <div className="demo-shell" ref={demoRef}>
         <Canvas
           key={rendererMode}
@@ -259,14 +271,6 @@ function DemoPage() {
             scenePreset={scenePreset}
           />
         </Canvas>
-
-        <div className="particle-count-monitor">
-          <div ref={particleCountRef}>0 particles</div>
-          <div ref={systemCountsRef} />
-          <div ref={gpuStatsRef} className="particle-count-monitor__gpu" />
-          <div ref={simulationStatsRef} className="particle-count-monitor__simulation" />
-          <div ref={rendererStatsRef} className="particle-count-monitor__renderers" />
-        </div>
 
         <PresetAttribution metadata={metadata} />
 

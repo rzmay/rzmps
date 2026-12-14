@@ -69,7 +69,8 @@ artifact and updates root/library README tables; it does not rerun measurements.
 `-- --input <artifact>` to choose another input. The comparison and PR tools consume the same
 browser payload. PR orchestration retains ABBAAB sampling, progressive comments and three samples
 per revision. Automatic PR comparisons run for changes to packages, benchmark suites, the demo
-benchmark entry points or the benchmark workflow itself. Use manual dispatch to compare other changes.
+benchmark entry points or the benchmark workflow itself. Markdown files are ignored even inside
+package and benchmark directories. Use manual dispatch to compare other changes.
 On eligible PRs the `benchmark:full` label selects the complete reported set (33 cases), while
 `--set full` on the root runner includes every workload category. Each revision uses its own benchmark
 entry points, so comparisons do not assume identical file layouts or replace an older revision's workloads.

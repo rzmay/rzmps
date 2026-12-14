@@ -14,6 +14,7 @@ on:
       - 'apps/demo/src/benchmark.jsx'
       - 'apps/demo/src/pages/BenchmarkPage.jsx'
       - '.github/workflows/benchmark.yml'
+      - '!**/*.md'
     types:
       - opened
       - synchronize

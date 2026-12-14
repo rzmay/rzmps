@@ -42,7 +42,7 @@ site checks. Focused `types`, `unit`, `docs`, `site`, `media`, `diagnostics`, `d
 smoke checks may require an assembled site. Configuration uses one test process at a time by
 default to avoid competing servers/GPUs. Override with positive `--concurrency` when suitable.
 
-PRs confined to the demo, docs, examples, root Markdown, TypeDoc configuration or agent skills
+PRs confined to the demo, docs, examples, Markdown at any depth, TypeDoc configuration or agent skills
 run `--set non-package`. This inherits the default suite and skips tests under `packages/`.
 The selector checks the entire PR diff against the [benchmark workflow](../.github/workflows/benchmark.yml)
 so changes to demo benchmark suites or their entry points still run the default suite.

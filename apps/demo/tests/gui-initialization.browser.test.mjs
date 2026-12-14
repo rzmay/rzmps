@@ -54,12 +54,33 @@ test('full demo builds the system GUI, exports code, and switches scenes', { tim
     await page.waitForSelector('.psgui-renderers');
     assert.deepEqual(errors, [], 'scene replacement must preserve GUI and export initialization');
 
+    await page.click('.sidebar-toggle');
+    await page.waitForSelector('#landing-sidebar', { hidden: true });
+    assert.ok(await page.evaluate(() =>
+      document.querySelector('.sidebar-toggle').getBoundingClientRect().top >
+      document.querySelector('.particle-count-monitor').getBoundingClientRect().bottom,
+    ), 'collapsed desktop menu sits below the profiler');
+    await page.click('.sidebar-toggle');
+    await page.waitForSelector('#landing-sidebar', { visible: true });
+
     await page.setViewport({ width: 390, height: 844 });
     await page.goto(`${origin}/?preset=Snow&scene=Checkerboard&renderer=webgl`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.psgui-renderers');
     assert.equal(await page.$eval('.lil-gui.lil-root', gui => gui.classList.contains('lil-closed')), true,
       'mobile controls start collapsed');
     assert.equal(await page.$eval('.sidebar-toggle', button => button.getAttribute('aria-expanded')), 'false');
+    const gaps = await page.evaluate(() => {
+      const monitor = document.querySelector('.particle-count-monitor');
+      const toggle = document.querySelector('.sidebar-toggle');
+      const extra = monitor.appendChild(document.createElement('div'));
+      const gap = () => toggle.getBoundingClientRect().top - monitor.getBoundingClientRect().bottom;
+      const initial = gap();
+      extra.textContent = 'System A\nSystem B\nSystem C';
+      const expanded = gap();
+      extra.remove();
+      return [initial, expanded, gap()];
+    });
+    assert.ok(gaps.every(gap => gap > 0), `menu stays below changing profiler rows (gaps: ${gaps})`);
     await page.click('.lil-gui.lil-root > .lil-title');
     await page.waitForFunction(() => !document.querySelector('.lil-gui.lil-root').classList.contains('lil-closed'));
     assert.equal(await page.$eval('.lil-gui.lil-root', gui => gui.classList.contains('lil-closed')), false,
