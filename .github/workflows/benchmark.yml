@@ -5,6 +5,15 @@ on:
     branches:
       - develop
       - release
+    paths:
+      - 'packages/**'
+      - 'benchmarks/**'
+      - 'apps/*/benchmarks/**'
+      - 'examples/benchmarks/**'
+      - 'apps/demo/benchmark.html'
+      - 'apps/demo/src/benchmark.jsx'
+      - 'apps/demo/src/pages/BenchmarkPage.jsx'
+      - '.github/workflows/benchmark.yml'
     types:
       - opened
       - synchronize
