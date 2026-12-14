@@ -1,12 +1,12 @@
 name: PR maintenance
 
 on:
+  # The required check must report even when the PR has no new examples.
   pull_request:
     types:
       - opened
       - reopened
       - synchronize
-      - edited
 
 permissions:
   contents: write
@@ -25,22 +25,39 @@ jobs:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
 
+      - name: Check for new presets and scenes
+        id: examples
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Match the author script's added-file rule before installing dependencies.
+          added=$(git diff --name-only --diff-filter=A "$BASE_SHA...HEAD" -- \
+            ':(glob)examples/presets/*.js' ':(glob)examples/scenes/*.js' \
+            ':!examples/presets/index.js' ':!examples/scenes/index.js')
+          if [ -n "$added" ]; then
+            echo "added=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Node.js
+        if: steps.examples.outputs.added == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
 
       - name: Install script dependencies
+        if: steps.examples.outputs.added == 'true'
         run: npm ci --ignore-scripts
 
       - name: Add preset author metadata
+        if: steps.examples.outputs.added == 'true'
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PRESET_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: npm run scripts presets:add-author -- --base "origin/$BASE_REF" --github-user "$PRESET_AUTHOR"
 
       - name: Commit generated updates
+        if: steps.examples.outputs.added == 'true'
         run: |
           if [ -z "$(git status --porcelain)" ]; then
             echo "No generated updates to commit."

@@ -29,10 +29,16 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
+      - name: Check for unpublished package versions
+        id: versions
+        run: node scripts/checkReleaseVersions.mjs
+
       - name: Use project npm version
+        if: steps.versions.outputs.pending != '[]'
         run: npm install --global "$(node --print 'require("./package.json").packageManager')"
 
       - name: Sync demo package versions for this build
+        if: steps.versions.outputs.pending != '[]'
         run: |
           set -euo pipefail
 
@@ -86,23 +92,31 @@ jobs:
           echo "Demo dependency versions synchronized for this build; no repository changes will be pushed."
 
       - name: Install workspace dependencies
+        if: steps.versions.outputs.pending != '[]'
         run: npm ci
 
       - name: Build packages once
+        if: steps.versions.outputs.pending != '[]'
         run: npm run build
 
       - name: Run discovered unit and type tests
+        if: steps.versions.outputs.pending != '[]'
         run: npm test -- --skip-build
 
       - name: Publish packages with bumped versions
+        if: steps.versions.outputs.pending != '[]'
+        env:
+          PENDING: ${{ steps.versions.outputs.pending }}
         run: |
           set -euo pipefail
 
-          mapfile -t packages < <(node --input-type=module <<'NODE'
+          packages="$(node --input-type=module <<'NODE'
           import { discoverWorkspaces } from './scripts/workspaces.utils.mjs';
 
+          const pending = new Set(JSON.parse(process.env.PENDING));
           const packages = (await discoverWorkspaces(process.cwd()))
             .filter(manifest => manifest.location.startsWith('packages/') && !manifest.private)
+            .filter(manifest => pending.has(`${manifest.name}@${manifest.version}`))
             .map(manifest => ({ directory: manifest.location, manifest }))
             .sort((a, b) => {
               if (a.manifest.name === '@rzmps/rzmps') return -1;
@@ -110,42 +124,23 @@ jobs:
               return a.manifest.name.localeCompare(b.manifest.name);
             });
 
+          if (packages.length !== pending.size) throw new Error('Release candidates changed during the build');
           for (const { directory, manifest } of packages) {
-            console.log(`${manifest.name}\t${manifest.version}\t${directory}`);
+            console.log(`${manifest.name}@${manifest.version}\t${directory}`);
           }
           NODE
-          )
+          )"
 
           published=0
-
-          for package_info in "${packages[@]}"; do
-            IFS=$'\t' read -r name version directory <<< "$package_info"
-
-            latest="$(npm view "${name}" version 2>/dev/null || true)"
-            if [ -n "$latest" ]; then
-              echo "Latest published ${name} version is ${latest}; local version is ${version}."
-            else
-              echo "${name} does not appear to have a published latest version yet; local version is ${version}."
-            fi
-
-            if npm view "${name}@${version}" version >/dev/null 2>&1; then
-              echo "Skipping ${name}@${version}; version already exists on npm."
-              continue
-            fi
-
-            echo "Staging ${name}@${version} from ${directory}..."
+          while IFS=$'\t' read -r spec directory; do
+            echo "Staging ${spec} from ${directory}..."
             (
               cd "$directory"
               npm stage publish --access public
             )
             published=$((published + 1))
-          done
-
-          if [ "$published" -eq 0 ]; then
-            echo "No bumped package versions found to stage."
-          else
-            echo "Staged ${published} package(s). Approve them in npm to publish."
-          fi
+          done <<< "$packages"
+          echo "Staged ${published} package(s). Approve them in npm to publish."
 
       - name: Upload full test failures
         if: failure()
