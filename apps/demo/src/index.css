@@ -159,11 +159,20 @@ code {
   background: var(--sidebar-border);
 }
 
+.demo-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding-top: 54px;
+  z-index: 2001;
+  pointer-events: none;
+}
+
 .sidebar-toggle {
   position: absolute;
-  top: 88px;
+  top: calc(100% + 12px);
   left: 12px;
-  z-index: 2001;
+  pointer-events: auto;
   display: grid;
   place-items: center;
   width: 32px;
@@ -221,10 +230,7 @@ code {
 }
 
 .particle-count-monitor {
-  position: absolute;
-  top: 54px;
-  left: 0;
-  z-index: 10;
+  pointer-events: auto;
   box-sizing: border-box;
   min-width: 80px;
   max-width: min(440px, calc(100vw - 12px));

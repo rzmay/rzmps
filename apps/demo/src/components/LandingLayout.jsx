@@ -6,7 +6,7 @@ import { ChevronLeft, Menu } from 'lucide-react';
 // Top contributors from GitHub. Keep this curated list free of runtime API requests.
 const CONTRIBUTORS = ['rzmay'];
 
-export default function LandingLayout({ children, onExampleSelect }) {
+export default function LandingLayout({ children, monitor, onExampleSelect }) {
   const [open, setOpen] = useState(() => !window.matchMedia('(max-width: 959px)').matches);
   const toggleRef = useRef(null);
 
@@ -24,18 +24,21 @@ export default function LandingLayout({ children, onExampleSelect }) {
 
   return (
     <div className={`landing-layout${open ? ' sidebar-open' : ''}`}>
-      <button
-        ref={toggleRef}
-        type="button"
-        className="sidebar-toggle"
-        aria-controls="landing-sidebar"
-        aria-expanded={open}
-        aria-label={open ? 'Hide project information' : 'Show project information'}
-        title={open ? 'Hide project information' : 'Show project information'}
-        onClick={() => setOpen(value => !value)}
-      >
-        {open ? <ChevronLeft size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
-      </button>
+      <div className="demo-overlay">
+        {monitor}
+        <button
+          ref={toggleRef}
+          type="button"
+          className="sidebar-toggle"
+          aria-controls="landing-sidebar"
+          aria-expanded={open}
+          aria-label={open ? 'Hide project information' : 'Show project information'}
+          title={open ? 'Hide project information' : 'Show project information'}
+          onClick={() => setOpen(value => !value)}
+        >
+          {open ? <ChevronLeft size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+        </button>
+      </div>
 
       <aside
         id="landing-sidebar"
@@ -127,5 +130,6 @@ export default function LandingLayout({ children, onExampleSelect }) {
 
 LandingLayout.propTypes = {
   children: PropTypes.node,
+  monitor: PropTypes.node,
   onExampleSelect: PropTypes.func,
 };

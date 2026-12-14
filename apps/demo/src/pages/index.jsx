@@ -11,7 +11,6 @@ import { resolveDemoSelection } from 'examples/utils/resolveDemoSelection.js';
 import scenePresets from 'examples/scenes/index.js';
 import BenchmarkPage from './BenchmarkPage';
 import LandingLayout from '../components/LandingLayout';
-import PreviewMediaLink from '../components/PreviewMediaLink';
 
 const GPU_FLUID_PRESETS = new Set(examples.filter(entry => entry.previewSettings?.backend === 'webgpu')
   .map(entry => entry.title));
@@ -117,7 +116,6 @@ function PresetAttribution({ metadata }) {
       </div>
 
       <div className="preset-attribution-sources">
-        <PreviewMediaLink key={metadata.particle?.id} id={metadata.particle?.id} />
         <a href={metadata.particle?.id ? `/docs/examples/${metadata.particle.id}.html` : '/docs/examples/'}>
           Documentation
         </a>
@@ -239,7 +237,19 @@ function DemoPage() {
   }, []);
 
   return (
-    <LandingLayout onExampleSelect={handleExampleSelect} selectedExample={particlePreset}>
+    <LandingLayout
+      onExampleSelect={handleExampleSelect}
+      selectedExample={particlePreset}
+      monitor={
+        <div className="particle-count-monitor">
+          <div ref={particleCountRef}>0 particles</div>
+          <div ref={systemCountsRef} />
+          <div ref={gpuStatsRef} className="particle-count-monitor__gpu" />
+          <div ref={simulationStatsRef} className="particle-count-monitor__simulation" />
+          <div ref={rendererStatsRef} className="particle-count-monitor__renderers" />
+        </div>
+      }
+    >
       <div className="demo-shell" ref={demoRef}>
         <Canvas
           key={rendererMode}
@@ -261,14 +271,6 @@ function DemoPage() {
             scenePreset={scenePreset}
           />
         </Canvas>
-
-        <div className="particle-count-monitor">
-          <div ref={particleCountRef}>0 particles</div>
-          <div ref={systemCountsRef} />
-          <div ref={gpuStatsRef} className="particle-count-monitor__gpu" />
-          <div ref={simulationStatsRef} className="particle-count-monitor__simulation" />
-          <div ref={rendererStatsRef} className="particle-count-monitor__renderers" />
-        </div>
 
         <PresetAttribution metadata={metadata} />
 
