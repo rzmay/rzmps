@@ -45,20 +45,21 @@ test('package and benchmark paths retain benchmarks and default tests on mixed P
   assert.equal(selection(), 'TEST_SET=default');
 });
 
-test('author maintenance only considers preset and scene factories', () => {
+test('required author check reports on every PR and gates maintenance on new factories', () => {
   const maintenance = parse(fs.readFileSync(path.join(root, '.github/workflows/pr-maintenance.yml'), 'utf8'));
   const trigger = maintenance.on.pull_request;
   assert.deepEqual(trigger.types, ['opened', 'reopened', 'synchronize']);
-  const matches = file => trigger.paths.findLast(pattern => path.matchesGlob(file, pattern.replace(/^!/, '')));
-  for (const file of ['examples/presets/snow.js', 'examples/scenes/wind.js']) {
-    assert.ok(matches(file) && !matches(file).startsWith('!'), file);
-  }
-  for (const file of ['examples/presets/index.js', 'examples/scenes/index.js', 'examples/utils/helper.js',
-    'examples/README.md', 'apps/demo/src/pages/index.jsx', 'packages/rzmps/package.json']) {
-    assert.ok(!matches(file) || matches(file).startsWith('!'), file);
-  }
-  const steps = maintenance.jobs['generated-updates'].steps;
+  assert.equal(trigger.paths, undefined);
+  assert.equal(trigger['paths-ignore'], undefined);
+  const job = maintenance.jobs['generated-updates'];
+  assert.equal(job.name, 'Add preset author metadata');
+  const steps = job.steps;
   const check = steps.findIndex(step => step.id === 'examples');
   assert.ok(check > 0 && check < steps.findIndex(step => step.run?.includes('npm ci')));
+  assert.match(steps[check].run, /--diff-filter=A/);
+  for (const kind of ['presets', 'scenes']) {
+    assert.ok(steps[check].run.includes(`:(glob)examples/${kind}/*.js`));
+    assert.ok(steps[check].run.includes(`:!examples/${kind}/index.js`));
+  }
   for (const step of steps.slice(check + 1)) assert.equal(step.if, "steps.examples.outputs.added == 'true'");
 });

@@ -1,12 +1,8 @@
 name: PR maintenance
 
 on:
+  # The required check must report even when the PR has no new examples.
   pull_request:
-    paths:
-      - 'examples/presets/*.js'
-      - 'examples/scenes/*.js'
-      - '!examples/presets/index.js'
-      - '!examples/scenes/index.js'
     types:
       - opened
       - reopened
