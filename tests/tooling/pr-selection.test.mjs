@@ -44,3 +44,21 @@ test('package and benchmark paths retain benchmarks and default tests on mixed P
   assert.equal(selection('package-lock.json'), 'TEST_SET=default');
   assert.equal(selection(), 'TEST_SET=default');
 });
+
+test('author maintenance only considers preset and scene factories', () => {
+  const maintenance = parse(fs.readFileSync(path.join(root, '.github/workflows/pr-maintenance.yml'), 'utf8'));
+  const trigger = maintenance.on.pull_request;
+  assert.deepEqual(trigger.types, ['opened', 'reopened', 'synchronize']);
+  const matches = file => trigger.paths.findLast(pattern => path.matchesGlob(file, pattern.replace(/^!/, '')));
+  for (const file of ['examples/presets/snow.js', 'examples/scenes/wind.js']) {
+    assert.ok(matches(file) && !matches(file).startsWith('!'), file);
+  }
+  for (const file of ['examples/presets/index.js', 'examples/scenes/index.js', 'examples/utils/helper.js',
+    'examples/README.md', 'apps/demo/src/pages/index.jsx', 'packages/rzmps/package.json']) {
+    assert.ok(!matches(file) || matches(file).startsWith('!'), file);
+  }
+  const steps = maintenance.jobs['generated-updates'].steps;
+  const check = steps.findIndex(step => step.id === 'examples');
+  assert.ok(check > 0 && check < steps.findIndex(step => step.run?.includes('npm ci')));
+  for (const step of steps.slice(check + 1)) assert.equal(step.if, "steps.examples.outputs.added == 'true'");
+});
